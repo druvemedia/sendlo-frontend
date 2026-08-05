@@ -1,15 +1,32 @@
 "use client";
 
+import { Suspense } from "react";
 import { Camera, Loader2, Plus } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
+import { QueryErrorState } from "@/components/shared/query-error-state";
 import { useConnectInstagram, useInstagramAccounts } from "@/hooks/instagram/useInstagramAccounts";
+import { useInstagramOAuthRedirectResult } from "@/hooks/instagram/useInstagramOAuthRedirectResult";
 import { InstagramAccountCard } from "@/features/instagram/components/instagram-account-card";
 
+// This page doubles as the landing target for the backend's post-OAuth
+// redirect (?instagram=connected|denied|...) — see
+// useInstagramOAuthRedirectResult for why that redirect has to be
+// backend-driven rather than handled by the standalone /instagram/callback
+// page. useSearchParams needs a Suspense boundary in the App Router.
 export default function InstagramAccountsPage() {
-  const { data: accounts, isLoading } = useInstagramAccounts();
+  return (
+    <Suspense>
+      <InstagramAccountsPageContent />
+    </Suspense>
+  );
+}
+
+function InstagramAccountsPageContent() {
+  useInstagramOAuthRedirectResult();
+  const { data: accounts, isLoading, isError, error, refetch } = useInstagramAccounts();
   const connect = useConnectInstagram();
 
   function handleConnect() {
@@ -41,7 +58,9 @@ export default function InstagramAccountsPage() {
         </div>
       )}
 
-      {!isLoading && accounts?.length === 0 && (
+      {isError && <QueryErrorState error={error} onRetry={() => refetch()} />}
+
+      {!isLoading && !isError && accounts?.length === 0 && (
         <EmptyState
           icon={Camera}
           title="No Instagram accounts connected"

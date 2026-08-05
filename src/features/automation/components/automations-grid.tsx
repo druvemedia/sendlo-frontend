@@ -5,13 +5,16 @@ import { Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
+import { QueryErrorState } from "@/components/shared/query-error-state";
 import { AutomationCard } from "@/features/automation/components/automation-card";
 import { useAutomations } from "@/hooks/automation/useAutomations";
 import { useInstagramAccounts } from "@/hooks/instagram/useInstagramAccounts";
+import { useInstagramUsernameMap } from "@/hooks/instagram/useInstagramUsername";
 
 export function AutomationsGrid() {
-  const { data: automations, isLoading } = useAutomations();
+  const { data: automations, isLoading, isError, error, refetch } = useAutomations();
   const { data: accounts } = useInstagramAccounts();
+  const usernames = useInstagramUsernameMap(accounts);
 
   if (isLoading) {
     return (
@@ -21,6 +24,10 @@ export function AutomationsGrid() {
         ))}
       </div>
     );
+  }
+
+  if (isError) {
+    return <QueryErrorState error={error} onRetry={() => refetch()} />;
   }
 
   if (!automations || automations.length === 0) {
@@ -40,7 +47,7 @@ export function AutomationsGrid() {
         <AutomationCard
           key={automation.id}
           automation={automation}
-          username={accounts?.find((a) => a.id === automation.instagram_account_id)?.username ?? undefined}
+          username={usernames.get(automation.instagram_account_id)}
         />
       ))}
     </div>

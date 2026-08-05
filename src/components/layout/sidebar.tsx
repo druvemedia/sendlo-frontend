@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Logo } from "@/components/shared/logo";
@@ -56,10 +57,8 @@ export function Sidebar() {
           </Link>
         )}
         {collapsed && (
-          <Link href="/dashboard" className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <svg viewBox="0 0 24 24" fill="none" className="size-4">
-              <path d="M4 12L20 4L14 20L11 13L4 12Z" fill="currentColor" />
-            </svg>
+          <Link href="/dashboard">
+            <Image src="/logo.jpg" alt="Sendlo" width={32} height={32} className="size-8 rounded-lg" />
           </Link>
         )}
       </div>

@@ -1,12 +1,19 @@
-// Base URLs for the three frontend-facing backend microservices. There is no API
-// gateway yet, so each service is called at its own host — see the backend
-// integration guide, Overview §2.3.
+// Base URLs for the four frontend-facing backend microservices, fronted by one
+// nginx gateway at predo.one — see src/config/... comments in .env.local for
+// why this must be the "www" host, not the apex (redirect + non-GET methods).
 export const AUTH_API_URL =
-  process.env.NEXT_PUBLIC_AUTH_API_URL ?? "http://localhost:8015/api/v1";
+  process.env.NEXT_PUBLIC_AUTH_API_URL ?? "https://www.predo.one/api/v1";
 export const INSTAGRAM_API_URL =
-  process.env.NEXT_PUBLIC_INSTAGRAM_API_URL ?? "http://localhost:8016/api/v1";
+  process.env.NEXT_PUBLIC_INSTAGRAM_API_URL ?? "https://www.predo.one/api/v1";
 export const AUTOMATION_API_URL =
-  process.env.NEXT_PUBLIC_AUTOMATION_API_URL ?? "http://localhost:8017/api/v1";
+  process.env.NEXT_PUBLIC_AUTOMATION_API_URL ?? "https://www.predo.one/api/v1";
+export const PAYMENT_API_URL =
+  process.env.NEXT_PUBLIC_PAYMENT_API_URL ?? "https://www.predo.one/api/v1";
+
+// Razorpay's publishable key id — NOT a secret, safe in frontend bundles (also
+// returned on every checkout response). RAZORPAY_KEY_SECRET/
+// RAZORPAY_WEBHOOK_SECRET must never appear here or anywhere frontend-reachable.
+export const RAZORPAY_KEY_ID = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ?? "";
 
 // Google Sign-In (authorization-code flow). Must be a "Web application" OAuth
 // client whose id matches the backend's own GOOGLE_CLIENT_ID.

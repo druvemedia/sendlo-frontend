@@ -1,54 +1,60 @@
 "use client";
 
-import { useState } from "react";
-import { toast } from "sonner";
-import { Copy, Plus, Trash2 } from "lucide-react";
+// import { useState } from "react";
+// import { toast } from "sonner";
+// import { Copy, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+// import { Input } from "@/components/ui/input";
+// import { Label } from "@/components/ui/label";
+// import { Button } from "@/components/ui/button";
+// import { Switch } from "@/components/ui/switch";
+// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+// import { Badge } from "@/components/ui/badge";
+// import {
+//   Table,
+//   TableBody,
+//   TableCell,
+//   TableHead,
+//   TableHeader,
+//   TableRow,
+// } from "@/components/ui/table";
+// import {
+//   Select,
+//   SelectContent,
+//   SelectItem,
+//   SelectTrigger,
+//   SelectValue,
+// } from "@/components/ui/select";
 import { ProfileSection } from "@/features/settings/components/profile-section";
 import { PasswordSection } from "@/features/settings/components/password-section";
 import { SessionsSection } from "@/features/settings/components/sessions-section";
 import { LoginHistorySection } from "@/features/settings/components/login-history-section";
 
-const TEAM = [
-  { name: "Aarav Sharma", email: "aarav@sendlo.com", role: "Owner", avatar: "https://i.pravatar.cc/150?img=12" },
-  { name: "Meera Iyer", email: "meera@sendlo.com", role: "Admin", avatar: "https://i.pravatar.cc/150?img=33" },
-  { name: "Devika Rao", email: "devika@sendlo.com", role: "Editor", avatar: "https://i.pravatar.cc/150?img=44" },
-];
+// const TEAM = [
+//   { name: "Aarav Sharma", email: "aarav@sendlo.com", role: "Owner", avatar: "https://i.pravatar.cc/150?img=12" },
+//   { name: "Meera Iyer", email: "meera@sendlo.com", role: "Admin", avatar: "https://i.pravatar.cc/150?img=33" },
+//   { name: "Devika Rao", email: "devika@sendlo.com", role: "Editor", avatar: "https://i.pravatar.cc/150?img=44" },
+// ];
 
+// Tabs below are commented out (imports + JSX together, so a future
+// uncomment is a single, mechanical action) — every one of them has zero
+// backend support today: no workspace/team/role concept (frontend handbook
+// §18-not-implemented.md §18.7), no notifications feed (§18.4), no developer
+// API keys, no outbound webhooks (§18.11), no account-deletion endpoint.
+// Only Profile/Password/Sessions/Login History are real (auth-service).
 export default function SettingsPage() {
-  const [notifs, setNotifs] = useState({
-    automationFailed: true,
-    accountDisconnected: true,
-    planExpiring: true,
-    productUpdates: false,
-  });
+  // const [notifs, setNotifs] = useState({
+  //   automationFailed: true,
+  //   accountDisconnected: true,
+  //   planExpiring: true,
+  //   productUpdates: false,
+  // });
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Settings" description="Manage your account, workspace, and preferences." />
+      <PageHeader title="Settings" description="Manage your account and security." />
 
       <Tabs defaultValue="profile">
         <TabsList className="flex-wrap">
@@ -56,20 +62,15 @@ export default function SettingsPage() {
           <TabsTrigger value="password">Password</TabsTrigger>
           <TabsTrigger value="sessions">Sessions</TabsTrigger>
           <TabsTrigger value="login-history">Login history</TabsTrigger>
-          <TabsTrigger value="notifications">Notifications</TabsTrigger>
-          <TabsTrigger value="workspace">Workspace</TabsTrigger>
-          <TabsTrigger value="api-keys">API Keys</TabsTrigger>
-          <TabsTrigger value="webhooks">Webhooks</TabsTrigger>
-          <TabsTrigger value="team">Team</TabsTrigger>
-          <TabsTrigger value="danger">Danger Zone</TabsTrigger>
+          {/* <TabsTrigger value="notifications">Notifications</TabsTrigger> */}
+          {/* <TabsTrigger value="workspace">Workspace</TabsTrigger> */}
+          {/* <TabsTrigger value="api-keys">API Keys</TabsTrigger> */}
+          {/* <TabsTrigger value="webhooks">Webhooks</TabsTrigger> */}
+          {/* <TabsTrigger value="team">Team</TabsTrigger> */}
+          {/* <TabsTrigger value="danger">Danger Zone</TabsTrigger> */}
         </TabsList>
 
         {/*
-          BACKEND NOT IMPLEMENTED YET — there is no workspace/team/role concept
-          anywhere in the real backend (see backend guide §00 §3.6 and §3.1:
-          "exactly one kind of account"). KEEP THIS UI as a placeholder in case
-          a workspace service is ever built. TODO: connect when/if it exists.
-        */}
         <TabsContent value="workspace" className="mt-6">
           <Card>
             <CardHeader>
@@ -96,6 +97,7 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         </TabsContent>
+        */}
 
         <TabsContent value="profile" className="mt-6">
           <Card>
@@ -133,6 +135,7 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
+        {/*
         <TabsContent value="notifications" className="mt-6">
           <Card>
             <CardHeader>
@@ -160,6 +163,7 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         </TabsContent>
+        */}
 
         <TabsContent value="password" className="mt-6">
           <Card>
@@ -173,6 +177,7 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
+        {/*
         <TabsContent value="api-keys" className="mt-6">
           <Card>
             <CardHeader className="flex-row items-center justify-between">
@@ -239,9 +244,6 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* BACKEND NOT IMPLEMENTED YET — see the workspace tab note above. Same
-            caveat applies: no team/role model exists server-side. KEEP THIS
-            UI. TODO: connect when/if it exists. */}
         <TabsContent value="team" className="mt-6">
           <Card>
             <CardHeader className="flex-row items-center justify-between">
@@ -315,6 +317,7 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         </TabsContent>
+        */}
       </Tabs>
     </div>
   );

@@ -1,33 +1,12 @@
-import type { InstagramPost } from "@/types/instagram-post";
 import type { DashboardStat, TimeSeriesPoint, RecentActivityItem } from "@/types/dashboard";
-import type { DmTemplate, Contact, Invoice, Integration, AppNotification } from "@/types/misc";
+import type { Contact, Integration, AppNotification } from "@/types/misc";
 
-// mockUser, mockInstagramAccounts, and mockAutomations (and the mock branches
-// they fed) were removed — auth-service, instagram-service, and
-// automation-service are all fully real, integrated backend features now.
-// See src/services/{auth,instagram,automation}.service.ts. mockPosts remains:
-// no posts/media endpoint exists in this backend (guide §00 §3.6).
-
-export const mockPosts: InstagramPost[] = Array.from({ length: 9 }).map((_, i) => ({
-  id: `post_${i + 1}`,
-  accountId: "ig_1",
-  thumbnailUrl: `https://picsum.photos/seed/sendlo-${i + 1}/480/480`,
-  caption:
-    i % 3 === 0
-      ? "Comment 'link' to get the free ebook 📚"
-      : i % 3 === 1
-        ? "New course drop! Comment 'course' below 👇"
-        : "Behind the scenes of our latest shoot ✨",
-  type: i % 4 === 0 ? "reel" : i % 4 === 1 ? "carousel" : "post",
-  publishedAt: new Date(Date.now() - i * 86400000 * 2).toISOString(),
-  status: i === 8 ? "draft" : "published",
-  automationActive: i % 3 !== 2,
-  stats: {
-    likes: Math.round(1200 + Math.random() * 8000),
-    comments: Math.round(40 + Math.random() * 600),
-    reach: Math.round(10000 + Math.random() * 90000),
-  },
-}));
+// mockUser, mockInstagramAccounts, mockAutomations, mockPosts, and
+// mockTemplates (and the mock branches they fed) were removed — auth-service,
+// instagram-service, and automation-service are all fully real, integrated
+// backend features now, including media (instagram-service) and message
+// templates (automation-service). See src/services/{auth,instagram,
+// automation}.service.ts.
 
 export const mockDashboardStats: DashboardStat[] = [
   { id: "accounts", label: "Connected Accounts", value: 3, formattedValue: "3", delta: 0, trend: "flat" },
@@ -60,14 +39,6 @@ export const mockRecentActivity: RecentActivityItem[] = [
   { id: "act_5", type: "message_sent", title: "DM sent to @rahul.codes", description: "Free Template Pack automation triggered", timestamp: new Date(Date.now() - 5 * 3600000).toISOString() },
 ];
 
-export const mockTemplates: DmTemplate[] = [
-  { id: "tpl_1", name: "Free Ebook Delivery", category: "lead-magnet", message: "Hey {{name}} 👋 here's your free ebook: {{link}}", updatedAt: "2026-06-20T10:00:00Z", archived: false },
-  { id: "tpl_2", name: "Course Waitlist", category: "course", message: "Thanks for your interest {{username}}! Join the waitlist here: {{link}}", updatedAt: "2026-06-18T10:00:00Z", archived: false },
-  { id: "tpl_3", name: "10% Off Coupon", category: "coupon", message: "Here's your code: SAVE10. Shop now: {{link}}", updatedAt: "2026-06-10T10:00:00Z", archived: false },
-  { id: "tpl_4", name: "Sales Page Redirect", category: "sales", message: "Hey {{name}}, check out the offer here: {{link}}", updatedAt: "2026-05-30T10:00:00Z", archived: true },
-  { id: "tpl_5", name: "General Link Share", category: "general", message: "Hey 👋 here's the link you asked for: {{link}}", updatedAt: "2026-05-12T10:00:00Z", archived: false },
-];
-
 export const mockContacts: Contact[] = Array.from({ length: 24 }).map((_, i) => ({
   id: `contact_${i + 1}`,
   username: `follower_${i + 1}`,
@@ -77,14 +48,6 @@ export const mockContacts: Contact[] = Array.from({ length: 24 }).map((_, i) => 
   tags: i % 3 === 0 ? ["customer"] : i % 3 === 1 ? ["lead"] : ["engaged"],
   totalMessages: Math.round(1 + Math.random() * 12),
   automationsTriggered: Math.round(1 + Math.random() * 4),
-}));
-
-export const mockInvoices: Invoice[] = Array.from({ length: 6 }).map((_, i) => ({
-  id: `inv_${1000 + i}`,
-  date: new Date(Date.now() - i * 30 * 86400000).toISOString(),
-  amount: 49,
-  status: i === 0 ? "pending" : "paid",
-  pdfUrl: "#",
 }));
 
 export const mockIntegrations: Integration[] = [

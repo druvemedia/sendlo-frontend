@@ -2,12 +2,16 @@
 
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Clock, FlaskConical, Layers, Link2, Loader2, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { Clock, ExternalLink, FileQuestion, FlaskConical, Images, Layers, Link2, Loader2, Pause, Pencil, Play, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import Link from "next/link";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { EmptyState } from "@/components/shared/empty-state";
+import { QueryErrorState } from "@/components/shared/query-error-state";
+import { ApiError } from "@/lib/api/envelope";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,11 +31,23 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { useAutomation } from "@/hooks/automation/useAutomation";
 import { useUpdateAutomation } from "@/hooks/automation/useUpdateAutomation";
 import { useDeleteAutomation } from "@/hooks/automation/useDeleteAutomation";
 import { useInstagramAccounts } from "@/hooks/instagram/useInstagramAccounts";
-import { MATCH_TYPES, MATCH_TYPE_LABELS } from "@/constants/matchTypes";
+import { useMediaByPlatformId } from "@/hooks/instagram/useMediaDetail";
+import { MATCH_TYPES, MATCH_TYPE_LABELS, isValidRegexPattern } from "@/constants/matchTypes";
 import { formatDate } from "@/lib/format";
 import type { AutomationUpdateInput } from "@/types/automation";
 
@@ -40,10 +56,16 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
 
-  const { data: automation, isLoading } = useAutomation(id);
+  const { data: automation, isLoading, isError, error, refetch } = useAutomation(id);
   const { data: accounts } = useInstagramAccounts();
   const updateAutomation = useUpdateAutomation(id);
   const remove = useDeleteAutomation();
+  // Called unconditionally (Rules of Hooks) — the hook itself no-ops until
+  // both an account id and a SPECIFIC_MEDIA instagram_media_id are known.
+  const scopedMedia = useMediaByPlatformId(
+    automation?.instagram_account_id ?? "",
+    automation?.media_scope === "SPECIFIC_MEDIA" ? automation.instagram_media_id : null
+  );
 
   if (isLoading) {
     return (
@@ -52,6 +74,23 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
         <Skeleton className="h-40 w-full rounded-lg" />
       </div>
     );
+  }
+
+  // 404 (deleted/not owned) gets its own copy per guide §10.2; every other
+  // failure (including a mid-session capability 403) goes through the shared
+  // QueryErrorState.
+  if (isError) {
+    if (error instanceof ApiError && error.status === 404) {
+      return (
+        <EmptyState
+          icon={FileQuestion}
+          title="This automation no longer exists"
+          description="It may have been deleted from another session."
+          action={<Button variant="outline" render={<Link href="/dashboard/automations" />}>Back to automations</Button>}
+        />
+      );
+    }
+    return <QueryErrorState error={error} onRetry={() => refetch()} />;
   }
 
   if (!automation) {
@@ -67,6 +106,10 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
         description={`${username ? `@${username}` : "Instagram account"} · Created ${formatDate(automation.created_at)}`}
         actions={
           <>
+            <Button variant="outline" render={<Link href={`/dashboard/automations/${automation.id}/workflow`} />}>
+              <WorkflowIcon className="size-4" />
+              {automation.workflow_id ? "Edit workflow" : "Build workflow"}
+            </Button>
             <Button variant="outline" onClick={() => setEditOpen(true)}>
               <Pencil className="size-4" />
               Edit
@@ -79,16 +122,32 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
               {automation.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}
               {automation.enabled ? "Pause" : "Activate"}
             </Button>
-            <Button
-              variant="destructive"
-              onClick={async () => {
-                await remove.mutateAsync(automation.id);
-                router.push("/dashboard/automations");
-              }}
-            >
-              <Trash2 className="size-4" />
-              Delete
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger render={<Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" />}>
+                <Trash2 className="size-4" />
+                <span className="sr-only">Delete</span>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete this automation?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    &ldquo;{automation.keyword}&rdquo; will stop running immediately. This can&apos;t be undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onClick={async () => {
+                      await remove.mutateAsync(automation.id);
+                      router.push("/dashboard/automations");
+                    }}
+                  >
+                    Delete
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </>
         }
       />
@@ -96,62 +155,98 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={automation.enabled ? "active" : "paused"} />
         <Badge variant="outline">{MATCH_TYPE_LABELS[automation.match_type]}</Badge>
-        {automation.dry_run && <Badge variant="outline">Dry run</Badge>}
+        <Badge variant="outline">{automation.media_scope === "SPECIFIC_MEDIA" ? "This post only" : "Every post"}</Badge>
+        {automation.workflow_id && <Badge variant="outline">Workflow v{automation.workflow_version}</Badge>}
+        {automation.dry_run && <Badge variant="outline">Test mode</Badge>}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-accent">
+      <Card>
+        <CardContent className="grid grid-cols-3 divide-x divide-border">
+          <div className="flex items-center gap-3 pr-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
               <Layers className="size-4 text-accent-foreground" />
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Priority</p>
               <p className="font-heading text-xl font-semibold">{automation.priority}</p>
             </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-accent">
+          </div>
+          <div className="flex items-center gap-3 px-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
               <Clock className="size-4 text-accent-foreground" />
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Cooldown</p>
               <p className="font-heading text-xl font-semibold">{automation.cooldown_seconds}s</p>
             </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-accent">
+          </div>
+          <div className="flex items-center gap-3 pl-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
               <FlaskConical className="size-4 text-accent-foreground" />
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Max triggers</p>
               <p className="font-heading text-xl font-semibold">{automation.max_triggers_per_user ?? "∞"}</p>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Message preview</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="max-w-sm rounded-2xl rounded-tl-sm bg-muted px-4 py-3 text-sm whitespace-pre-wrap">
-            {automation.message_template}
           </div>
         </CardContent>
       </Card>
 
+      {automation.media_scope === "SPECIFIC_MEDIA" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Scoped post</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {scopedMedia.isLoading && <Skeleton className="h-16 w-full rounded-lg" />}
+            {!scopedMedia.isLoading && scopedMedia.data && (
+              <div className="flex items-center gap-3">
+                <div className="relative size-14 shrink-0 overflow-hidden rounded-lg bg-muted">
+                  {(scopedMedia.data.thumbnail_url || scopedMedia.data.media_url) && (
+                    // eslint-disable-next-line @next/next/no-img-element -- remote Meta CDN URL
+                    <img
+                      src={scopedMedia.data.thumbnail_url ?? scopedMedia.data.media_url ?? undefined}
+                      alt={scopedMedia.data.caption ?? "Instagram post"}
+                      className="size-full object-cover"
+                    />
+                  )}
+                </div>
+                <p className="line-clamp-2 flex-1 text-sm text-muted-foreground">
+                  {scopedMedia.data.caption || "No caption"}
+                </p>
+                {scopedMedia.data.permalink && (
+                  <Button variant="ghost" size="icon-sm" render={<a href={scopedMedia.data.permalink} target="_blank" rel="noreferrer" />}>
+                    <ExternalLink className="size-4" />
+                  </Button>
+                )}
+              </div>
+            )}
+            {!scopedMedia.isLoading && !scopedMedia.data && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Images className="size-4 shrink-0" />
+                This automation only runs on one specific post — open the{" "}
+                <Link
+                  href={`/dashboard/instagram-accounts/${automation.instagram_account_id}/media`}
+                  className="text-primary hover:underline"
+                >
+                  Media Library
+                </Link>{" "}
+                to find it.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
-          <CardTitle>Link</CardTitle>
+          <CardTitle>Message</CardTitle>
         </CardHeader>
-        <CardContent>
-          <p className="flex items-center gap-2 truncate text-sm text-muted-foreground">
+        <CardContent className="flex flex-col gap-3">
+          <div className="max-w-sm rounded-2xl rounded-tl-sm bg-muted px-4 py-3 text-sm whitespace-pre-wrap">
+            {automation.message_template}
+          </div>
+          <p className="flex items-center gap-2 truncate border-t border-border pt-3 text-sm text-muted-foreground">
             <Link2 className="size-4 shrink-0" />
             {automation.link || "No link set"}
           </p>
@@ -190,8 +285,11 @@ function EditAutomationDialog({
     dry_run: automation.dry_run,
   });
   const [isSaving, setIsSaving] = useState(false);
+  const regexInvalid =
+    form.match_type === "REGEX" && !!form.keyword && !isValidRegexPattern(form.keyword);
 
   async function handleSave() {
+    if (regexInvalid) return;
     setIsSaving(true);
     try {
       await onSave(form);
@@ -215,7 +313,9 @@ function EditAutomationDialog({
               id="edit-keyword"
               value={form.keyword}
               onChange={(e) => setForm((f) => ({ ...f, keyword: e.target.value }))}
+              aria-invalid={regexInvalid}
             />
+            {regexInvalid && <p className="text-xs text-destructive">That&apos;s not a valid regular expression.</p>}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -294,7 +394,10 @@ function EditAutomationDialog({
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-border p-3">
-            <p className="text-sm font-medium">Dry run</p>
+            <div>
+              <p className="text-sm font-medium">Test mode</p>
+              <p className="text-xs text-muted-foreground">Log matches but never actually send a DM.</p>
+            </div>
             <Switch
               checked={form.dry_run}
               onCheckedChange={(checked) => setForm((f) => ({ ...f, dry_run: checked }))}
@@ -306,7 +409,7 @@ function EditAutomationDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={isSaving}>
+          <Button onClick={handleSave} disabled={isSaving || regexInvalid}>
             {isSaving && <Loader2 className="size-4 animate-spin" />}
             Save changes
           </Button>

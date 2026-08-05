@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/shared/form-field";
+import { AuthStepHeader } from "@/features/auth/components/auth-step-header";
 import { useForgotPassword } from "@/hooks/auth/usePasswordReset";
 import { ApiError } from "@/lib/api/envelope";
 
@@ -49,15 +50,11 @@ export function ForgotPasswordForm() {
         Back to login
       </Link>
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex size-11 items-center justify-center rounded-2xl bg-primary/10">
-          <MailCheck className="size-5 text-primary" strokeWidth={1.75} />
-        </div>
-        <h1 className="mt-2 font-heading text-2xl font-semibold tracking-tight">Forgot your password?</h1>
-        <p className="text-sm text-muted-foreground">
-          Enter your email or phone and we&apos;ll send you a code to reset it.
-        </p>
-      </div>
+      <AuthStepHeader
+        icon={MailCheck}
+        title="Forgot your password?"
+        description="Enter your email or phone and we'll send you a code to reset it."
+      />
 
       <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
         <FormField label="Email or phone" htmlFor="identifier" error={errors.identifier?.message}>

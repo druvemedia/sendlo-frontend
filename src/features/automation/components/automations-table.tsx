@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { MoreHorizontal, Pause, Play, Trash2, Zap } from "lucide-react";
+import { Images, MoreHorizontal, Pause, Play, Trash2, Workflow as WorkflowIcon, Zap } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -22,10 +22,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { QueryErrorState } from "@/components/shared/query-error-state";
 import { useAutomations } from "@/hooks/automation/useAutomations";
 import { useUpdateAutomation } from "@/hooks/automation/useUpdateAutomation";
 import { useDeleteAutomation } from "@/hooks/automation/useDeleteAutomation";
 import { useInstagramAccounts } from "@/hooks/instagram/useInstagramAccounts";
+import { useInstagramUsernameMap } from "@/hooks/instagram/useInstagramUsername";
 import { MATCH_TYPE_LABELS } from "@/constants/matchTypes";
 import { formatDate } from "@/lib/format";
 import type { Automation } from "@/types/automation";
@@ -37,12 +39,24 @@ function AutomationTableRow({ automation, username }: { automation: Automation; 
   return (
     <TableRow>
       <TableCell>
-        <Link
-          href={`/dashboard/automations/${automation.id}`}
-          className="font-medium hover:text-primary hover:underline"
-        >
-          {automation.keyword}
-        </Link>
+        <div className="flex items-center gap-1.5">
+          <Link
+            href={`/dashboard/automations/${automation.id}`}
+            className="font-medium hover:text-primary hover:underline"
+          >
+            {automation.keyword}
+          </Link>
+          {automation.media_scope === "SPECIFIC_MEDIA" && (
+            <span title="Scoped to one post">
+              <Images className="size-3.5 shrink-0 text-muted-foreground" />
+            </span>
+          )}
+          {automation.workflow_id && (
+            <span title={`Workflow v${automation.workflow_version}`}>
+              <WorkflowIcon className="size-3.5 shrink-0 text-primary" />
+            </span>
+          )}
+        </div>
       </TableCell>
       <TableCell>
         <StatusBadge status={automation.enabled ? "active" : "paused"} />
@@ -91,8 +105,9 @@ function AutomationTableRow({ automation, username }: { automation: Automation; 
 }
 
 export function AutomationsTable({ limit }: { limit?: number }) {
-  const { data: automations, isLoading } = useAutomations();
+  const { data: automations, isLoading, isError, error, refetch } = useAutomations();
   const { data: accounts } = useInstagramAccounts();
+  const usernames = useInstagramUsernameMap(accounts);
 
   const rows = limit ? automations?.slice(0, limit) : automations;
 
@@ -104,6 +119,10 @@ export function AutomationsTable({ limit }: { limit?: number }) {
         ))}
       </div>
     );
+  }
+
+  if (isError) {
+    return <QueryErrorState error={error} onRetry={() => refetch()} />;
   }
 
   if (!rows || rows.length === 0) {
@@ -136,7 +155,7 @@ export function AutomationsTable({ limit }: { limit?: number }) {
             <AutomationTableRow
               key={automation.id}
               automation={automation}
-              username={accounts?.find((a) => a.id === automation.instagram_account_id)?.username ?? undefined}
+              username={usernames.get(automation.instagram_account_id)}
             />
           ))}
         </TableBody>

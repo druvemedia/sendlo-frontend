@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Clock, Layers, Link2 } from "lucide-react";
+import { Clock, Images, Layers, Link2, Workflow as WorkflowIcon } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -12,7 +12,19 @@ export function AutomationCard({ automation, username }: { automation: Automatio
       <Card className="h-full transition-shadow hover:shadow-md">
         <CardHeader className="flex-row items-start justify-between">
           <div className="flex flex-col gap-1">
-            <h3 className="font-heading text-sm font-semibold">{automation.keyword}</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="font-heading text-sm font-semibold">{automation.keyword}</h3>
+              {automation.media_scope === "SPECIFIC_MEDIA" && (
+                <span title="Scoped to one post">
+                  <Images className="size-3.5 shrink-0 text-muted-foreground" />
+                </span>
+              )}
+              {automation.workflow_id && (
+                <span title={`Workflow v${automation.workflow_version}`}>
+                  <WorkflowIcon className="size-3.5 shrink-0 text-primary" />
+                </span>
+              )}
+            </div>
             <p className="text-xs text-muted-foreground">{username ? `@${username}` : "Instagram account"}</p>
           </div>
           <StatusBadge status={automation.enabled ? "active" : "paused"} />

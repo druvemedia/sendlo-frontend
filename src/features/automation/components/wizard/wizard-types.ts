@@ -11,6 +11,7 @@ export const EMPTY_WIZARD_DATA: AutomationCreateInput = {
   match_type: "CONTAINS",
   message_template: "Hey {{username}} 👋 here's what you asked for: {{link}}",
   link: "",
+  instagram_media_id: null,
   priority: 0,
   cooldown_seconds: 0,
   max_triggers_per_user: null,

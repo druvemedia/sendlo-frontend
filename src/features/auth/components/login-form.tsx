@@ -6,11 +6,12 @@ import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { PasswordInput } from "@/components/shared/password-input";
 import { FormField } from "@/components/shared/form-field";
 import { GoogleSignInButton } from "@/features/auth/components/google-sign-in-button";
 import { useLogin } from "@/hooks/auth/useLogin";
@@ -80,24 +81,14 @@ export function LoginForm() {
             </Link>
           }
         >
-          <div className="relative">
-            <Input
-              id="password"
-              type={showPassword ? "text" : "password"}
-              placeholder="••••••••"
-              autoComplete="current-password"
-              className="pr-9"
-              {...register("password")}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((s) => !s)}
-              className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-            >
-              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-            </button>
-          </div>
+          <PasswordInput
+            id="password"
+            visible={showPassword}
+            onToggleVisible={() => setShowPassword((s) => !s)}
+            placeholder="••••••••"
+            autoComplete="current-password"
+            {...register("password")}
+          />
         </FormField>
 
         <Button type="submit" className="mt-1 h-9" disabled={isSubmitting}>

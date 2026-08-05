@@ -1,12 +1,3 @@
-export interface DmTemplate {
-  id: string;
-  name: string;
-  category: "sales" | "lead-magnet" | "coupon" | "course" | "general";
-  message: string;
-  updatedAt: string;
-  archived: boolean;
-}
-
 export interface Contact {
   id: string;
   username: string;
@@ -16,16 +7,6 @@ export interface Contact {
   tags: string[];
   totalMessages: number;
   automationsTriggered: number;
-}
-
-export type PlanId = "free" | "starter" | "pro" | "business";
-
-export interface Invoice {
-  id: string;
-  date: string;
-  amount: number;
-  status: "paid" | "pending" | "failed";
-  pdfUrl: string;
 }
 
 export interface Integration {

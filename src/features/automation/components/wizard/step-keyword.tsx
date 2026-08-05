@@ -3,13 +3,15 @@
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MATCH_TYPES } from "@/constants/matchTypes";
+import { MATCH_TYPES, isValidRegexPattern } from "@/constants/matchTypes";
 import { cn } from "@/lib/utils";
 import type { WizardStepProps } from "@/features/automation/components/wizard/wizard-types";
 
 const SUGGESTIONS = ["link", "price", "course", "ebook"];
 
 export function StepKeyword({ data, update }: WizardStepProps) {
+  const regexInvalid = data.match_type === "REGEX" && data.keyword.length > 0 && !isValidRegexPattern(data.keyword);
+
   return (
     <div className="flex flex-col gap-5">
       <div>
@@ -20,13 +22,15 @@ export function StepKeyword({ data, update }: WizardStepProps) {
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="keyword">Keyword</Label>
+        <Label htmlFor="keyword">{data.match_type === "REGEX" ? "Pattern" : "Keyword"}</Label>
         <Input
           id="keyword"
           value={data.keyword}
           onChange={(e) => update({ keyword: e.target.value })}
-          placeholder="e.g. link"
+          placeholder={data.match_type === "REGEX" ? "e.g. ^(link|price)$" : "e.g. link"}
+          aria-invalid={regexInvalid}
         />
+        {regexInvalid && <p className="text-xs text-destructive">That&apos;s not a valid regular expression.</p>}
         <div className="mt-1 flex flex-wrap gap-2">
           {SUGGESTIONS.map((s) => (
             <button

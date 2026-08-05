@@ -7,21 +7,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { QueryErrorState } from "@/components/shared/query-error-state";
 import { useAutomations } from "@/hooks/automation/useAutomations";
 import { useInstagramAccounts } from "@/hooks/instagram/useInstagramAccounts";
+import { useInstagramUsernameMap } from "@/hooks/instagram/useInstagramUsername";
 import { MATCH_TYPE_LABELS } from "@/constants/matchTypes";
 
 // automation-service exposes no per-automation delivery/click stats (guide
 // §00 §3.6 — no analytics service), so this shows the most recently created
 // automation instead of a fictional "top performer."
 export function TopAutomationCard() {
-  const { data: automations, isLoading } = useAutomations();
+  const { data: automations, isLoading, isError, error, refetch } = useAutomations();
   const { data: accounts } = useInstagramAccounts();
+  const usernames = useInstagramUsernameMap(accounts);
 
   const latest = automations
     ?.slice()
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
-  const username = accounts?.find((a) => a.id === latest?.instagram_account_id)?.username;
+  const username = latest ? usernames.get(latest.instagram_account_id) : undefined;
 
   return (
     <Card>
@@ -31,7 +34,9 @@ export function TopAutomationCard() {
       <CardContent>
         {isLoading && <Skeleton className="h-28 w-full rounded-lg" />}
 
-        {!isLoading && !latest && (
+        {isError && <QueryErrorState error={error} onRetry={() => refetch()} />}
+
+        {!isLoading && !isError && !latest && (
           <EmptyState
             icon={Zap}
             title="No automations yet"

@@ -10,14 +10,11 @@ import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/shared/form-field";
 import { useChangePassword } from "@/hooks/auth/useChangePassword";
 import { ApiError } from "@/lib/api/envelope";
+import { passwordSchema } from "@/lib/validation/password";
 
 const schema = z.object({
   current_password: z.string().min(1, "Enter your current password"),
-  new_password: z
-    .string()
-    .min(8, "Must be at least 8 characters")
-    .regex(/[a-zA-Z]/, "Must contain at least one letter")
-    .regex(/[0-9]/, "Must contain at least one digit"),
+  new_password: passwordSchema,
 });
 type Values = z.infer<typeof schema>;
 

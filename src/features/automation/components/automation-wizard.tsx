@@ -13,6 +13,7 @@ import { StepKeyword } from "@/features/automation/components/wizard/step-keywor
 import { StepMessage } from "@/features/automation/components/wizard/step-message";
 import { StepDetails } from "@/features/automation/components/wizard/step-details";
 import { StepReview } from "@/features/automation/components/wizard/step-review";
+import { isValidRegexPattern } from "@/constants/matchTypes";
 import type { AutomationCreateInput } from "@/types/automation";
 
 const STEPS = [
@@ -28,7 +29,8 @@ function isStepValid(step: number, data: AutomationCreateInput) {
     case 0:
       return !!data.instagram_account_id;
     case 1:
-      return data.keyword.trim().length > 0;
+      if (data.keyword.trim().length === 0) return false;
+      return data.match_type !== "REGEX" || isValidRegexPattern(data.keyword);
     case 2:
       return data.message_template.trim().length > 0;
     default:
@@ -36,10 +38,20 @@ function isStepValid(step: number, data: AutomationCreateInput) {
   }
 }
 
-export function AutomationWizard() {
+export function AutomationWizard({
+  initialAccountId,
+  initialMediaId,
+}: {
+  initialAccountId?: string;
+  initialMediaId?: string;
+} = {}) {
   const router = useRouter();
   const [step, setStep] = useState(0);
-  const [data, setData] = useState<AutomationCreateInput>(EMPTY_WIZARD_DATA);
+  const [data, setData] = useState<AutomationCreateInput>({
+    ...EMPTY_WIZARD_DATA,
+    instagram_account_id: initialAccountId ?? EMPTY_WIZARD_DATA.instagram_account_id,
+    instagram_media_id: initialMediaId ?? EMPTY_WIZARD_DATA.instagram_media_id,
+  });
   const createAutomation = useCreateAutomation();
 
   const update = (patch: Partial<AutomationCreateInput>) => setData((prev) => ({ ...prev, ...patch }));
@@ -53,8 +65,12 @@ export function AutomationWizard() {
       setStep((s) => s + 1);
       return;
     }
-    await createAutomation.mutateAsync({ ...data, link: data.link || null });
-    router.push("/dashboard/automations");
+    // Land on the new automation's own detail page, not the flat list — that's
+    // where "Build workflow" (public replies, hide comment, wait-for-reply,
+    // buttons) actually lives, and it's easy to miss if the wizard just drops
+    // the creator back on the list with no next step surfaced.
+    const created = await createAutomation.mutateAsync({ ...data, link: data.link || null });
+    router.push(`/dashboard/automations/${created.id}`);
   }
 
   return (

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CreditCard, LogOut, Settings, User } from "lucide-react";
+import { CreditCard, HelpCircle, LogOut, Settings, User } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,6 +48,10 @@ export function UserMenu() {
         <DropdownMenuItem render={<Link href="/dashboard/billing" />}>
           <CreditCard className="size-4" />
           Billing
+        </DropdownMenuItem>
+        <DropdownMenuItem render={<Link href="/dashboard/help" />}>
+          <HelpCircle className="size-4" />
+          Help
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={handleLogout}>

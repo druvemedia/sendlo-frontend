@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/shared/form-field";
+import { AuthStepHeader } from "@/features/auth/components/auth-step-header";
 import { useRegisterAddIdentifier } from "@/hooks/auth/useRegistration";
 import { useRegistrationStore } from "@/store/registration.store";
 import { useRequireRegistration } from "@/hooks/auth/useRequireRegistration";
@@ -61,17 +62,11 @@ export function AddIdentifierForm() {
         Back
       </Link>
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex size-11 items-center justify-center rounded-2xl bg-primary/10">
-          <UserRoundPlus className="size-5 text-primary" strokeWidth={1.75} />
-        </div>
-        <h1 className="mt-2 font-heading text-2xl font-semibold tracking-tight">
-          Add your {missingChannel === "email" ? "email" : "phone number"}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Almost there — we need both a verified email and phone number before you can set a password.
-        </p>
-      </div>
+      <AuthStepHeader
+        icon={UserRoundPlus}
+        title={<>Add your {missingChannel === "email" ? "email" : "phone number"}</>}
+        description="Almost there — we need both a verified email and phone number before you can set a password."
+      />
 
       <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
         <FormField

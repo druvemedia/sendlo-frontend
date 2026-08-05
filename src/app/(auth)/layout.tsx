@@ -20,7 +20,7 @@ function AuthLayoutContent({ children }: { children: React.ReactNode }) {
         <div className="pointer-events-none absolute -bottom-24 -right-24 size-96 rounded-full bg-primary/20 blur-3xl" />
 
         <Link href="/" className="relative z-10">
-          <Logo className="text-white [&>div:first-child]:bg-white [&>div:first-child]:text-[#04101d]" />
+          <Logo className="text-white" />
         </Link>
 
         <div className="relative z-10 flex flex-col gap-8">

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Logo } from "@/components/shared/logo";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
-import { NotificationsDropdown } from "@/components/layout/notifications-dropdown";
+// import { NotificationsDropdown } from "@/components/layout/notifications-dropdown";
 import { UserMenu } from "@/components/layout/user-menu";
 import { SIDEBAR_NAV, SIDEBAR_NAV_BOTTOM } from "@/config/nav";
 import { useUiStore } from "@/store/ui.store";
@@ -62,7 +62,10 @@ export function Topbar() {
 
       <div className="ml-auto flex items-center gap-1.5">
         <ThemeToggle />
-        <NotificationsDropdown />
+        {/* TODO(backend): no notifications feed exists — AuthSecurityEvent has
+            zero consumers, see frontend handbook §18-not-implemented.md §18.4.
+            Uncomment once a real notifications endpoint exists. */}
+        {/* <NotificationsDropdown /> */}
         <UserMenu />
       </div>
     </header>

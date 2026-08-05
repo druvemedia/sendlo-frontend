@@ -15,3 +15,16 @@ export const MATCH_TYPE_LABELS: Record<MatchType, string> = {
   ENDS_WITH: "Ends with",
   REGEX: "Regex",
 };
+
+// Client-side mirror of the backend's own regex-compile check (422
+// InvalidRegex) — catches an obviously broken pattern before the round trip,
+// per the integration checklist's "REGEX client validation" requirement.
+// The backend is still the source of truth; this only avoids the common case.
+export function isValidRegexPattern(pattern: string): boolean {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}

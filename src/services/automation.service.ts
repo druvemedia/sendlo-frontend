@@ -34,4 +34,17 @@ export const automationService = {
   async remove(id: string): Promise<void> {
     await automationApiClient.delete(`/automation/${id}`);
   },
+
+  // Bulk lookup for a media gallery page — call once per page/viewport with
+  // every visible media id, never once per card (see
+  // docs/WORKFLOW_ENGINE_INTEGRATION.md §3, "avoid an N+1 pattern"). Response
+  // is a map keyed by instagram_media_id, containing only the ids that
+  // actually have a SPECIFIC_MEDIA automation attached.
+  async getMediaStatus(mediaIds: string[]): Promise<Record<string, Automation>> {
+    const { data } = await automationApiClient.get<ApiEnvelope<Record<string, Automation>>>(
+      "/automation/media-status",
+      { params: { instagram_media_id: mediaIds } }
+    );
+    return unwrap(data);
+  },
 };
