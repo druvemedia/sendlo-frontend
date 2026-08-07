@@ -11,7 +11,12 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 30_000,
             retry: 1,
-            refetchOnWindowFocus: false,
+            refetchOnWindowFocus: true,
+          },
+          mutations: {
+            // Never blind-retry a mutation in this API — OTP sends, brute-force windows, and
+            // side-effecting creates are not safe to auto-repeat. See docs §13.6.
+            retry: false,
           },
         },
       })

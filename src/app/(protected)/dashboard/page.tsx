@@ -1,58 +1,59 @@
 "use client";
 
-import { Loader2, CheckCircle2, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { useMe } from "@/hooks/auth/useMe";
-import { useAuth } from "@/providers/AuthProvider";
+import { motion } from "framer-motion";
+import { Greeting } from "@/components/dashboard/greeting";
+import { GettingStartedChecklist } from "@/components/dashboard/getting-started-checklist";
+import { WorkspaceOverview } from "@/components/dashboard/workspace-overview";
+import { TodaysBusiness } from "@/components/dashboard/todays-business";
+import { ConnectedAccountsSection } from "@/components/dashboard/connected-accounts-section";
+import { RecentActivity } from "@/components/dashboard/recent-activity";
+import { AiSuggestions } from "@/components/dashboard/ai-suggestions";
+import { CurrentlyBuilding } from "@/components/dashboard/currently-building";
 
-/**
- * Placeholder landing screen — validates the login/register flow end-to-end. The real dashboard
- * (widgets, sidebar, activity feed) is a separate build; this only proves auth actually works.
- */
+const container = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.06 } },
+};
+
+const item = {
+  hidden: { opacity: 0, y: 10 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: "easeOut" as const } },
+};
+
 export default function DashboardPage() {
-  const { data: user, isLoading } = useMe();
-  const { logout } = useAuth();
-
-  if (isLoading || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
   return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user.name}</h1>
-        <p className="text-sm text-muted-foreground">You&apos;re signed in to Sendlo.</p>
+    <motion.div
+      variants={container}
+      initial="hidden"
+      animate="show"
+      className="mx-auto flex max-w-[1000px] flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8"
+    >
+      <motion.div variants={item}>
+        <Greeting />
+      </motion.div>
+      <motion.div variants={item}>
+        <GettingStartedChecklist />
+      </motion.div>
+      <motion.div variants={item}>
+        <WorkspaceOverview />
+      </motion.div>
+      <motion.div variants={item}>
+        <TodaysBusiness />
+      </motion.div>
+      <motion.div variants={item}>
+        <ConnectedAccountsSection />
+      </motion.div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <motion.div variants={item}>
+          <RecentActivity />
+        </motion.div>
+        <motion.div variants={item}>
+          <AiSuggestions />
+        </motion.div>
       </div>
-
-      <div className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm">
-        <Row label="Email" value={user.email} verified={user.email_verified} />
-        <Row label="Phone" value={user.phone ?? "Not added"} verified={user.phone_verified} />
-        <Row label="Google account" value={user.google_linked ? "Linked" : "Not linked"} verified={user.google_linked} />
-      </div>
-
-      <Button variant="outline" onClick={logout}>
-        Log out
-      </Button>
-    </div>
-  );
-}
-
-function Row({ label, value, verified }: { label: string; value: string; verified: boolean }) {
-  return (
-    <div className="flex items-center justify-between text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-1.5 font-medium">
-        {value}
-        {verified ? (
-          <CheckCircle2 className="size-4 text-success" />
-        ) : (
-          <XCircle className="size-4 text-muted-foreground" />
-        )}
-      </span>
-    </div>
+      <motion.div variants={item}>
+        <CurrentlyBuilding />
+      </motion.div>
+    </motion.div>
   );
 }

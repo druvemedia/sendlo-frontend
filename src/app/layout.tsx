@@ -3,6 +3,8 @@ import { Toaster } from "sonner";
 import { QueryProvider } from "@/providers/QueryProvider";
 import { GoogleAuthProvider } from "@/providers/GoogleAuthProvider";
 import { AuthProvider } from "@/providers/AuthProvider";
+import { ThemeProvider } from "@/providers/ThemeProvider";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,11 +20,15 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="antialiased">
-        <QueryProvider>
-          <GoogleAuthProvider>
-            <AuthProvider>{children}</AuthProvider>
-          </GoogleAuthProvider>
-        </QueryProvider>
+        <ThemeProvider>
+          <QueryProvider>
+            <GoogleAuthProvider>
+              <AuthProvider>
+                <TooltipProvider>{children}</TooltipProvider>
+              </AuthProvider>
+            </GoogleAuthProvider>
+          </QueryProvider>
+        </ThemeProvider>
         <Toaster position="top-center" richColors />
       </body>
     </html>

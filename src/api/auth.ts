@@ -16,6 +16,8 @@ import {
   ForgotPasswordInput,
   ResetPasswordInput,
   ChangePasswordInput,
+  ChangePhoneStartInput,
+  VerifyCodeInput,
 } from "@/types/auth";
 
 const BASE = env.authApiUrl;
@@ -52,6 +54,12 @@ export const auth = {
 
   changePassword: (input: ChangePasswordInput) =>
     apiRequest<null>(BASE, "/auth/password/change", { method: "POST", body: input }),
+
+  changePhoneStart: (input: ChangePhoneStartInput) =>
+    apiRequest<null>(BASE, "/auth/phone/change/start", { method: "POST", body: input }),
+
+  changePhoneVerify: (input: VerifyCodeInput) =>
+    apiRequest<null>(BASE, "/auth/phone/change/verify", { method: "POST", body: input }),
 
   getSessions: () => apiRequest<Session[]>(BASE, "/auth/sessions"),
 
