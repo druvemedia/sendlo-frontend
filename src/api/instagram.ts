@@ -1,6 +1,13 @@
 import { apiRequest } from "@/services/interceptor";
 import { env } from "@/config/env";
-import { InstagramAccount, InstagramStatus, ConnectResponse, OAuthCallbackResult } from "@/types/instagram";
+import {
+  InstagramAccount,
+  InstagramStatus,
+  ConnectResponse,
+  OAuthCallbackResult,
+  MediaSyncResult,
+  MediaListResult,
+} from "@/types/instagram";
 
 const BASE = env.instagramApiUrl;
 
@@ -21,4 +28,13 @@ export const instagram = {
   disconnect: (accountId: string) => apiRequest<null>(BASE, `/accounts/${accountId}/disconnect`, { method: "POST" }),
 
   getStatus: () => apiRequest<InstagramStatus>(BASE, "/instagram/status"),
+
+  refreshProfile: (accountId: string) =>
+    apiRequest<InstagramAccount>(BASE, `/accounts/${accountId}/refresh-profile`, { method: "POST" }),
+
+  syncMedia: (accountId: string) =>
+    apiRequest<MediaSyncResult>(BASE, `/accounts/${accountId}/media/sync`, { method: "POST" }),
+
+  listMedia: (accountId: string, { limit = 25, offset = 0 }: { limit?: number; offset?: number } = {}) =>
+    apiRequest<MediaListResult>(BASE, `/accounts/${accountId}/media?limit=${limit}&offset=${offset}`),
 };

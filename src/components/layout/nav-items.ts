@@ -35,14 +35,14 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Main",
     items: [
       { label: "Home", href: "/dashboard", icon: Home, enabled: true },
-      { label: "Inbox", href: "/inbox", icon: Inbox, enabled: false },
       { label: "Contacts", href: "/contacts", icon: Users, enabled: false },
     ],
   },
   {
-    label: "Channels",
+    label: "Communication",
     items: [
-      { label: "Instagram", href: "/instagram", icon: Camera, enabled: false },
+      { label: "Instagram", href: "/instagram", icon: Camera, enabled: true },
+      { label: "Inbox", href: "/inbox", icon: Inbox, enabled: false },
       { label: "WhatsApp", href: "/whatsapp", icon: MessageCircle, enabled: false },
       { label: "Reviews", href: "/reviews", icon: Star, enabled: false },
     ],
@@ -58,11 +58,20 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Account",
     items: [
-      { label: "Billing", href: "/billing", icon: CreditCard, enabled: false },
+      { label: "Billing", href: "/billing", icon: CreditCard, enabled: true },
       { label: "Team", href: "/team", icon: UsersRound, enabled: false },
       { label: "Integrations", href: "/integrations", icon: LayoutGrid, enabled: false },
-      { label: "Settings", href: "/settings", icon: Settings, enabled: false },
+      { label: "Settings", href: "/settings", icon: Settings, enabled: true },
       { label: "Support", href: "/support", icon: HelpCircle, enabled: false },
     ],
   },
 ];
+
+/** Routes that render their own full-height left workspace nav (ChannelWorkspaceLayout) — the app
+ * sidebar collapses to an icon rail on these so the two navs don't compete for width. */
+const WORKSPACE_ROUTE_PREFIXES = ["/instagram", "/whatsapp", "/reviews"];
+
+export function isWorkspaceRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return WORKSPACE_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}

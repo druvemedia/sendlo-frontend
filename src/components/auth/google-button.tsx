@@ -43,7 +43,12 @@ function ConfiguredGoogleButton({ label = "Continue with Google", onSuccess }: G
       try {
         await googleCallback.mutateAsync({
           code: response.code,
-          redirect_uri: env.googleRedirectUri,
+          // `useGoogleLogin`'s default ux_mode is "popup" — Google Identity Services always uses
+          // the literal string "postmessage" as the redirect_uri for popup-based code exchange,
+          // never the app's own callback URL. Sending anything else here makes the backend's
+          // server-side token exchange with Google fail with a redirect_uri mismatch (surfaces as
+          // a 502 from POST /auth/google/callback, per docs/frontend-integration/02-api-reference.md).
+          redirect_uri: "postmessage",
         });
         onSuccess();
       } catch {

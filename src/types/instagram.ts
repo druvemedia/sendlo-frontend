@@ -35,3 +35,31 @@ export interface OAuthCallbackDenied {
 }
 
 export type OAuthCallbackResult = InstagramAccount | OAuthCallbackDenied | null;
+
+export interface CreatorMedia {
+  id: string;
+  instagram_account_id: string;
+  platform: string; // "INSTAGRAM" today
+  platform_media_id: string;
+  caption: string | null;
+  media_type: "IMAGE" | "VIDEO" | "CAROUSEL_ALBUM" | null;
+  // "FEED" | "REELS" | "STORY" — check this, not media_type, to identify a Reel
+  media_product_type: string | null;
+  media_url: string | null;
+  thumbnail_url: string | null;
+  permalink: string | null;
+  posted_at: string | null;
+  like_count: number | null;
+  comments_count: number | null;
+  created_at: string;
+}
+
+export interface MediaSyncResult {
+  synced_count: number;
+  items: CreatorMedia[];
+}
+
+export interface MediaListResult {
+  items: CreatorMedia[];
+  total: number;
+}

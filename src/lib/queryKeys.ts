@@ -5,4 +5,13 @@ export const qk = {
   instagramStatus: ["instagramStatus"] as const,
   instagramAccounts: ["instagramAccounts"] as const,
   automations: ["automations"] as const,
+  automationWorkflow: (automationId: string) => ["automation", "workflow", automationId] as const,
+  automationMediaStatus: (mediaIds: string[]) => ["automation", "media-status", ...mediaIds.sort()] as const,
+  instagramMedia: (accountId: string, offset: number) => ["instagram", "media", accountId, offset] as const,
+  plans: ["plans"] as const,
+  currentPlan: ["currentPlan"] as const,
+  billingStatus: ["billingStatus"] as const,
+  subscription: ["subscription"] as const,
+  payments: ["payments"] as const,
+  invoices: ["invoices"] as const,
 };

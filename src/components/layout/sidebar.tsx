@@ -4,35 +4,72 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { NAV_GROUPS } from "@/components/layout/nav-items";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { NAV_GROUPS, isWorkspaceRoute } from "@/components/layout/nav-items";
 import { useMe } from "@/hooks/auth/useMe";
 import { cn } from "@/lib/utils";
 
-function Logo() {
+function Logo({ collapsed }: { collapsed: boolean }) {
   return (
-    <Link href="/dashboard" className="flex items-center gap-2.5 px-2">
-      <span className="flex size-7 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
+    <Link href="/dashboard" className={cn("flex items-center gap-2.5", collapsed ? "justify-center px-0" : "px-2")}>
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
         S
       </span>
-      <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>
+      {!collapsed && <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>}
     </Link>
   );
 }
 
-export function SidebarNav() {
+export function SidebarNav({ collapsed = false }: { collapsed?: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav className="flex flex-col gap-5">
       {NAV_GROUPS.map((group) => (
         <div key={group.label}>
-          <div className="mb-1.5 px-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {group.label}
-          </div>
+          {!collapsed && (
+            <div className="mb-1.5 px-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {group.label}
+            </div>
+          )}
           <div className="flex flex-col gap-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
-              const active = item.enabled && pathname === item.href;
+              const active = item.enabled && pathname?.startsWith(item.href);
+
+              if (collapsed) {
+                const iconEl = (
+                  <span
+                    className={cn(
+                      "flex size-9 items-center justify-center rounded-lg transition-colors",
+                      active
+                        ? "bg-accent text-primary"
+                        : item.enabled
+                          ? "text-foreground hover:bg-secondary"
+                          : "text-muted-foreground/50"
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                  </span>
+                );
+                return (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger
+                      render={
+                        item.enabled ? (
+                          <Link href={item.href} className="flex justify-center" />
+                        ) : (
+                          <div className="flex justify-center" />
+                        )
+                      }
+                    >
+                      {iconEl}
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{item.label}{!item.enabled && " — Planned"}</TooltipContent>
+                  </Tooltip>
+                );
+              }
+
               const content = (
                 <>
                   <Icon className="size-4 shrink-0" />
@@ -69,9 +106,22 @@ export function SidebarNav() {
   );
 }
 
-function UserChip() {
+function UserChip({ collapsed }: { collapsed: boolean }) {
   const { data: user } = useMe();
   const initial = user?.name?.charAt(0).toUpperCase() ?? "?";
+
+  if (collapsed) {
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<div className="flex justify-center py-1" />}>
+          <Avatar size="sm">
+            <AvatarFallback>{initial}</AvatarFallback>
+          </Avatar>
+        </TooltipTrigger>
+        <TooltipContent side="right">{user?.name ?? "…"}</TooltipContent>
+      </Tooltip>
+    );
+  }
 
   return (
     <div className="flex items-center gap-2.5 rounded-lg px-3 py-2">
@@ -87,16 +137,24 @@ function UserChip() {
 }
 
 export function Sidebar() {
+  const pathname = usePathname();
+  const collapsed = isWorkspaceRoute(pathname);
+
   return (
-    <aside className="sticky top-0 hidden h-screen w-[236px] shrink-0 flex-col border-r border-border bg-card p-4 lg:flex">
+    <aside
+      className={cn(
+        "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card p-4 transition-[width] duration-200 lg:flex",
+        collapsed ? "w-[72px] items-center px-2.5" : "w-[236px]"
+      )}
+    >
       <div className="mb-6 pt-1">
-        <Logo />
+        <Logo collapsed={collapsed} />
       </div>
-      <div className="flex-1 overflow-y-auto">
-        <SidebarNav />
+      <div className="w-full flex-1 overflow-y-auto overflow-x-hidden">
+        <SidebarNav collapsed={collapsed} />
       </div>
-      <div className="mt-4 border-t border-border pt-3">
-        <UserChip />
+      <div className="mt-4 w-full border-t border-border pt-3">
+        <UserChip collapsed={collapsed} />
       </div>
     </aside>
   );

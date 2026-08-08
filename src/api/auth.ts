@@ -16,6 +16,7 @@ import {
   ForgotPasswordInput,
   ResetPasswordInput,
   ChangePasswordInput,
+  ChangeEmailStartInput,
   ChangePhoneStartInput,
   VerifyCodeInput,
 } from "@/types/auth";
@@ -54,6 +55,12 @@ export const auth = {
 
   changePassword: (input: ChangePasswordInput) =>
     apiRequest<null>(BASE, "/auth/password/change", { method: "POST", body: input }),
+
+  changeEmailStart: (input: ChangeEmailStartInput) =>
+    apiRequest<null>(BASE, "/auth/email/change/start", { method: "POST", body: input }),
+
+  changeEmailVerify: (input: VerifyCodeInput) =>
+    apiRequest<null>(BASE, "/auth/email/change/verify", { method: "POST", body: input }),
 
   changePhoneStart: (input: ChangePhoneStartInput) =>
     apiRequest<null>(BASE, "/auth/phone/change/start", { method: "POST", body: input }),

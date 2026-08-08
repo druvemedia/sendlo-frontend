@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import { tokenStorage } from "@/lib/tokenStorage";
-import { ensureFreshAccessToken } from "@/services/refresh";
+import { ensureFreshAccessToken, isCredentialRejection } from "@/services/refresh";
 import { auth } from "@/api/auth";
 import { FullScreenSpinner } from "@/components/shared/full-screen-spinner";
 
@@ -38,12 +38,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     useAuthStore.setState({ refreshToken: persisted });
-    ensureFreshAccessToken()
-      .catch(() => {
-        // Not shown as an error — the normal "session expired while the app was closed" case.
-        tokenStorage.clear();
-      })
-      .finally(() => setReady(true));
+
+    async function attempt() {
+      try {
+        await ensureFreshAccessToken();
+      } catch (err) {
+        if (isCredentialRejection(err)) {
+          tokenStorage.clear();
+          useAuthStore.setState({ status: "unauthenticated" });
+          return;
+        }
+        // A network/server hiccup, not a rejected token — very common right as a hard refresh
+        // fires this alongside every other page-load request, all competing for connections. One
+        // short retry recovers almost every real case instead of bouncing a valid session to the
+        // login screen over a transient race.
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        try {
+          await ensureFreshAccessToken();
+        } catch (err2) {
+          if (isCredentialRejection(err2)) tokenStorage.clear();
+          useAuthStore.setState({ status: "unauthenticated" });
+        }
+      }
+    }
+
+    attempt().finally(() => setReady(true));
   }, []);
 
   async function logout() {
