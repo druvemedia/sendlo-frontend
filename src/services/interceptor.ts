@@ -4,7 +4,8 @@ import { ApiEnvelope } from "@/types/envelope";
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
-  body?: unknown;
+  /** A FormData body (e.g. a file upload) is sent as-is, multipart — everything else is JSON. */
+  body?: unknown | FormData;
   /** Defaults to true — pass false for public endpoints (login, register, refresh itself). */
   auth?: boolean;
   headers?: Record<string, string>;
@@ -14,8 +15,11 @@ interface RequestOptions {
 
 export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, auth = true, headers: extraHeaders, _retried } = options;
+  const isFormData = body instanceof FormData;
 
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
+  // Content-Type is omitted for FormData — the browser sets it itself, including the multipart
+  // boundary, which we have no way to reproduce by hand.
+  const headers: Record<string, string> = { ...(isFormData ? {} : { "Content-Type": "application/json" }), ...extraHeaders };
   if (auth) {
     const token = await ensureFreshAccessToken();
     headers.Authorization = `Bearer ${token}`;
@@ -26,7 +30,7 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
     response = await fetch(`${baseUrl}${path}`, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "Network request failed", [], null);

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { NAV_GROUPS, isWorkspaceRoute } from "@/components/layout/nav-items";
 import { useMe } from "@/hooks/auth/useMe";
@@ -115,6 +115,7 @@ function UserChip({ collapsed }: { collapsed: boolean }) {
       <Tooltip>
         <TooltipTrigger render={<div className="flex justify-center py-1" />}>
           <Avatar size="sm">
+            <AvatarImage src={user?.avatar_url ?? undefined} alt="" />
             <AvatarFallback>{initial}</AvatarFallback>
           </Avatar>
         </TooltipTrigger>

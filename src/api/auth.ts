@@ -19,6 +19,7 @@ import {
   ChangeEmailStartInput,
   ChangePhoneStartInput,
   VerifyCodeInput,
+  UpdateProfileInput,
 } from "@/types/auth";
 
 const BASE = env.authApiUrl;
@@ -77,4 +78,14 @@ export const auth = {
   logout: () => apiRequest<null>(BASE, "/auth/logout", { method: "POST" }),
 
   getMe: () => apiRequest<User>(BASE, "/auth/me"),
+
+  updateProfile: (input: UpdateProfileInput) => apiRequest<User>(BASE, "/auth/me", { method: "PATCH", body: input }),
+
+  uploadAvatar: (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiRequest<User>(BASE, "/auth/me/avatar", { method: "POST", body: formData });
+  },
+
+  deleteAvatar: () => apiRequest<User>(BASE, "/auth/me/avatar", { method: "DELETE" }),
 };

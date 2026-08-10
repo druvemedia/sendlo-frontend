@@ -3,6 +3,7 @@ export interface User {
   name: string;
   email: string;
   phone: string | null;
+  avatar_url: string | null;
   is_active: boolean;
   email_verified: boolean;
   phone_verified: boolean;
@@ -59,6 +60,7 @@ export interface LoginInput { identifier: string; password: string; device_id?: 
 export interface GoogleCallbackInput { code: string; redirect_uri?: string; device_id?: string; device_name?: string }
 export interface ForgotPasswordInput { identifier: string }
 export interface ResetPasswordInput { identifier: string; code: string; new_password: string }
+export interface UpdateProfileInput { name: string }
 export interface ChangePasswordInput { current_password: string; new_password: string }
 export interface ChangeEmailStartInput { new_email: string }
 export interface ChangePhoneStartInput { new_phone: string }

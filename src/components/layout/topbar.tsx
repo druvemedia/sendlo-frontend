@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Search, Plus, Bell, Menu, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import {
   Popover,
   PopoverContent,
@@ -81,6 +81,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
             render={<button aria-label="Account menu" className="rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />}
           >
             <Avatar>
+              <AvatarImage src={user?.avatar_url ?? undefined} alt="" />
               <AvatarFallback>{initial}</AvatarFallback>
             </Avatar>
           </PopoverTrigger>

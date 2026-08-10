@@ -170,13 +170,23 @@ and `GET /instagram/status` (fresh, `staleTime: 0`) and routes to the **first** 
 
 ## 6.13 Profile
 
-- **Calls**: `GET /me`.
+- **Calls**: `GET /me`, `PATCH /me` (name), `POST /me/avatar` (upload/replace picture),
+  `DELETE /me/avatar` (remove picture) — see
+  [Chapter 5](05-api-integration-guide.md#patch-authme--profile-management).
 - **Actions from here**: → Change Password, → Change Email, → Change Phone, → Google link/unlink, →
   Sessions, → Login History, → Logout.
-- There is **no edit-name form** — `name` is not editable via any endpoint (see
-  [Chapter 5](05-api-integration-guide.md#get-authme)). If product wants this affordance to exist ahead
-  of a backend change, follow the placeholder strategy in [Chapter 18](18-not-implemented.md) — a
-  visibly-disabled field with a tooltip, never a silently-broken save button.
+- **Avatar display**: show `avatar_url` if set, else an initials/placeholder avatar (never a broken
+  `<img>` for a `null` URL). A creator who signed up with Google gets one automatically; anyone else
+  starts with none until they upload one.
+- **Editing the name**: an inline-editable field (or an "Edit" affordance opening a small form) calling
+  `PATCH /me` — show a saving state and reconcile the cached `User` on success/failure, same pattern as
+  any other authenticated mutation in this app.
+- **Uploading/changing the picture**: tapping the avatar (or a dedicated "Change photo" button) opens
+  the platform's native image picker, then `POST /me/avatar` as `multipart/form-data`. Show upload
+  progress/a spinner (this request can take a moment — server-side decode+re-encode), and a clear error
+  toast if the backend rejects the file (wrong type, too large, or not a genuinely valid image).
+  Provide a "Remove photo" action calling `DELETE /me/avatar`, confirm-gated the same way any other
+  destructive-feeling-but-recoverable action in this app is.
 
 ## 6.14 Settings
 
