@@ -5,7 +5,7 @@ function required(name: string, value: string | undefined): string {
 
 /**
  * Option B (per-service base URLs) — matches .env.local, which currently points all four
- * at the same gateway (api.sendlo.app). See docs/frontend-handbook/03-environment-setup.md.
+ * at the same local gateway (http://localhost). See docs/frontend-handbook/03-environment-setup.md.
  */
 export const env = {
   authApiUrl: required("NEXT_PUBLIC_AUTH_API_URL", process.env.NEXT_PUBLIC_AUTH_API_URL),
@@ -19,4 +19,12 @@ export const env = {
   googleRedirectUri: process.env.NEXT_PUBLIC_GOOGLE_REDIRECT_URI || undefined,
   instagramOAuthCallbackPath: process.env.NEXT_PUBLIC_INSTAGRAM_OAUTH_CALLBACK_PATH || "/instagram/callback",
   razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || undefined,
+
+  // Dev-only escape hatch — lets "Create Auto Reply" render without a real Instagram OAuth
+  // connection, by pretending this account id is connected. Only takes effect outside production
+  // (see usages) and only when explicitly set, so it can never leak into a real deploy by accident.
+  // The automation-service will still 404/422 on submit unless this id matches a real, owned
+  // InstagramAccount row seeded on the backend — set it to a seeded test account's real id to test
+  // the full create/publish flow, or leave it as any placeholder to just click through the form UI.
+  devFakeInstagramAccountId: process.env.NEXT_PUBLIC_DEV_FAKE_IG_ACCOUNT_ID || undefined,
 };

@@ -7,6 +7,8 @@ export const qk = {
   automations: ["automations"] as const,
   automationWorkflow: (automationId: string) => ["automation", "workflow", automationId] as const,
   automationMediaStatus: (mediaIds: string[]) => ["automation", "media-status", ...mediaIds.sort()] as const,
+  messageTemplates: ["automation", "templates", "list"] as const,
+  messageTemplate: (id: string) => ["automation", "templates", "detail", id] as const,
   instagramMedia: (accountId: string, offset: number) => ["instagram", "media", accountId, offset] as const,
   plans: ["plans"] as const,
   currentPlan: ["currentPlan"] as const,

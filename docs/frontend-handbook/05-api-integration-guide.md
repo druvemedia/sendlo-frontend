@@ -962,11 +962,15 @@ invalidate `qk.automations` and navigate back to the list.
 
 ### Message Templates — new, standalone (not capability-gated)
 
-> A reusable, named message-template library. **Not yet wired to `Automation.message_template`** —
-> there is no `template_id` field on an automation, so creating a template doesn't yet let you
+> A reusable, named message-template library. **Still not wired to the legacy `Automation.message_template`
+> field** — there is no `template_id` field on an automation, so creating a template doesn't let you
 > reference it from the automation-create form. Build this as its own "template library" section, not
 > as a selector inside automation-create. Full detail:
 > [`INSTAGRAM_AND_AUTOMATION_SERVICE_UPDATES.md`](../INSTAGRAM_AND_AUTOMATION_SERVICE_UPDATES.md).
+>
+> **It IS wired into the newer Workflow Builder**, though: a `SEND_DM`/`PUBLIC_REPLY` workflow step can
+> set `config.template_id` to one of these templates instead of typing `config.message_template`
+> directly — see `WORKFLOW_ENGINE_INTEGRATION.md` §8/§10 for the step-config shape and builder UX.
 
 #### `POST /message-templates`
 

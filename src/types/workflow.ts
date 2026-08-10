@@ -10,13 +10,18 @@ export interface WorkflowButton {
 }
 
 export interface SendDmStepConfig {
-  message_template: string;
+  // Exactly one of these two must be set — either write the message inline, or reference a saved
+  // MessageTemplate by id and let the backend resolve its content at analyze/publish time. See
+  // docs/frontend-handbook/05-api-integration-guide.md "Message Templates" §.
+  message_template?: string;
+  template_id?: string;
   link?: string;
   buttons?: WorkflowButton[];
 }
 
 export interface PublicReplyStepConfig {
-  message_template: string;
+  message_template?: string;
+  template_id?: string;
 }
 
 export type HideCommentStepConfig = Record<string, never>;

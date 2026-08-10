@@ -15,15 +15,19 @@ import { SubmitButton, type SubmitState } from "@/components/shared/submit-butto
 import { ButtonEditor, ButtonValue } from "./button-editor";
 import { MediaPicker } from "./media-picker";
 import { IgPreview } from "./ig-preview";
+import { TemplatePicker } from "./template-picker";
 import { useCreateAutomation } from "@/hooks/automation/useCreateAutomation";
 import { useUpdateAutomation } from "@/hooks/automation/useUpdateAutomation";
 import { usePublishWorkflow } from "@/hooks/automation/usePublishWorkflow";
 import { useWorkflow } from "@/hooks/automation/useWorkflow";
+import { useMessageTemplates } from "@/hooks/message-templates/useMessageTemplates";
 import { ApiError } from "@/services/error";
 import { applyApiFieldErrors } from "@/lib/formErrors";
 import { Automation, MatchType } from "@/types/automation";
-import { SendDmStepConfig, WorkflowButton, WorkflowStepInput, WorkflowStepResponse } from "@/types/workflow";
+import { PublicReplyStepConfig, SendDmStepConfig, WorkflowButton, WorkflowStepInput, WorkflowStepResponse } from "@/types/workflow";
 import { cn } from "@/lib/utils";
+
+type MessageSource = "text" | "template";
 
 type SimpleMatchType = Exclude<MatchType, "REGEX">;
 
@@ -38,7 +42,6 @@ const PLACEHOLDER_TOKENS: { label: string; token: string }[] = [
   { label: "Their name", token: "{{username}}" },
   { label: "What they said", token: "{{comment}}" },
   { label: "The word they used", token: "{{keyword}}" },
-  { label: "Your link", token: "{{link}}" },
 ];
 
 /** A public reply is a comment posted under the original one — Instagram's own convention there is
@@ -47,7 +50,6 @@ const PUBLIC_REPLY_TOKENS: { label: string; token: string }[] = [
   { label: "Their name", token: "@{{username}}" },
   { label: "What they said", token: "{{comment}}" },
   { label: "The word they used", token: "{{keyword}}" },
-  { label: "Your link", token: "{{link}}" },
 ];
 
 const TIMEOUT_OPTIONS = [1, 24, 72, 168];
@@ -55,8 +57,7 @@ const TIMEOUT_OPTIONS = [1, 24, 72, 168];
 const schema = z.object({
   keyword: z.string().trim().min(1, "Enter a word or phrase to match").max(100, "Keep it under 100 characters"),
   match_type: z.enum(["CONTAINS", "EXACT", "STARTS_WITH", "ENDS_WITH"]),
-  message_template: z.string().trim().min(1, "Write the reply message").max(4000, "Keep it under 4,000 characters"),
-  link: z.string().trim().url("Enter a valid link").or(z.literal("")),
+  message_template: z.string().trim().max(4000, "Keep it under 4,000 characters"),
   followupMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
   followupTimeoutHours: z.number(),
   publicReplyMessage: z.string().trim().max(2200, "Keep it under 2,200 characters"),
@@ -115,27 +116,34 @@ function validateButtons(buttons: ButtonValue[]): string | null {
 function parseWorkflowSteps(steps: WorkflowStepResponse[]) {
   const sendDmSteps = steps.filter((s): s is WorkflowStepResponse & { config: SendDmStepConfig } => s.step_type === "SEND_DM");
   const waitStep = steps.find((s) => s.step_type === "WAIT_FOR_MESSAGE");
-  const publicReplyStep = steps.find((s) => s.step_type === "PUBLIC_REPLY");
+  const publicReplyStep = steps.find(
+    (s): s is WorkflowStepResponse & { config: PublicReplyStepConfig } => s.step_type === "PUBLIC_REPLY"
+  );
   const hideStep = steps.find((s) => s.step_type === "HIDE_COMMENT");
 
   const base = sendDmSteps[0];
   const followup = sendDmSteps[1];
 
+  const publicReplyConfig = publicReplyStep?.config;
+
   return {
+    baseSource: (base?.config.template_id ? "template" : "text") as MessageSource,
     baseMessage: base?.config.message_template ?? "",
+    baseTemplateId: base?.config.template_id ?? null,
     baseButtons: fromWorkflowButtons(base?.config.buttons),
     followupEnabled: Boolean(waitStep && followup),
+    followupSource: (followup?.config.template_id ? "template" : "text") as MessageSource,
     followupMessage: followup?.config.message_template ?? "",
+    followupTemplateId: followup?.config.template_id ?? null,
     followupButtons: fromWorkflowButtons(followup?.config.buttons),
     followupTimeoutHours:
       waitStep?.step_type === "WAIT_FOR_MESSAGE" && "timeout_hours" in waitStep.config
         ? (waitStep.config.timeout_hours ?? 24)
         : 24,
     publicReplyEnabled: Boolean(publicReplyStep),
-    publicReplyMessage:
-      publicReplyStep?.step_type === "PUBLIC_REPLY" && "message_template" in publicReplyStep.config
-        ? publicReplyStep.config.message_template
-        : "",
+    publicReplySource: (publicReplyConfig?.template_id ? "template" : "text") as MessageSource,
+    publicReplyMessage: publicReplyConfig?.message_template ?? "",
+    publicReplyTemplateId: publicReplyConfig?.template_id ?? null,
     hideEnabled: Boolean(hideStep),
   };
 }
@@ -160,11 +168,19 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const [mediaScope, setMediaScope] = useState<"ALL" | "ONE">(automation?.media_scope === "SPECIFIC_MEDIA" ? "ONE" : "ALL");
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(automation?.instagram_media_id ?? null);
   const [baseButtons, setBaseButtons] = useState<ButtonValue[]>([]);
+  const [baseSource, setBaseSource] = useState<MessageSource>("text");
+  const [baseTemplateId, setBaseTemplateId] = useState<string | null>(null);
   const [followupButtons, setFollowupButtons] = useState<ButtonValue[]>([]);
   const [followupEnabled, setFollowupEnabled] = useState(false);
+  const [followupSource, setFollowupSource] = useState<MessageSource>("text");
+  const [followupTemplateId, setFollowupTemplateId] = useState<string | null>(null);
   const [publicReplyEnabled, setPublicReplyEnabled] = useState(false);
+  const [publicReplySource, setPublicReplySource] = useState<MessageSource>("text");
+  const [publicReplyTemplateId, setPublicReplyTemplateId] = useState<string | null>(null);
   const [hideEnabled, setHideEnabled] = useState(false);
   const [buttonError, setButtonError] = useState<string | null>(null);
+
+  const { data: templates } = useMessageTemplates();
 
   const {
     register,
@@ -182,7 +198,6 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       keyword: automation?.keyword ?? "",
       match_type: automation?.match_type && automation.match_type !== "REGEX" ? automation.match_type : "CONTAINS",
       message_template: automation?.message_template ?? "",
-      link: automation?.link ?? "",
       followupMessage: "",
       followupTimeoutHours: 24,
       publicReplyMessage: "",
@@ -203,9 +218,15 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       const parsed = parseWorkflowSteps(workflowQuery.data.steps);
       reset((prev) => ({ ...prev, message_template: parsed.baseMessage || prev.message_template, followupMessage: parsed.followupMessage, followupTimeoutHours: parsed.followupTimeoutHours, publicReplyMessage: parsed.publicReplyMessage }));
       setBaseButtons(parsed.baseButtons);
+      setBaseSource(parsed.baseSource);
+      setBaseTemplateId(parsed.baseTemplateId);
       setFollowupButtons(parsed.followupButtons);
       setFollowupEnabled(parsed.followupEnabled);
+      setFollowupSource(parsed.followupSource);
+      setFollowupTemplateId(parsed.followupTemplateId);
       setPublicReplyEnabled(parsed.publicReplyEnabled);
+      setPublicReplySource(parsed.publicReplySource);
+      setPublicReplyTemplateId(parsed.publicReplyTemplateId);
       setHideEnabled(parsed.hideEnabled);
     }
     setHydrated(true);
@@ -213,11 +234,17 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   }, [mode, hydrated, workflowQuery.isPending, workflowQuery.data]);
 
   const keyword = watch("keyword");
-  const link = watch("link");
   const baseMessage = watch("message_template");
   const followupMessage = watch("followupMessage");
   const followupTimeoutHours = watch("followupTimeoutHours");
   const publicReplyMessage = watch("publicReplyMessage");
+
+  const baseTemplateContent = templates?.find((t) => t.id === baseTemplateId)?.content ?? "";
+  const followupTemplateContent = templates?.find((t) => t.id === followupTemplateId)?.content ?? "";
+  const publicReplyTemplateContent = templates?.find((t) => t.id === publicReplyTemplateId)?.content ?? "";
+  const resolvedBaseMessage = baseSource === "template" ? baseTemplateContent : baseMessage;
+  const resolvedFollowupMessage = followupSource === "template" ? followupTemplateContent : followupMessage;
+  const resolvedPublicReplyMessage = publicReplySource === "template" ? publicReplyTemplateContent : publicReplyMessage;
 
   function insertToken(field: "message_template" | "followupMessage" | "publicReplyMessage", token: string) {
     const current = getValues(field);
@@ -228,8 +255,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     return text
       .replaceAll("{{username}}", "jordan.k")
       .replaceAll("{{comment}}", "Do you have this in blue?")
-      .replaceAll("{{keyword}}", keyword || "…")
-      .replaceAll("{{link}}", link || "https://your-link.com");
+      .replaceAll("{{keyword}}", keyword || "…");
   }
 
   const mutationError = (createAutomation.error ?? updateAutomation.error) as unknown;
@@ -249,14 +275,20 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       toast.error("Select a post first, or switch back to All my posts.");
       return;
     }
+    if (baseSource === "template" ? !baseTemplateId : !values.message_template.trim()) {
+      if (baseSource === "template") toast.error("Choose a template for the message.");
+      else setError("message_template", { type: "manual", message: "Write the reply message" });
+      return;
+    }
     const baseBtnErr = validateButtons(baseButtons);
     if (baseBtnErr) {
       setButtonError(baseBtnErr);
       return;
     }
     if (followupEnabled) {
-      if (!values.followupMessage.trim()) {
-        setError("followupMessage", { type: "manual", message: "Write the follow-up message" });
+      if (followupSource === "template" ? !followupTemplateId : !values.followupMessage.trim()) {
+        if (followupSource === "template") toast.error("Choose a template for the follow-up message.");
+        else setError("followupMessage", { type: "manual", message: "Write the follow-up message" });
         return;
       }
       const followupBtnErr = validateButtons(followupButtons);
@@ -265,18 +297,22 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         return;
       }
     }
-    if (publicReplyEnabled && !values.publicReplyMessage.trim()) {
-      setError("publicReplyMessage", { type: "manual", message: "Write the public reply" });
+    if (publicReplyEnabled && (publicReplySource === "template" ? !publicReplyTemplateId : !values.publicReplyMessage.trim())) {
+      if (publicReplySource === "template") toast.error("Choose a template for the public reply.");
+      else setError("publicReplyMessage", { type: "manual", message: "Write the public reply" });
       return;
     }
 
     setSubmitState("loading");
 
+    // Automation.message_template has no template_id field of its own (see docs) — when the base
+    // message comes from a template, this legacy field gets a literal copy of the template's
+    // current content, while the accompanying SEND_DM step below keeps a live template_id
+    // reference so future sends stay in sync with edits to the template.
     const basePayload = {
       keyword: values.keyword,
       match_type: values.match_type,
-      message_template: values.message_template,
-      link: values.link || null,
+      message_template: baseSource === "template" ? baseTemplateContent : values.message_template,
       instagram_media_id: mediaScope === "ONE" ? selectedMediaId : null,
       priority: values.priority,
       cooldown_seconds: values.cooldown_seconds,
@@ -284,7 +320,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       dry_run: values.dry_run,
     };
 
-    const needsWorkflow = baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled;
+    const needsWorkflow = baseSource === "template" || baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled;
     let steps: WorkflowStepInput[] = [];
     if (needsWorkflow) {
       let order = 0;
@@ -292,7 +328,10 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         {
           step_order: order++,
           step_type: "SEND_DM",
-          config: { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
+          config:
+            baseSource === "template"
+              ? { template_id: baseTemplateId!, buttons: toWorkflowButtons(baseButtons) }
+              : { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
         },
       ];
       if (followupEnabled) {
@@ -304,11 +343,18 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         steps.push({
           step_order: order++,
           step_type: "SEND_DM",
-          config: { message_template: values.followupMessage, buttons: toWorkflowButtons(followupButtons) },
+          config:
+            followupSource === "template"
+              ? { template_id: followupTemplateId!, buttons: toWorkflowButtons(followupButtons) }
+              : { message_template: values.followupMessage, buttons: toWorkflowButtons(followupButtons) },
         });
       }
       if (publicReplyEnabled) {
-        steps.push({ step_order: order++, step_type: "PUBLIC_REPLY", config: { message_template: values.publicReplyMessage } });
+        steps.push({
+          step_order: order++,
+          step_type: "PUBLIC_REPLY",
+          config: publicReplySource === "template" ? { template_id: publicReplyTemplateId! } : { message_template: values.publicReplyMessage },
+        });
       }
       if (hideEnabled) {
         steps.push({ step_order: order++, step_type: "HIDE_COMMENT", config: {} });
@@ -405,37 +451,42 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         {/* Base message */}
         <section className="rounded-2xl border border-border bg-card p-5">
           <p className="mb-3 text-[13px] font-semibold">Send this message</p>
-          <Controller
-            name="message_template"
-            control={control}
-            render={({ field }) => (
-              <textarea
-                {...field}
-                rows={3}
-                placeholder="Thanks for entering — we'll DM you the details now 🎉"
-                className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          <SourceToggle value={baseSource} onChange={setBaseSource} />
+          {baseSource === "template" ? (
+            <div className="mt-2">
+              <TemplatePicker allowedTypes={["DM", "GENERIC"]} value={baseTemplateId} onChange={setBaseTemplateId} />
+            </div>
+          ) : (
+            <>
+              <Controller
+                name="message_template"
+                control={control}
+                render={({ field }) => (
+                  <textarea
+                    {...field}
+                    rows={3}
+                    placeholder="Thanks for entering — we'll DM you the details now 🎉"
+                    className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  />
+                )}
               />
-            )}
-          />
-          {errors.message_template && <p className="mt-1.5 text-xs text-destructive">{errors.message_template.message}</p>}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {PLACEHOLDER_TOKENS.map((t) => (
-              <button
-                key={t.token}
-                type="button"
-                onClick={() => insertToken("message_template", t.token)}
-                className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+              {errors.message_template && <p className="mt-1.5 text-xs text-destructive">{errors.message_template.message}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {PLACEHOLDER_TOKENS.map((t) => (
+                  <button
+                    key={t.token}
+                    type="button"
+                    onClick={() => insertToken("message_template", t.token)}
+                    className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           <ButtonEditor value={baseButtons} onChange={setBaseButtons} />
-
-          <FormField label="Link (optional)" htmlFor="link" error={errors.link?.message} className="mt-4">
-            <Input id="link" {...register("link")} placeholder="https://" className="h-11 rounded-xl" />
-          </FormField>
         </section>
 
         {/* Follow-up */}
@@ -446,26 +497,35 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           on={followupEnabled}
           onToggle={() => setFollowupEnabled((v) => !v)}
         >
-          <Controller
-            name="followupMessage"
-            control={control}
-            render={({ field }) => (
-              <textarea {...field} rows={2} placeholder="Want 20% off your first order? Tap below 👇" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
-            )}
-          />
-          {errors.followupMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followupMessage.message}</p>}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {PLACEHOLDER_TOKENS.map((t) => (
-              <button
-                key={t.token}
-                type="button"
-                onClick={() => insertToken("followupMessage", t.token)}
-                className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <SourceToggle value={followupSource} onChange={setFollowupSource} />
+          {followupSource === "template" ? (
+            <div className="mt-2">
+              <TemplatePicker allowedTypes={["DM", "GENERIC"]} value={followupTemplateId} onChange={setFollowupTemplateId} />
+            </div>
+          ) : (
+            <>
+              <Controller
+                name="followupMessage"
+                control={control}
+                render={({ field }) => (
+                  <textarea {...field} rows={2} placeholder="Want 20% off your first order? Tap below 👇" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+                )}
+              />
+              {errors.followupMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followupMessage.message}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {PLACEHOLDER_TOKENS.map((t) => (
+                  <button
+                    key={t.token}
+                    type="button"
+                    onClick={() => insertToken("followupMessage", t.token)}
+                    className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <ButtonEditor value={followupButtons} onChange={setFollowupButtons} />
           <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
             <span>Only send this if they reply within</span>
@@ -497,27 +557,36 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           on={publicReplyEnabled}
           onToggle={() => setPublicReplyEnabled((v) => !v)}
         >
-          <Controller
-            name="publicReplyMessage"
-            control={control}
-            render={({ field }) => (
-              <textarea {...field} rows={2} maxLength={2200} placeholder="Thanks for joining — check your DMs! 💌" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
-            )}
-          />
-          {errors.publicReplyMessage && <p className="mt-1.5 text-xs text-destructive">{errors.publicReplyMessage.message}</p>}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {PUBLIC_REPLY_TOKENS.map((t) => (
-              <button
-                key={t.token}
-                type="button"
-                onClick={() => insertToken("publicReplyMessage", t.token)}
-                className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-right text-[11px] text-muted-foreground">{publicReplyMessage.length} / 2,200</p>
+          <SourceToggle value={publicReplySource} onChange={setPublicReplySource} />
+          {publicReplySource === "template" ? (
+            <div className="mt-2">
+              <TemplatePicker allowedTypes={["PUBLIC_REPLY", "GENERIC"]} value={publicReplyTemplateId} onChange={setPublicReplyTemplateId} />
+            </div>
+          ) : (
+            <>
+              <Controller
+                name="publicReplyMessage"
+                control={control}
+                render={({ field }) => (
+                  <textarea {...field} rows={2} maxLength={2200} placeholder="Thanks for joining — check your DMs! 💌" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+                )}
+              />
+              {errors.publicReplyMessage && <p className="mt-1.5 text-xs text-destructive">{errors.publicReplyMessage.message}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {PUBLIC_REPLY_TOKENS.map((t) => (
+                  <button
+                    key={t.token}
+                    type="button"
+                    onClick={() => insertToken("publicReplyMessage", t.token)}
+                    className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-right text-[11px] text-muted-foreground">{publicReplyMessage.length} / 2,200</p>
+            </>
+          )}
           <p className="mt-2 text-[11.5px] text-muted-foreground">No buttons here — Instagram doesn&apos;t allow them on public replies.</p>
         </OptCard>
 
@@ -583,18 +652,39 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
       <div className="lg:sticky lg:top-5">
         <IgPreview
-          baseMessage={substitute(baseMessage)}
+          baseMessage={substitute(resolvedBaseMessage)}
           baseButtons={baseButtons}
           followupEnabled={followupEnabled}
-          followupMessage={substitute(followupMessage)}
+          followupMessage={substitute(resolvedFollowupMessage)}
           followupButtons={followupButtons}
           followupTimeoutHours={followupTimeoutHours}
           publicReplyEnabled={publicReplyEnabled}
-          publicReplyMessage={substitute(publicReplyMessage)}
+          publicReplyMessage={substitute(resolvedPublicReplyMessage)}
           hideEnabled={hideEnabled}
         />
       </div>
     </form>
+  );
+}
+
+function SourceToggle({ value, onChange }: { value: MessageSource; onChange: (v: MessageSource) => void }) {
+  return (
+    <div className="mb-2 inline-flex rounded-lg border border-border bg-secondary p-0.5 text-[11.5px] font-medium">
+      <button
+        type="button"
+        onClick={() => onChange("text")}
+        className={cn("rounded-md px-2.5 py-1 transition-colors", value === "text" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}
+      >
+        Write it
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange("template")}
+        className={cn("rounded-md px-2.5 py-1 transition-colors", value === "template" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}
+      >
+        Use a template
+      </button>
+    </div>
   );
 }
 

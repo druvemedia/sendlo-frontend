@@ -320,9 +320,13 @@ that perform this same sequence automatically.
   `{{variables}}` it uses), create/edit form with the same five-token placeholder helper as the
   automation message field (`{{username}}`, `{{comment}}`, `{{keyword}}`, `{{link}}`,
   `{{creator_name}}`).
-- **Important**: this library is **not yet selectable from the automation-create form** — there is no
-  `template_id` field on `Automation`. Build it as its own standalone section (e.g. under Settings or a
-  "Templates" nav item), not as a picker wired into Automation Create.
+- **Important**: this library is still **not selectable from the legacy automation-create form** — there
+  is no `template_id` field on `Automation` itself. Build it as its own standalone section (e.g. under
+  Settings or a "Templates" nav item), not as a picker wired into Automation Create.
+- **Now wired into the Workflow Builder**: a `SEND_DM`/`PUBLIC_REPLY` step in the workflow builder (see
+  `WORKFLOW_ENGINE_INTEGRATION.md` §10) *can* reference a saved template via `config.template_id`,
+  resolved server-side at analyze/publish time — this is a separate mechanism from the legacy
+  `Automation.template_id` gap above, scoped only to the newer workflow-step config.
 - **Permissions**: protected, **not** capability-gated — reachable before Instagram is connected, unlike
   every `/automation/*` screen.
 - **409 handling**: same refetch-and-reapply flow as automation `PATCH` (optimistic-concurrency

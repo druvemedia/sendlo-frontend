@@ -15,13 +15,14 @@ import { MessagesPanel } from "@/components/instagram/messages/messages-panel";
 import { AutoRepliesList } from "@/components/instagram/auto-replies/auto-replies-list";
 import { ActivityPanel } from "@/components/instagram/activity/activity-panel";
 import { SettingsPanel } from "@/components/instagram/settings/settings-panel";
+import { TemplateLibrary } from "@/components/instagram/templates/template-library";
 import { useSelectedInstagramAccount } from "@/hooks/instagram/useSelectedInstagramAccount";
 import { useAutomations } from "@/hooks/automation/useAutomations";
 import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 import { useDisconnectInstagram } from "@/hooks/instagram/useDisconnectInstagram";
 import { useRefreshProfile } from "@/hooks/instagram/useRefreshProfile";
 
-const SECTION_IDS = ["home", "comments", "messages", "autoreplies", "activity", "settings"];
+const SECTION_IDS = ["home", "comments", "messages", "autoreplies", "activity", "settings", "templates"];
 
 export function InstagramWorkspace() {
   const searchParams = useSearchParams();
@@ -162,7 +163,7 @@ export function InstagramWorkspace() {
         />
       ),
     },
-    { id: "templates", label: "Templates", icon: FileText, content: null, enabled: false, badge: "Coming Next" },
+    { id: "templates", label: "Templates", icon: FileText, content: <TemplateLibrary /> },
   ];
 
   return (
