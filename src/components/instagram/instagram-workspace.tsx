@@ -2,7 +2,8 @@
 
 import { useSearchParams } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
-import { Home, MessageSquare, Mail, Zap, History, Settings, FileText } from "lucide-react";
+import { Home, Zap, FileText } from "lucide-react";
+// import { MessageSquare, Mail, History, Settings } from "lucide-react"; // re-add alongside Comments/Messages/Activity/Settings below when built
 import { Badge } from "@/components/ui/badge";
 import { ChannelHeader } from "@/components/shared/channel-header";
 import { InstagramGlyph } from "@/components/shared/instagram-glyph";
@@ -10,11 +11,14 @@ import { ChannelWorkspaceLayout, ChannelSection } from "@/components/shared/chan
 import { StatusPill } from "@/components/shared/status-pill";
 import { AccountSwitcher } from "@/components/instagram/account-switcher";
 import { PerformancePanel } from "@/components/instagram/home/performance-panel";
-import { CommentsPanel } from "@/components/instagram/comments/comments-panel";
-import { MessagesPanel } from "@/components/instagram/messages/messages-panel";
 import { AutoRepliesList } from "@/components/instagram/auto-replies/auto-replies-list";
-import { ActivityPanel } from "@/components/instagram/activity/activity-panel";
-import { SettingsPanel } from "@/components/instagram/settings/settings-panel";
+// Not built/redesign pending — commented out for now:
+// import { CommentsPanel } from "@/components/instagram/comments/comments-panel";
+// import { MessagesPanel } from "@/components/instagram/messages/messages-panel";
+// import { ActivityPanel } from "@/components/instagram/activity/activity-panel";
+// Redundant with the header's "Reconnect"/"Disconnect"/"Refresh profile" actions menu above —
+// commented out rather than deleted in case Instagram-specific settings grow beyond that later:
+// import { SettingsPanel } from "@/components/instagram/settings/settings-panel";
 import { TemplateLibrary } from "@/components/instagram/templates/template-library";
 import { useSelectedInstagramAccount } from "@/hooks/instagram/useSelectedInstagramAccount";
 import { useAutomations } from "@/hooks/automation/useAutomations";
@@ -22,7 +26,7 @@ import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 import { useDisconnectInstagram } from "@/hooks/instagram/useDisconnectInstagram";
 import { useRefreshProfile } from "@/hooks/instagram/useRefreshProfile";
 
-const SECTION_IDS = ["home", "comments", "messages", "autoreplies", "activity", "settings", "templates"];
+const SECTION_IDS = ["home", "autoreplies", "templates"];
 
 export function InstagramWorkspace() {
   const searchParams = useSearchParams();
@@ -137,32 +141,47 @@ export function InstagramWorkspace() {
   ) : undefined;
 
   const sections: ChannelSection[] = [
-    { id: "home", label: "Home", icon: Home, content: <PerformancePanel /> },
-    { id: "comments", label: "Comments", icon: MessageSquare, content: <CommentsPanel /> },
-    { id: "messages", label: "Messages", icon: Mail, content: <MessagesPanel /> },
+    {
+      id: "home",
+      label: "Home",
+      icon: Home,
+      content: (
+        <PerformancePanel
+          account={account}
+          automations={accountAutomations}
+          onConnectAnother={handleConnect}
+          connectPending={connect.isPending}
+        />
+      ),
+    },
+    // Not built/redesign pending — uncomment alongside their imports above when ready:
+    // { id: "comments", label: "Comments", icon: MessageSquare, content: <CommentsPanel /> },
+    // { id: "messages", label: "Messages", icon: Mail, content: <MessagesPanel /> },
     {
       id: "autoreplies",
       label: "Auto Replies",
       icon: Zap,
       content: <AutoRepliesList automations={accountAutomations} />,
     },
-    { id: "activity", label: "Activity", icon: History, content: <ActivityPanel account={account} /> },
-    {
-      id: "settings",
-      label: "Settings",
-      icon: Settings,
-      content: (
-        <SettingsPanel
-          account={account}
-          onReconnect={handleConnect}
-          reconnectPending={connect.isPending}
-          onDisconnect={(id) => disconnect.mutate(id)}
-          disconnectPending={disconnect.isPending}
-          onRefresh={(id) => refreshProfile.mutate(id)}
-          refreshPending={refreshProfile.isPending}
-        />
-      ),
-    },
+    // Not built yet — uncomment alongside ActivityPanel's import above:
+    // { id: "activity", label: "Activity", icon: History, content: <ActivityPanel account={account} /> },
+    // Redundant with the header's actions menu (Reconnect/Disconnect/Refresh profile) — see import note above:
+    // {
+    //   id: "settings",
+    //   label: "Settings",
+    //   icon: Settings,
+    //   content: (
+    //     <SettingsPanel
+    //       account={account}
+    //       onReconnect={handleConnect}
+    //       reconnectPending={connect.isPending}
+    //       onDisconnect={(id) => disconnect.mutate(id)}
+    //       disconnectPending={disconnect.isPending}
+    //       onRefresh={(id) => refreshProfile.mutate(id)}
+    //       refreshPending={refreshProfile.isPending}
+    //     />
+    //   ),
+    // },
     { id: "templates", label: "Templates", icon: FileText, content: <TemplateLibrary /> },
   ];
 
@@ -173,6 +192,7 @@ export function InstagramWorkspace() {
       pills={pills}
       sections={sections}
       defaultSectionId={defaultSectionId}
+      navStyle="tabs"
     />
   );
 }

@@ -4,11 +4,13 @@ import { motion } from "framer-motion";
 import { Greeting } from "@/components/dashboard/greeting";
 import { GettingStartedChecklist } from "@/components/dashboard/getting-started-checklist";
 import { WorkspaceOverview } from "@/components/dashboard/workspace-overview";
-import { TodaysBusiness } from "@/components/dashboard/todays-business";
+import { DashboardAnalyticsCard } from "@/components/dashboard/dashboard-analytics-card";
 import { ConnectedAccountsSection } from "@/components/dashboard/connected-accounts-section";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
-import { AiSuggestions } from "@/components/dashboard/ai-suggestions";
-import { CurrentlyBuilding } from "@/components/dashboard/currently-building";
+// Not built yet — uncomment alongside their real feature when it ships:
+// import { TodaysBusiness } from "@/components/dashboard/todays-business";
+// import { AiSuggestions } from "@/components/dashboard/ai-suggestions";
+// import { CurrentlyBuilding } from "@/components/dashboard/currently-building";
 
 const container = {
   hidden: {},
@@ -38,22 +40,23 @@ export default function DashboardPage() {
         <WorkspaceOverview />
       </motion.div>
       <motion.div variants={item}>
-        <TodaysBusiness />
+        <DashboardAnalyticsCard />
       </motion.div>
+      {/* Not built yet — uncomment when real business-insight data exists: <TodaysBusiness /> */}
       <motion.div variants={item}>
         <ConnectedAccountsSection />
       </motion.div>
-      <div className="grid gap-5 sm:grid-cols-2">
-        <motion.div variants={item}>
-          <RecentActivity />
-        </motion.div>
-        <motion.div variants={item}>
-          <AiSuggestions />
-        </motion.div>
-      </div>
+      <motion.div variants={item}>
+        <RecentActivity />
+      </motion.div>
+      {/* Not built yet — uncomment alongside their real feature:
+      <motion.div variants={item}>
+        <AiSuggestions />
+      </motion.div>
       <motion.div variants={item}>
         <CurrentlyBuilding />
       </motion.div>
+      */}
     </motion.div>
   );
 }

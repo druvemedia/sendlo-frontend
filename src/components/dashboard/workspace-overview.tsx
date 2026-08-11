@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Circle, PartyPopper } from "lucide-react";
+import { Check, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VerifyPhoneDialog } from "@/components/instagram/verify-phone-dialog";
 import { useMe } from "@/hooks/auth/useMe";
@@ -83,22 +83,20 @@ export function WorkspaceOverview() {
   const score = Math.round((passedCount / rows.length) * 100);
   const allGood = score === 100;
 
+  // Adaptive by design, same as GettingStartedChecklist — once every row is green there's nothing
+  // left for this widget to surface, so it disappears rather than sit at a permanent 100%.
+  if (allGood) return null;
+
   return (
     <section className="rounded-2xl border border-border bg-card p-5">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold tracking-tight">Workspace Overview</h2>
-        {allGood && (
-          <span className="flex items-center gap-1 text-xs font-medium text-success">
-            <PartyPopper className="size-3.5" />
-            Everything looks great
-          </span>
-        )}
       </div>
 
       <div className="flex items-center gap-3">
         <div className="h-2 flex-1 overflow-hidden rounded-full bg-secondary">
           <motion.div
-            className={cn("h-full rounded-full", allGood ? "bg-success" : "bg-primary")}
+            className="h-full rounded-full bg-primary"
             initial={{ width: 0 }}
             animate={{ width: `${score}%` }}
             transition={{ duration: 0.5, ease: "easeOut" }}

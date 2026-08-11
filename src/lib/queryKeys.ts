@@ -1,3 +1,5 @@
+import type { Period } from "@/types/analytics";
+
 export const qk = {
   me: ["me"] as const,
   sessions: ["sessions"] as const,
@@ -16,4 +18,19 @@ export const qk = {
   subscription: ["subscription"] as const,
   payments: ["payments"] as const,
   invoices: ["invoices"] as const,
+  analyticsOverview: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "overview", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsMessaging: (period: Period, dateFrom?: string, dateTo?: string, channelAccountId?: string) =>
+    ["analytics", "messaging", period, dateFrom ?? "", dateTo ?? "", channelAccountId ?? ""] as const,
+  analyticsEngagement: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "engagement", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsAutomation: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "automation", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsFollowers: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "followers", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsContent: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "content", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsConversions: (period: Period, dateFrom?: string, dateTo?: string) =>
+    ["analytics", "conversions", period, dateFrom ?? "", dateTo ?? ""] as const,
+  analyticsMetricDefinitions: ["analytics", "metric-definitions"] as const,
 };

@@ -1,7 +1,8 @@
 "use client";
 
 import { formatDistanceToNow } from "date-fns";
-import { Camera, MessageCircle, Star, MoreHorizontal } from "lucide-react";
+import { Camera, MoreHorizontal } from "lucide-react";
+// import { MessageCircle, Star } from "lucide-react"; // re-add alongside the WhatsApp/Google Reviews rows below when built
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -127,6 +128,7 @@ export function ConnectedAccountsSection() {
       <div className="mt-2 divide-y divide-border">
         <InstagramRow />
 
+        {/* Not built yet — uncomment when WhatsApp connect ships:
         <AccountRow
           icon={<MessageCircle className="size-4.5" />}
           iconBg="#25D366"
@@ -143,7 +145,9 @@ export function ConnectedAccountsSection() {
             </Button>
           }
         />
+        */}
 
+        {/* Not built yet — uncomment when Google Reviews connect ships:
         <AccountRow
           icon={<Star className="size-4.5" />}
           iconBg="linear-gradient(155deg,#4285F4,#34A853)"
@@ -160,6 +164,7 @@ export function ConnectedAccountsSection() {
             </Button>
           }
         />
+        */}
       </div>
     </section>
   );

@@ -1,8 +1,8 @@
 import type { ComponentType } from "react";
-import { Home, Camera, CreditCard, Settings } from "lucide-react";
+import { Home, Camera, CreditCard, Settings, BarChart3 } from "lucide-react";
 // Planned nav items are commented out below (not built yet) — uncomment the icon(s) you need here
 // alongside their entry in NAV_GROUPS when ready to build:
-// import { Inbox, Users, MessageCircle, Star, Zap, Megaphone, BarChart3, UsersRound, LayoutGrid, HelpCircle } from "lucide-react";
+// import { Inbox, Users, MessageCircle, Star, Zap, Megaphone, UsersRound, LayoutGrid, HelpCircle } from "lucide-react";
 
 export interface NavItem {
   label: string;
@@ -23,6 +23,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Main",
     items: [
       { label: "Home", href: "/dashboard", icon: Home, enabled: true },
+      { label: "Analytics", href: "/analytics", icon: BarChart3, enabled: true },
       // { label: "Contacts", href: "/contacts", icon: Users, enabled: false },
     ],
   },
@@ -40,7 +41,6 @@ export const NAV_GROUPS: NavGroup[] = [
   //   items: [
   //     { label: "Auto Replies", href: "/automations", icon: Zap, enabled: false },
   //     { label: "Campaigns", href: "/campaigns", icon: Megaphone, enabled: false },
-  //     { label: "Analytics", href: "/analytics", icon: BarChart3, enabled: false },
   //   ],
   // },
   {
