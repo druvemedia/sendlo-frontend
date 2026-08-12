@@ -19,9 +19,11 @@ export function EmptyPanel({ icon: Icon, title, message, children }: EmptyPanelP
         <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
       </div>
       {children}
-      <div className="flex items-start gap-3 rounded-xl bg-secondary/60 p-4">
-        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <p className="text-[13px] leading-relaxed text-muted-foreground">{message}</p>
+      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border py-9 text-center">
+        <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+          <Icon className="size-4.5" />
+        </span>
+        <p className="max-w-xs text-[12.5px] leading-relaxed text-muted-foreground">{message}</p>
       </div>
     </section>
   );

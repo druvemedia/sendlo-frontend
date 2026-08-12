@@ -2,8 +2,7 @@
 
 import { motion } from "framer-motion";
 import { Greeting } from "@/components/dashboard/greeting";
-import { GettingStartedChecklist } from "@/components/dashboard/getting-started-checklist";
-import { WorkspaceOverview } from "@/components/dashboard/workspace-overview";
+import { SetupProgress } from "@/components/dashboard/setup-progress";
 import { DashboardAnalyticsCard } from "@/components/dashboard/dashboard-analytics-card";
 import { ConnectedAccountsSection } from "@/components/dashboard/connected-accounts-section";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
@@ -34,10 +33,7 @@ export default function DashboardPage() {
         <Greeting />
       </motion.div>
       <motion.div variants={item}>
-        <GettingStartedChecklist />
-      </motion.div>
-      <motion.div variants={item}>
-        <WorkspaceOverview />
+        <SetupProgress />
       </motion.div>
       <motion.div variants={item}>
         <DashboardAnalyticsCard />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { Check, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,10 @@ function tierLabel(score: number) {
   return "Let's Get Started";
 }
 
-export function WorkspaceOverview() {
+/** Adaptive by design — this is the one widget allowed to disappear once its job is done.
+ * Merges what used to be two separate cards (a checklist and a scored overview) that tracked
+ * mostly the same signals — there's only one setup journey, so there's only one card for it. */
+export function SetupProgress() {
   const { data: user, isLoading: userLoading } = useMe();
   const { data: igStatus, isLoading: igLoading } = useInstagramStatus();
   const { data: automations } = useAutomations();
@@ -43,10 +47,19 @@ export function WorkspaceOverview() {
   const instagramNeedsReconnect = instagramConnected && igStatus?.token_valid === false;
   const hasAutomation = Boolean(automations?.length);
 
+  function handleConnect() {
+    connectInstagram.mutate(undefined, {
+      onSuccess: ({ authorization_url }) => {
+        window.location.href = authorization_url;
+      },
+    });
+  }
+
   const rows = [
-    { label: "Email verified", passed: user.email_verified, cta: null as React.ReactNode },
+    { label: "Create workspace", passed: true, cta: null as React.ReactNode },
+    { label: "Verify email", passed: user.email_verified, cta: null },
     {
-      label: "Phone verified",
+      label: "Verify phone",
       passed: user.phone_verified,
       cta: (
         <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setPhoneDialogOpen(true)}>
@@ -55,7 +68,7 @@ export function WorkspaceOverview() {
       ),
     },
     {
-      label: instagramNeedsReconnect ? "Instagram connection" : "Instagram connected",
+      label: instagramNeedsReconnect ? "Instagram connection" : "Connect Instagram",
       passed: instagramConnected && !instagramNeedsReconnect,
       cta:
         !instagramConnected || instagramNeedsReconnect ? (
@@ -64,47 +77,48 @@ export function WorkspaceOverview() {
             size="sm"
             className="rounded-lg"
             disabled={connectInstagram.isPending}
-            onClick={() =>
-              connectInstagram.mutate(undefined, {
-                onSuccess: ({ authorization_url }) => {
-                  window.location.href = authorization_url;
-                },
-              })
-            }
+            onClick={handleConnect}
           >
             {instagramNeedsReconnect ? "Reconnect" : "Connect"}
           </Button>
         ) : null,
     },
-    { label: "Auto Reply active", passed: hasAutomation, cta: null },
+    {
+      label: "Create your first Auto Reply",
+      passed: hasAutomation,
+      cta: (
+        <Button size="sm" className="rounded-lg" render={<Link href="/instagram/auto-replies/new" />}>
+          Create
+        </Button>
+      ),
+    },
   ];
 
   const passedCount = rows.filter((r) => r.passed).length;
   const score = Math.round((passedCount / rows.length) * 100);
   const allGood = score === 100;
 
-  // Adaptive by design, same as GettingStartedChecklist — once every row is green there's nothing
-  // left for this widget to surface, so it disappears rather than sit at a permanent 100%.
   if (allGood) return null;
 
   return (
     <section className="rounded-2xl border border-border bg-card p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold tracking-tight">Workspace Overview</h2>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <div className="h-2 flex-1 overflow-hidden rounded-full bg-secondary">
-          <motion.div
-            className="h-full rounded-full bg-primary"
-            initial={{ width: 0 }}
-            animate={{ width: `${score}%` }}
-            transition={{ duration: 0.5, ease: "easeOut" }}
-          />
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-semibold tracking-tight">Setup Progress</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">A few steps to get Sendlo fully running.</p>
         </div>
-        <span className="w-32 shrink-0 text-right text-[13px] font-medium tabular-nums">
+        <span className="shrink-0 text-[13px] font-medium tabular-nums">
           {score}% · {tierLabel(score)}
         </span>
+      </div>
+
+      <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+        <motion.div
+          className="h-full rounded-full bg-primary"
+          initial={{ width: 0 }}
+          animate={{ width: `${score}%` }}
+          transition={{ duration: 0.5, ease: "easeOut" }}
+        />
       </div>
 
       <div className="mt-5 divide-y divide-border">
@@ -119,7 +133,9 @@ export function WorkspaceOverview() {
               >
                 {row.passed ? <Check className="size-3" strokeWidth={3} /> : <Circle className="size-2.5" />}
               </span>
-              <span className="text-[13.5px]">{row.label}</span>
+              <span className={cn("text-[13.5px]", row.passed && "text-muted-foreground line-through")}>
+                {row.label}
+              </span>
             </div>
             {!row.passed && row.cta}
           </div>
