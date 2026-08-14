@@ -43,8 +43,16 @@ export const payment = {
   changePlan: (input: ChangePlanInput) =>
     apiRequest<ChangePlanResponse>(BASE, "/subscription/change-plan", { method: "POST", body: input }),
 
-  createCheckoutOrder: (input: CheckoutOrderInput) =>
-    apiRequest<CheckoutResponse>(BASE, "/checkout/order", { method: "POST", body: input }),
+  // Idempotency-Key: a UUID generated fresh per checkout attempt (per button click), not per plan —
+  // the backend caches the response for 24h keyed by (user_id, idempotency_key), so a retried request
+  // after a network blip returns the same checkout artifacts instead of double-charging. Without one,
+  // the backend falls back to a plan-scoped key (a weaker, click-collision-only safety net).
+  createCheckoutOrder: (input: CheckoutOrderInput, idempotencyKey: string) =>
+    apiRequest<CheckoutResponse>(BASE, "/checkout/order", {
+      method: "POST",
+      body: input,
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
 
   verifyCheckout: (input: CheckoutVerifyInput) =>
     apiRequest<{ verified: boolean }>(BASE, "/checkout/verify", { method: "POST", body: input }),

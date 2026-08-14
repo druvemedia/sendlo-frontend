@@ -17,13 +17,18 @@ interface AnalyticsFollowersPanelProps {
 export function AnalyticsFollowersPanel({ period, dateFrom, dateTo }: AnalyticsFollowersPanelProps) {
   const query = useAnalyticsFollowers(period, dateFrom || undefined, dateTo || undefined);
   const { data: accounts } = useInstagramAccounts();
+  const connected = accounts?.some((a) => a.connected) ?? false;
 
   return (
     <PanelShell {...query}>
       {(data) =>
         data.current_followers === null ? (
           <div className="rounded-2xl border border-dashed border-border bg-card p-6 text-center">
-            <p className="text-[13px] text-muted-foreground">Connect an Instagram account to see follower analytics.</p>
+            <p className="text-[13px] text-muted-foreground">
+              {connected
+                ? "No follower data yet — this updates roughly once a day, check back soon."
+                : "Connect an Instagram account to see follower analytics."}
+            </p>
           </div>
         ) : (
           <div className="space-y-4">

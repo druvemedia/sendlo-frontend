@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
-import { Home, Zap, FileText } from "lucide-react";
+import { Home, Zap, FileText, Images } from "lucide-react";
 // import { MessageSquare, Mail, History, Settings } from "lucide-react"; // re-add alongside Comments/Messages/Activity/Settings below when built
 import { Badge } from "@/components/ui/badge";
 import { ChannelHeader } from "@/components/shared/channel-header";
@@ -20,13 +20,14 @@ import { AutoRepliesList } from "@/components/instagram/auto-replies/auto-replie
 // commented out rather than deleted in case Instagram-specific settings grow beyond that later:
 // import { SettingsPanel } from "@/components/instagram/settings/settings-panel";
 import { TemplateLibrary } from "@/components/instagram/templates/template-library";
+import { MediaLibraryPanel } from "@/components/instagram/media/media-library-panel";
 import { useSelectedInstagramAccount } from "@/hooks/instagram/useSelectedInstagramAccount";
 import { useAutomations } from "@/hooks/automation/useAutomations";
 import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 import { useDisconnectInstagram } from "@/hooks/instagram/useDisconnectInstagram";
 import { useRefreshProfile } from "@/hooks/instagram/useRefreshProfile";
 
-const SECTION_IDS = ["home", "autoreplies", "templates"];
+const SECTION_IDS = ["home", "autoreplies", "media", "templates"];
 
 export function InstagramWorkspace() {
   const searchParams = useSearchParams();
@@ -162,6 +163,12 @@ export function InstagramWorkspace() {
       label: "Auto Replies",
       icon: Zap,
       content: <AutoRepliesList automations={accountAutomations} />,
+    },
+    {
+      id: "media",
+      label: "Media",
+      icon: Images,
+      content: <MediaLibraryPanel accountId={account?.id} />,
     },
     // Not built yet — uncomment alongside ActivityPanel's import above:
     // { id: "activity", label: "Activity", icon: History, content: <ActivityPanel account={account} /> },

@@ -37,7 +37,10 @@ export function BillingPlansPanel() {
     if (!plan.id) return;
     setPurchasingSlug(plan.slug);
     try {
-      const checkout = await createOrder.mutateAsync({ plan_id: plan.id });
+      const checkout = await createOrder.mutateAsync({
+        input: { plan_id: plan.id },
+        idempotencyKey: crypto.randomUUID(),
+      });
       if (checkout.checkout_type === "order") {
         await openRazorpayCheckout({
           key: checkout.razorpay_key_id,

@@ -1,4 +1,4 @@
-export type StepType = "SEND_DM" | "PUBLIC_REPLY" | "HIDE_COMMENT" | "WAIT_FOR_MESSAGE";
+export type StepType = "SEND_DM" | "PUBLIC_REPLY" | "HIDE_COMMENT" | "WAIT_FOR_MESSAGE" | "FOLLOW_GATE";
 export type InteractionType = "MESSAGE" | "POSTBACK";
 export type WorkflowStatus = "ACTIVE" | "ARCHIVED";
 
@@ -31,7 +31,24 @@ export interface WaitForMessageStepConfig {
   timeout_hours?: number;
 }
 
-export type StepConfig = SendDmStepConfig | PublicReplyStepConfig | HideCommentStepConfig | WaitForMessageStepConfig;
+// Engine-handled like WAIT_FOR_MESSAGE, not dispatched through the step-executor registry. The two
+// buttons shown on the prompt/retry DM ("Visit Profile"/"I'm Following") are fixed and backend-generated
+// — not configurable here. Feature-flagged off by default backend-side (INSTAGRAM_FOLLOW_GATE) — publish
+// can 422 with `{field: "follow_gate"}` if the flag is off; treat this feature as Beta in any UI copy.
+export interface FollowGateStepConfig {
+  prompt_message_template: string;
+  retry_message_template: string;
+  unavailable_message_template: string;
+  max_retries?: number; // 1-10, default 5
+  timeout_hours?: number; // > 0, default 24
+}
+
+export type StepConfig =
+  | SendDmStepConfig
+  | PublicReplyStepConfig
+  | HideCommentStepConfig
+  | WaitForMessageStepConfig
+  | FollowGateStepConfig;
 
 export interface WorkflowStepInput {
   step_order: number;

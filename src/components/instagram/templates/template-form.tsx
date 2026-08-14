@@ -85,7 +85,9 @@ export function TemplateForm({ template, onSaved, onCancel }: TemplateFormProps)
 
   const content = watch("content");
   const mutationError = (createTemplate.error ?? updateTemplate.error) as unknown;
-  const showBanner = mutationError instanceof ApiError && !mutationError.errors.some((e) => e.field);
+  const showBanner =
+    mutationError instanceof ApiError &&
+    (mutationError.isUsageLimitError || !mutationError.errors.some((e) => e.field));
 
   function insertToken(token: string) {
     const current = getValues("content");
@@ -110,7 +112,7 @@ export function TemplateForm({ template, onSaved, onCancel }: TemplateFormProps)
       })
       .catch((err: unknown) => {
         if (err instanceof ApiError) {
-          if (err.errors.some((e) => e.field)) applyApiFieldErrors(err, setError);
+          if (!err.isUsageLimitError && err.errors.some((e) => e.field)) applyApiFieldErrors(err, setError);
           else toast.error(getDisplayMessage(err));
         }
       });

@@ -11,8 +11,8 @@ export interface PlanLimits {
   workflow_steps?: number;
   message_templates?: number;
   active_workflows?: number;
-  // Reserved — no "used" data source exists anywhere in the backend yet. Configuration only;
-  // never build a live usage meter for these three.
+  // These three are the plan-configured caps only. "Used" values for them come from usage-service's
+  // GET /usage (see src/api/usage.ts / useUsageSummary), not from this object.
   monthly_messages?: number;
   monthly_comments?: number;
   monthly_dm?: number;

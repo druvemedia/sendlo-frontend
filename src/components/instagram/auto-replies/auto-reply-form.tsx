@@ -1,17 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ChevronDown, Loader2, Reply, Send, EyeOff } from "lucide-react";
+import { ChevronDown, Loader2, Reply, Send, EyeOff, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/shared/form-field";
 import { ErrorBanner } from "@/components/shared/error-banner";
+import { CapabilityErrorPanel } from "@/components/shared/capability-error-panel";
 import { SubmitButton, type SubmitState } from "@/components/shared/submit-button";
+import { VerifyPhoneDialog } from "@/components/instagram/verify-phone-dialog";
 import { ButtonEditor, ButtonValue } from "./button-editor";
 import { MediaPicker } from "./media-picker";
 import { IgPreview } from "./ig-preview";
@@ -21,10 +25,12 @@ import { useUpdateAutomation } from "@/hooks/automation/useUpdateAutomation";
 import { usePublishWorkflow } from "@/hooks/automation/usePublishWorkflow";
 import { useWorkflow } from "@/hooks/automation/useWorkflow";
 import { useMessageTemplates } from "@/hooks/message-templates/useMessageTemplates";
+import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 import { ApiError } from "@/services/error";
+import { getDisplayMessage } from "@/services/errorMessages";
 import { applyApiFieldErrors } from "@/lib/formErrors";
 import { Automation, MatchType } from "@/types/automation";
-import { PublicReplyStepConfig, SendDmStepConfig, WorkflowButton, WorkflowStepInput, WorkflowStepResponse } from "@/types/workflow";
+import { FollowGateStepConfig, PublicReplyStepConfig, SendDmStepConfig, WorkflowButton, WorkflowStepInput, WorkflowStepResponse } from "@/types/workflow";
 import { cn } from "@/lib/utils";
 
 type MessageSource = "text" | "template";
@@ -36,6 +42,7 @@ const MATCH_OPTIONS: { value: SimpleMatchType; label: string }[] = [
   { value: "EXACT", label: "is exactly" },
   { value: "STARTS_WITH", label: "starts with" },
   { value: "ENDS_WITH", label: "ends with" },
+  { value: "ANY_COMMENT", label: "is any comment" },
 ];
 
 const PLACEHOLDER_TOKENS: { label: string; token: string }[] = [
@@ -54,18 +61,30 @@ const PUBLIC_REPLY_TOKENS: { label: string; token: string }[] = [
 
 const TIMEOUT_OPTIONS = [1, 24, 72, 168];
 
-const schema = z.object({
-  keyword: z.string().trim().min(1, "Enter a word or phrase to match").max(100, "Keep it under 100 characters"),
-  match_type: z.enum(["CONTAINS", "EXACT", "STARTS_WITH", "ENDS_WITH"]),
-  message_template: z.string().trim().max(4000, "Keep it under 4,000 characters"),
-  followupMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
-  followupTimeoutHours: z.number(),
-  publicReplyMessage: z.string().trim().max(2200, "Keep it under 2,200 characters"),
-  cooldown_seconds: z.number().int().min(0),
-  max_triggers_per_user: z.string(),
-  priority: z.number().int(),
-  dry_run: z.boolean(),
-});
+const schema = z
+  .object({
+    keyword: z.string().trim().max(100, "Keep it under 100 characters"),
+    match_type: z.enum(["CONTAINS", "EXACT", "STARTS_WITH", "ENDS_WITH", "ANY_COMMENT"]),
+    message_template: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    followupMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    followupTimeoutHours: z.number(),
+    publicReplyMessage: z.string().trim().max(2200, "Keep it under 2,200 characters"),
+    followGatePromptMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    followGateRetryMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    followGateUnavailableMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    followGateMaxRetries: z.number().int().min(1).max(10),
+    followGateTimeoutHours: z.number().int().min(1),
+    cooldown_seconds: z.number().int().min(0),
+    max_triggers_per_user: z.string(),
+    priority: z.number().int(),
+    dry_run: z.boolean(),
+  })
+  // keyword is required for every match type except ANY_COMMENT, which the backend defaults to
+  // "Any comment" when omitted — see docs/frontend-integration/03-data-models-and-types.md § ANY_COMMENT.
+  .refine((data) => data.match_type === "ANY_COMMENT" || data.keyword.length > 0, {
+    message: "Enter a word or phrase to match",
+    path: ["keyword"],
+  });
 
 type FormValues = z.infer<typeof schema>;
 
@@ -120,11 +139,15 @@ function parseWorkflowSteps(steps: WorkflowStepResponse[]) {
     (s): s is WorkflowStepResponse & { config: PublicReplyStepConfig } => s.step_type === "PUBLIC_REPLY"
   );
   const hideStep = steps.find((s) => s.step_type === "HIDE_COMMENT");
+  const followGateStep = steps.find(
+    (s): s is WorkflowStepResponse & { config: FollowGateStepConfig } => s.step_type === "FOLLOW_GATE"
+  );
 
   const base = sendDmSteps[0];
   const followup = sendDmSteps[1];
 
   const publicReplyConfig = publicReplyStep?.config;
+  const followGateConfig = followGateStep?.config;
 
   return {
     baseSource: (base?.config.template_id ? "template" : "text") as MessageSource,
@@ -145,6 +168,12 @@ function parseWorkflowSteps(steps: WorkflowStepResponse[]) {
     publicReplyMessage: publicReplyConfig?.message_template ?? "",
     publicReplyTemplateId: publicReplyConfig?.template_id ?? null,
     hideEnabled: Boolean(hideStep),
+    followGateEnabled: Boolean(followGateStep),
+    followGatePromptMessage: followGateConfig?.prompt_message_template ?? "",
+    followGateRetryMessage: followGateConfig?.retry_message_template ?? "",
+    followGateUnavailableMessage: followGateConfig?.unavailable_message_template ?? "",
+    followGateMaxRetries: followGateConfig?.max_retries ?? 5,
+    followGateTimeoutHours: followGateConfig?.timeout_hours ?? 24,
   };
 }
 
@@ -160,10 +189,12 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const updateAutomation = useUpdateAutomation();
   const publishWorkflow = usePublishWorkflow();
   const workflowQuery = useWorkflow(mode === "edit" ? automation?.id : undefined);
+  const connect = useConnectInstagram();
 
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [hydrated, setHydrated] = useState(mode === "create");
+  const [phoneDialogOpen, setPhoneDialogOpen] = useState(false);
 
   const [mediaScope, setMediaScope] = useState<"ALL" | "ONE">(automation?.media_scope === "SPECIFIC_MEDIA" ? "ONE" : "ALL");
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(automation?.instagram_media_id ?? null);
@@ -178,6 +209,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const [publicReplySource, setPublicReplySource] = useState<MessageSource>("text");
   const [publicReplyTemplateId, setPublicReplyTemplateId] = useState<string | null>(null);
   const [hideEnabled, setHideEnabled] = useState(false);
+  const [followGateEnabled, setFollowGateEnabled] = useState(false);
   const [buttonError, setButtonError] = useState<string | null>(null);
 
   const { data: templates } = useMessageTemplates();
@@ -201,6 +233,11 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       followupMessage: "",
       followupTimeoutHours: 24,
       publicReplyMessage: "",
+      followGatePromptMessage: "",
+      followGateRetryMessage: "",
+      followGateUnavailableMessage: "",
+      followGateMaxRetries: 5,
+      followGateTimeoutHours: 24,
       cooldown_seconds: automation?.cooldown_seconds ?? 0,
       max_triggers_per_user: automation?.max_triggers_per_user != null ? String(automation.max_triggers_per_user) : "",
       priority: automation?.priority ?? 0,
@@ -216,7 +253,18 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
     if (workflowQuery.data) {
       const parsed = parseWorkflowSteps(workflowQuery.data.steps);
-      reset((prev) => ({ ...prev, message_template: parsed.baseMessage || prev.message_template, followupMessage: parsed.followupMessage, followupTimeoutHours: parsed.followupTimeoutHours, publicReplyMessage: parsed.publicReplyMessage }));
+      reset((prev) => ({
+        ...prev,
+        message_template: parsed.baseMessage || prev.message_template,
+        followupMessage: parsed.followupMessage,
+        followupTimeoutHours: parsed.followupTimeoutHours,
+        publicReplyMessage: parsed.publicReplyMessage,
+        followGatePromptMessage: parsed.followGatePromptMessage,
+        followGateRetryMessage: parsed.followGateRetryMessage,
+        followGateUnavailableMessage: parsed.followGateUnavailableMessage,
+        followGateMaxRetries: parsed.followGateMaxRetries,
+        followGateTimeoutHours: parsed.followGateTimeoutHours,
+      }));
       setBaseButtons(parsed.baseButtons);
       setBaseSource(parsed.baseSource);
       setBaseTemplateId(parsed.baseTemplateId);
@@ -228,16 +276,19 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       setPublicReplySource(parsed.publicReplySource);
       setPublicReplyTemplateId(parsed.publicReplyTemplateId);
       setHideEnabled(parsed.hideEnabled);
+      setFollowGateEnabled(parsed.followGateEnabled);
     }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, hydrated, workflowQuery.isPending, workflowQuery.data]);
 
   const keyword = watch("keyword");
+  const matchType = watch("match_type");
   const baseMessage = watch("message_template");
   const followupMessage = watch("followupMessage");
   const followupTimeoutHours = watch("followupTimeoutHours");
   const publicReplyMessage = watch("publicReplyMessage");
+  const followGatePromptMessage = watch("followGatePromptMessage");
 
   const baseTemplateContent = templates?.find((t) => t.id === baseTemplateId)?.content ?? "";
   const followupTemplateContent = templates?.find((t) => t.id === followupTemplateId)?.content ?? "";
@@ -260,13 +311,21 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
   const mutationError = (createAutomation.error ?? updateAutomation.error) as unknown;
   const workflowError = publishWorkflow.error as unknown;
-  const activeError = (mutationError ?? workflowError) as unknown;
-  const isDuplicate = mutationError instanceof ApiError && mutationError.status === 409;
+  const mutationApiError = mutationError instanceof ApiError ? mutationError : null;
+  const workflowApiError = workflowError instanceof ApiError ? workflowError : null;
+  const activeApiError = mutationApiError ?? workflowApiError;
+  const isDuplicate = mutationApiError?.status === 409;
   // Workflow-publish errors are keyed by step_order, not by a form field name — always show the
-  // banner for those rather than risk silently mapping a step error onto the wrong field.
-  const showBanner =
-    workflowError instanceof ApiError ||
-    (mutationError instanceof ApiError && !isDuplicate && !mutationError.errors.some((e) => e.field));
+  // banner for those rather than risk silently mapping a step error onto the wrong field. A
+  // capability-gate 403 (no `field` at all) and a plan-limit 403 (`field` set to a metric name that
+  // isn't a real form field, e.g. "automations") must also always hit the banner/interstitial, never
+  // the field-error path — otherwise they silently no-op via setError() on a field this form doesn't have.
+  const showBanner = Boolean(
+    workflowApiError ||
+      (mutationApiError &&
+        !isDuplicate &&
+        (mutationApiError.isUsageLimitError || mutationApiError.isCapabilityError || !mutationApiError.errors.some((e) => e.field)))
+  );
 
   function onSubmit(values: FormValues, enabled: boolean) {
     setButtonError(null);
@@ -302,6 +361,13 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       else setError("publicReplyMessage", { type: "manual", message: "Write the public reply" });
       return;
     }
+    if (
+      followGateEnabled &&
+      (!values.followGatePromptMessage.trim() || !values.followGateRetryMessage.trim() || !values.followGateUnavailableMessage.trim())
+    ) {
+      toast.error("Fill in all three Follow Gate messages.");
+      return;
+    }
 
     setSubmitState("loading");
 
@@ -310,7 +376,9 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     // current content, while the accompanying SEND_DM step below keeps a live template_id
     // reference so future sends stay in sync with edits to the template.
     const basePayload = {
-      keyword: values.keyword,
+      // Omitted (not "") when ANY_COMMENT is chosen with no keyword typed — the backend defaults it
+      // to "Any comment" itself; keyword is required for every other match type.
+      keyword: values.match_type === "ANY_COMMENT" && !values.keyword.trim() ? undefined : values.keyword,
       match_type: values.match_type,
       message_template: baseSource === "template" ? baseTemplateContent : values.message_template,
       instagram_media_id: mediaScope === "ONE" ? selectedMediaId : null,
@@ -320,7 +388,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       dry_run: values.dry_run,
     };
 
-    const needsWorkflow = baseSource === "template" || baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled;
+    const needsWorkflow =
+      baseSource === "template" || baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled || followGateEnabled;
     let steps: WorkflowStepInput[] = [];
     if (needsWorkflow) {
       let order = 0;
@@ -334,6 +403,21 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
               : { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
         },
       ];
+      // Gates the rest of the flow on following first — runs right after the initial DM and before
+      // any follow-up/public-reply/hide-comment step, so nothing else fires until they follow.
+      if (followGateEnabled) {
+        steps.push({
+          step_order: order++,
+          step_type: "FOLLOW_GATE",
+          config: {
+            prompt_message_template: values.followGatePromptMessage,
+            retry_message_template: values.followGateRetryMessage,
+            unavailable_message_template: values.followGateUnavailableMessage,
+            max_retries: values.followGateMaxRetries,
+            timeout_hours: values.followGateTimeoutHours,
+          },
+        });
+      }
       if (followupEnabled) {
         steps.push({
           step_order: order++,
@@ -392,9 +476,20 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
     run().catch((err: unknown) => {
       setSubmitState("idle");
-      // Only map field errors from the automation create/update call — a workflow-publish
-      // failure is keyed by step_order, not a form field, and surfaces via the banner instead.
-      if (err instanceof ApiError && !publishWorkflow.error) applyApiFieldErrors(err, setError);
+      // Only map field errors from the automation create/update call — a workflow-publish failure is
+      // keyed by step_order, a capability-gate 403 has no field, and a plan-limit 403's `field` names a
+      // metric this form has no matching input for. All three surface via the banner instead.
+      if (err instanceof ApiError && !publishWorkflow.error && !err.isUsageLimitError && !err.isCapabilityError) {
+        applyApiFieldErrors(err, setError);
+      }
+    });
+  }
+
+  function handleConnect() {
+    connect.mutate(undefined, {
+      onSuccess: ({ authorization_url }) => {
+        window.location.href = authorization_url;
+      },
     });
   }
 
@@ -403,6 +498,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   }
 
   return (
+    <>
     <form
       onSubmit={handleSubmit((v) => onSubmit(v, true))}
       className="grid gap-6 lg:grid-cols-[3fr_2fr] lg:items-start"
@@ -410,7 +506,25 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     >
       <div className="space-y-4">
         {isDuplicate && <ErrorBanner message="You already have an Auto Reply for this exact phrase on this account." />}
-        {showBanner && <ErrorBanner message={(activeError as ApiError).message} />}
+        {showBanner && activeApiError && (
+          activeApiError.isCapabilityError ? (
+            <CapabilityErrorPanel
+              error={activeApiError}
+              onVerifyPhone={() => setPhoneDialogOpen(true)}
+              onConnectInstagram={handleConnect}
+              connectPending={connect.isPending}
+            />
+          ) : activeApiError.isUsageLimitError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/5 p-4">
+              <p className="text-[12.5px] text-warning">{getDisplayMessage(activeApiError)}</p>
+              <Button type="button" size="sm" className="shrink-0 rounded-lg" render={<Link href="/billing?tab=plans" />}>
+                Upgrade
+              </Button>
+            </div>
+          ) : (
+            <ErrorBanner message={getDisplayMessage(activeApiError)} />
+          )
+        )}
 
         {/* Trigger */}
         <section className="rounded-2xl border border-border bg-card p-5">
@@ -434,9 +548,16 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
                 </select>
               )}
             />
-            <Input {...register("keyword")} placeholder="e.g. giveaway" aria-label="Keyword or phrase" className="h-11 max-w-[240px] flex-1 rounded-xl" />
+            {matchType !== "ANY_COMMENT" && (
+              <Input {...register("keyword")} placeholder="e.g. giveaway" aria-label="Keyword or phrase" className="h-11 max-w-[240px] flex-1 rounded-xl" />
+            )}
           </div>
           {errors.keyword && <p className="mt-1.5 text-xs text-destructive">{errors.keyword.message}</p>}
+          {matchType === "ANY_COMMENT" && (
+            <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+              Matches every comment — give keyword-based rules a higher priority if you want them to run instead.
+            </p>
+          )}
         </section>
 
         {/* Applies to */}
@@ -488,6 +609,61 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
           <ButtonEditor value={baseButtons} onChange={setBaseButtons} />
         </section>
+
+        {/* Follow Gate */}
+        <OptCard
+          icon={<UserPlus className="size-4" />}
+          title="Require a follow (Beta)"
+          subtitle="They must follow you before this continues"
+          on={followGateEnabled}
+          onToggle={() => setFollowGateEnabled((v) => !v)}
+        >
+          <p className="mb-3 text-[11.5px] text-muted-foreground">
+            Sends a DM asking them to follow, with two buttons Instagram generates for you
+            (&ldquo;Visit Profile&rdquo; / &ldquo;I&apos;m Following&rdquo;) — checked against Instagram&apos;s
+            real follow status. Reliability of this check is still being confirmed — don&apos;t promise
+            it&apos;s guaranteed.
+          </p>
+
+          <p className="mb-2 text-[12.5px] font-semibold">Ask them to follow</p>
+          <Controller
+            name="followGatePromptMessage"
+            control={control}
+            render={({ field }) => (
+              <textarea {...field} rows={2} placeholder="Follow us to unlock this! 🔒" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+            )}
+          />
+          {errors.followGatePromptMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGatePromptMessage.message}</p>}
+
+          <p className="mt-3 mb-2 text-[12.5px] font-semibold">If they haven&apos;t followed yet</p>
+          <Controller
+            name="followGateRetryMessage"
+            control={control}
+            render={({ field }) => (
+              <textarea {...field} rows={2} placeholder="Still don't see it — try following again?" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+            )}
+          />
+          {errors.followGateRetryMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateRetryMessage.message}</p>}
+
+          <p className="mt-3 mb-2 text-[12.5px] font-semibold">If we can&apos;t confirm either way</p>
+          <Controller
+            name="followGateUnavailableMessage"
+            control={control}
+            render={({ field }) => (
+              <textarea {...field} rows={2} placeholder="We couldn't confirm — reach out if you need help!" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+            )}
+          />
+          {errors.followGateUnavailableMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateUnavailableMessage.message}</p>}
+
+          <div className="mt-3.5 grid grid-cols-2 gap-3">
+            <FormField label="Max retries" htmlFor="followGateMaxRetries" hint="1–10">
+              <Input id="followGateMaxRetries" type="number" min={1} max={10} className="h-10 rounded-xl" {...register("followGateMaxRetries", { valueAsNumber: true })} />
+            </FormField>
+            <FormField label="Give up after (hours)" htmlFor="followGateTimeoutHours">
+              <Input id="followGateTimeoutHours" type="number" min={1} className="h-10 rounded-xl" {...register("followGateTimeoutHours", { valueAsNumber: true })} />
+            </FormField>
+          </div>
+        </OptCard>
 
         {/* Follow-up */}
         <OptCard
@@ -654,6 +830,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         <IgPreview
           baseMessage={substitute(resolvedBaseMessage)}
           baseButtons={baseButtons}
+          followGateEnabled={followGateEnabled}
+          followGatePromptMessage={substitute(followGatePromptMessage)}
           followupEnabled={followupEnabled}
           followupMessage={substitute(resolvedFollowupMessage)}
           followupButtons={followupButtons}
@@ -664,6 +842,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         />
       </div>
     </form>
+    <VerifyPhoneDialog open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
+    </>
   );
 }
 

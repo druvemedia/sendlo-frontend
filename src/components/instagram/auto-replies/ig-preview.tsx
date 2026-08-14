@@ -8,6 +8,8 @@ import { ButtonValue } from "./button-editor";
 interface IgPreviewProps {
   baseMessage: string;
   baseButtons: ButtonValue[];
+  followGateEnabled: boolean;
+  followGatePromptMessage: string;
   followupEnabled: boolean;
   followupMessage: string;
   followupButtons: ButtonValue[];
@@ -34,9 +36,16 @@ function MessageCard({ text, buttons }: { text: string; buttons: ButtonValue[] }
   );
 }
 
+const FOLLOW_GATE_BUTTONS: ButtonValue[] = [
+  { id: "visit-profile", title: "Visit Profile", kind: "LINK", url: "" },
+  { id: "im-following", title: "I'm Following", kind: "REPLY", url: "" },
+];
+
 export function IgPreview({
   baseMessage,
   baseButtons,
+  followGateEnabled,
+  followGatePromptMessage,
   followupEnabled,
   followupMessage,
   followupButtons,
@@ -87,6 +96,16 @@ export function IgPreview({
           </div>
           <div className="flex min-h-[130px] flex-col gap-2.5 bg-background p-3">
             <MessageCard text={baseMessage} buttons={baseButtons} />
+            {followGateEnabled && (
+              <>
+                <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">
+                  <span className="h-px w-6 bg-border" />
+                  requires a follow to continue
+                  <span className="h-px w-6 bg-border" />
+                </div>
+                <MessageCard text={followGatePromptMessage} buttons={FOLLOW_GATE_BUTTONS} />
+              </>
+            )}
             {followupEnabled && (
               <>
                 <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">

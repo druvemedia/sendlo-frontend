@@ -4,9 +4,9 @@ import {
   InstagramAccount,
   InstagramStatus,
   ConnectResponse,
-  OAuthCallbackResult,
   MediaSyncResult,
   MediaListResult,
+  CreatorMedia,
 } from "@/types/instagram";
 
 const BASE = env.instagramApiUrl;
@@ -14,14 +14,9 @@ const BASE = env.instagramApiUrl;
 export const instagram = {
   connect: () => apiRequest<ConnectResponse>(BASE, "/oauth/connect", { method: "POST" }),
 
-  // GET /oauth/callback is always HTTP 200 regardless of outcome — the caller must inspect the
-  // resolved value's shape, never wrap this call in a generic throw-on-non-2xx assumption.
-  handleCallback: (query: { code?: string; state?: string; error?: string; error_description?: string }) => {
-    const params = new URLSearchParams(
-      Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined)) as Record<string, string>
-    ).toString();
-    return apiRequest<OAuthCallbackResult>(BASE, `/oauth/callback?${params}`, { auth: false });
-  },
+  // GET /oauth/callback is never called from the frontend — Meta redirects straight to the backend,
+  // which completes the OAuth exchange server-side and 302s the browser to our own callback page
+  // with a bare ?instagram=connected|failed&reason=... flag. See app/instagram/callback/page.tsx.
 
   listAccounts: () => apiRequest<InstagramAccount[]>(BASE, "/accounts"),
 
@@ -37,4 +32,6 @@ export const instagram = {
 
   listMedia: (accountId: string, { limit = 25, offset = 0 }: { limit?: number; offset?: number } = {}) =>
     apiRequest<MediaListResult>(BASE, `/accounts/${accountId}/media?limit=${limit}&offset=${offset}`),
+
+  getMedia: (mediaId: string) => apiRequest<CreatorMedia>(BASE, `/media/${mediaId}`),
 };

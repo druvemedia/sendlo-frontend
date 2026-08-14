@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { GoogleGlyph } from "@/components/shared/google-glyph";
 import { env } from "@/config/env";
 import { useGoogleCallback } from "@/hooks/auth/useGoogleCallback";
+import { ApiError } from "@/services/error";
 
 interface GoogleButtonProps {
   label?: string;
@@ -51,8 +52,14 @@ function ConfiguredGoogleButton({ label = "Continue with Google", onSuccess }: G
           redirect_uri: "postmessage",
         });
         onSuccess();
-      } catch {
-        setError("Couldn't sign in with Google. Please try again.");
+      } catch (err) {
+        // 409 = the email belongs to an existing unverified account — per docs, route them to verify
+        // it rather than implying a retry will help (retrying Google sign-in again just 409s again).
+        if (err instanceof ApiError && err.status === 409) {
+          setError("An account with this email already exists — please verify it first.");
+        } else {
+          setError("Couldn't sign in with Google. Please try again.");
+        }
       }
     },
     onError: () => setError("Couldn't sign in with Google. Please try again."),

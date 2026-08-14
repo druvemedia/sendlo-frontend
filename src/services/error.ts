@@ -34,4 +34,11 @@ export class ApiError extends Error {
   get isSessionTerminal(): boolean {
     return this.status === 401;
   }
+
+  /** True for a plan-limit-exceeded 403 (usage-service enforcement). This shape has no `code` — the
+   * caller must check `errors[0].message === "limit_exceeded"` instead, per
+   * docs/frontend-integration/10-usage-service.md § "When a limit is hit". */
+  get isUsageLimitError(): boolean {
+    return this.status === 403 && this.errors[0]?.message === "limit_exceeded";
+  }
 }

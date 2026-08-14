@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Greeting } from "@/components/dashboard/greeting";
 import { SetupProgress } from "@/components/dashboard/setup-progress";
+import { UsageWarningCard } from "@/components/dashboard/usage-warning-card";
 import { DashboardAnalyticsCard } from "@/components/dashboard/dashboard-analytics-card";
 import { ConnectedAccountsSection } from "@/components/dashboard/connected-accounts-section";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
@@ -34,6 +35,9 @@ export default function DashboardPage() {
       </motion.div>
       <motion.div variants={item}>
         <SetupProgress />
+      </motion.div>
+      <motion.div variants={item}>
+        <UsageWarningCard />
       </motion.div>
       <motion.div variants={item}>
         <DashboardAnalyticsCard />

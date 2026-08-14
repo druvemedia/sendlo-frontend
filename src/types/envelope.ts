@@ -1,8 +1,10 @@
 export interface ApiErrorDetail {
   code?: string; // present for AppException-raised errors (401/403/404/409/429/502)
-  field?: string; // present for Pydantic request-validation errors (422)
+  field?: string; // present for Pydantic request-validation errors (422) and usage-limit 403s
   message: string;
   type?: string;
+  limit?: number; // present on the usage-limit-exceeded 403 shape — see ApiError.isUsageLimitError
+  current?: number;
 }
 
 export interface ApiResponseMetadata {

@@ -1,4 +1,4 @@
-export type MatchType = "EXACT" | "CONTAINS" | "STARTS_WITH" | "ENDS_WITH" | "REGEX";
+export type MatchType = "EXACT" | "CONTAINS" | "STARTS_WITH" | "ENDS_WITH" | "REGEX" | "ANY_COMMENT";
 export type MediaScope = "ALL_MEDIA" | "SPECIFIC_MEDIA";
 
 export interface Automation {
@@ -19,6 +19,10 @@ export interface Automation {
   cooldown_seconds: number;
   max_triggers_per_user: number | null;
   dry_run: boolean;
+  // Read-only, server-derived — true iff the currently-published workflow has an active FOLLOW_GATE
+  // step. Never settable via AutomationCreateInput/AutomationUpdateInput; changes only by
+  // publishing/republishing a workflow with(out) an active FOLLOW_GATE step.
+  follow_gate_enabled: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -26,7 +30,7 @@ export interface Automation {
 
 export interface AutomationCreateInput {
   instagram_account_id: string;
-  keyword: string;
+  keyword?: string; // required for every match_type EXCEPT "ANY_COMMENT" (backend defaults to "Any comment" if omitted)
   match_type?: MatchType; // default CONTAINS
   message_template: string;
   link?: string | null;

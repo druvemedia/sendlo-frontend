@@ -6,16 +6,33 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { instagram } from "@/api/instagram";
 import { qk } from "@/lib/queryKeys";
+import { InstagramConnectFailReason } from "@/types/instagram";
 
-type Result = "loading" | "success" | "denied" | "error";
+type Result = "loading" | "success" | "failed";
+
+const REASON_COPY: Record<InstagramConnectFailReason, string> = {
+  denied: "You cancelled the Instagram connection. You can try again anytime.",
+  oauth_error: "Instagram couldn't complete the connection due to an unexpected error. Please try again.",
+  invalid_state: "This connection link has expired or was already used. Please start again from your dashboard.",
+  account_type_not_supported:
+    "Only Instagram Business or Creator accounts can connect to Sendlo. Switch your account type in Instagram, then try again.",
+  token_exchange_failed: "Instagram couldn't be reached to finish connecting. Please try again in a moment.",
+  instagram_already_connected:
+    "This Instagram account is already connected to another Sendlo workspace. Disconnect it there first, or use a different account.",
+  account_limit_reached: "You've reached your plan's limit for connected Instagram accounts.",
+};
+
+const FALLBACK_COPY = "We couldn't complete the connection. Please try again.";
 
 /**
- * Public route — matches NEXT_PUBLIC_INSTAGRAM_OAUTH_CALLBACK_PATH. No auth guard: Meta redirects
+ * Public route — matches NEXT_PUBLIC_INSTAGRAM_OAUTH_CALLBACK_PATH. No auth guard: the backend redirects
  * the browser here directly, which may be a context with no app session at all (docs §16.5).
- * GET /oauth/callback is ALWAYS HTTP 200 regardless of outcome — branch on the resolved value's
- * shape, never a try/catch, per docs §5/§16.5.
+ *
+ * The backend's GET /oauth/callback is what Meta actually redirects to first — it completes the whole
+ * OAuth exchange server-side and always issues an HTTP 302 onward to THIS page, carrying only a bare
+ * `?instagram=connected` or `?instagram=failed&reason=...` flag, never a code/token. This page never
+ * calls the backend to interpret that flag — it just reads its own URL and refreshes Instagram state.
  */
 export default function InstagramCallbackPage() {
   return (
@@ -30,37 +47,29 @@ function InstagramCallbackInner() {
   const qc = useQueryClient();
   const router = useRouter();
   const [result, setResult] = useState<Result>("loading");
-  const [message, setMessage] = useState<string | null>(null);
+
+  const reasonParam = searchParams.get("reason");
+  const reason = (reasonParam as InstagramConnectFailReason | null) ?? null;
 
   useEffect(() => {
-    instagram
-      .handleCallback({
-        code: searchParams.get("code") ?? undefined,
-        state: searchParams.get("state") ?? undefined,
-        error: searchParams.get("error") ?? undefined,
-        error_description: searchParams.get("error_description") ?? undefined,
-      })
-      .then((data) => {
-        if (data && "id" in data) {
-          setResult("success");
-          qc.invalidateQueries({ queryKey: qk.instagramStatus });
-          qc.invalidateQueries({ queryKey: qk.instagramAccounts });
-          setTimeout(() => router.replace("/dashboard"), 1400);
-        } else if (data && "error" in data) {
-          setResult("denied");
-          setMessage(data.error_description ?? "Instagram connection was cancelled.");
-        } else {
-          setResult("error");
-        }
-      })
-      .catch(() => setResult("error"));
+    if (searchParams.get("instagram") === "connected") {
+      qc.invalidateQueries({ queryKey: qk.instagramStatus });
+      qc.invalidateQueries({ queryKey: qk.instagramAccounts });
+      setResult("success");
+      setTimeout(() => router.replace("/dashboard"), 1400);
+    } else {
+      setResult("failed");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return <CallbackShell result={result} message={message} />;
+  return <CallbackShell result={result} reason={reason} />;
 }
 
-function CallbackShell({ result, message }: { result: Result; message?: string | null }) {
+function CallbackShell({ result, reason }: { result: Result; reason?: InstagramConnectFailReason | null }) {
+  const isLimitReached = reason === "account_limit_reached";
+  const message = reason ? (REASON_COPY[reason] ?? FALLBACK_COPY) : FALLBACK_COPY;
+
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-center">
       <div className="flex items-center gap-2.5">
@@ -73,27 +82,33 @@ function CallbackShell({ result, message }: { result: Result; message?: string |
       <div className="flex size-14 items-center justify-center rounded-full bg-accent text-primary">
         {result === "loading" && <Loader2 className="size-6 animate-spin" />}
         {result === "success" && <CheckCircle2 className="size-6 text-success" />}
-        {(result === "denied" || result === "error") && <XCircle className="size-6 text-destructive" />}
+        {result === "failed" && <XCircle className="size-6 text-destructive" />}
       </div>
 
       <div className="max-w-sm space-y-1.5">
         <h1 className="text-lg font-semibold tracking-tight">
           {result === "loading" && "Connecting your Instagram account…"}
           {result === "success" && "Instagram connected"}
-          {result === "denied" && "Connection cancelled"}
-          {result === "error" && "Something went wrong"}
+          {result === "failed" && (isLimitReached ? "Account limit reached" : "Connection failed")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {result === "loading" && "Hang tight, this only takes a moment."}
           {result === "success" && "Redirecting you to your dashboard…"}
-          {result === "denied" && (message ?? "You cancelled the connection. You can try again anytime.")}
-          {result === "error" && "We couldn't complete the connection. Please try again."}
+          {result === "failed" && message}
         </p>
       </div>
 
-      {(result === "denied" || result === "error") && (
-        <Button render={<Link href="/dashboard" />}>Back to dashboard</Button>
-      )}
+      {result === "failed" &&
+        (isLimitReached ? (
+          <div className="flex items-center gap-2">
+            <Button render={<Link href="/billing?tab=plans" />}>View plans</Button>
+            <Button variant="outline" render={<Link href="/dashboard" />}>
+              Back to dashboard
+            </Button>
+          </div>
+        ) : (
+          <Button render={<Link href="/dashboard" />}>Back to dashboard</Button>
+        ))}
     </div>
   );
 }

@@ -29,12 +29,16 @@ export interface ConnectResponse {
   authorization_url: string;
 }
 
-export interface OAuthCallbackDenied {
-  error: string;
-  error_description: string | null;
-}
-
-export type OAuthCallbackResult = InstagramAccount | OAuthCallbackDenied | null;
+// The eight possible `?instagram=failed&reason=...` values the backend's GET /oauth/callback redirect
+// can carry — see docs/frontend-integration/02-api-reference.md.
+export type InstagramConnectFailReason =
+  | "denied"
+  | "oauth_error"
+  | "invalid_state"
+  | "account_type_not_supported"
+  | "token_exchange_failed"
+  | "instagram_already_connected"
+  | "account_limit_reached";
 
 export interface CreatorMedia {
   id: string;

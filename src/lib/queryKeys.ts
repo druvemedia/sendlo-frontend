@@ -12,6 +12,7 @@ export const qk = {
   messageTemplates: ["automation", "templates", "list"] as const,
   messageTemplate: (id: string) => ["automation", "templates", "detail", id] as const,
   instagramMedia: (accountId: string, offset: number) => ["instagram", "media", accountId, offset] as const,
+  instagramMediaDetail: (mediaId: string) => ["instagram", "media", "detail", mediaId] as const,
   plans: ["plans"] as const,
   currentPlan: ["currentPlan"] as const,
   billingStatus: ["billingStatus"] as const,
@@ -33,4 +34,5 @@ export const qk = {
   analyticsConversions: (period: Period, dateFrom?: string, dateTo?: string) =>
     ["analytics", "conversions", period, dateFrom ?? "", dateTo ?? ""] as const,
   analyticsMetricDefinitions: ["analytics", "metric-definitions"] as const,
+  usageSummary: ["usage", "summary"] as const,
 };

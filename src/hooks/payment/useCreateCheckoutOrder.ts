@@ -6,6 +6,7 @@ import { CheckoutOrderInput } from "@/types/payment";
 
 export function useCreateCheckoutOrder() {
   return useMutation({
-    mutationFn: (input: CheckoutOrderInput) => payment.createCheckoutOrder(input),
+    mutationFn: ({ input, idempotencyKey }: { input: CheckoutOrderInput; idempotencyKey: string }) =>
+      payment.createCheckoutOrder(input, idempotencyKey),
   });
 }
