@@ -36,6 +36,7 @@ function MessageCard({ text, buttons }: { text: string; buttons: ButtonValue[] }
   );
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const FOLLOW_GATE_BUTTONS: ButtonValue[] = [
   { id: "visit-profile", title: "Visit Profile", kind: "LINK", url: "" },
   { id: "im-following", title: "I'm Following", kind: "REPLY", url: "" },
@@ -44,8 +45,8 @@ const FOLLOW_GATE_BUTTONS: ButtonValue[] = [
 export function IgPreview({
   baseMessage,
   baseButtons,
-  followGateEnabled,
-  followGatePromptMessage,
+  followGateEnabled: _followGateEnabled,
+  followGatePromptMessage: _followGatePromptMessage,
   followupEnabled,
   followupMessage,
   followupButtons,
@@ -96,6 +97,7 @@ export function IgPreview({
           </div>
           <div className="flex min-h-[130px] flex-col gap-2.5 bg-background p-3">
             <MessageCard text={baseMessage} buttons={baseButtons} />
+            {/* Follow Gate temporarily commented out
             {followGateEnabled && (
               <>
                 <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">
@@ -106,6 +108,7 @@ export function IgPreview({
                 <MessageCard text={followGatePromptMessage} buttons={FOLLOW_GATE_BUTTONS} />
               </>
             )}
+            */}
             {followupEnabled && (
               <>
                 <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">

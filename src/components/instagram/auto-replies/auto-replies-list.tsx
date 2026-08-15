@@ -59,7 +59,7 @@ export function AutoRepliesList({ automations }: AutoRepliesListProps) {
         </Button>
       </div>
 
-      {isLoading ? (
+      {isLoading && !automations?.length ? (
         <div className="space-y-2">
           {[0, 1, 2].map((i) => (
             <div key={i} className="h-14 animate-pulse rounded-xl bg-secondary" />

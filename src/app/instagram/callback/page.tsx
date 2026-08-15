@@ -8,6 +8,7 @@ import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { qk } from "@/lib/queryKeys";
 import { InstagramConnectFailReason } from "@/types/instagram";
+import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 
 type Result = "loading" | "success" | "failed";
 
@@ -69,6 +70,15 @@ function InstagramCallbackInner() {
 function CallbackShell({ result, reason }: { result: Result; reason?: InstagramConnectFailReason | null }) {
   const isLimitReached = reason === "account_limit_reached";
   const message = reason ? (REASON_COPY[reason] ?? FALLBACK_COPY) : FALLBACK_COPY;
+  const connect = useConnectInstagram();
+
+  function handleTryAgain() {
+    connect.mutate(undefined, {
+      onSuccess: ({ authorization_url }) => {
+        window.location.href = authorization_url;
+      },
+    });
+  }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-center">
@@ -107,7 +117,17 @@ function CallbackShell({ result, reason }: { result: Result; reason?: InstagramC
             </Button>
           </div>
         ) : (
-          <Button render={<Link href="/dashboard" />}>Back to dashboard</Button>
+          <div className="flex items-center gap-2">
+            <Button
+              disabled={connect.isPending}
+              onClick={handleTryAgain}
+            >
+              {connect.isPending ? "Starting connect…" : "Try connecting again"}
+            </Button>
+            <Button variant="outline" render={<Link href="/dashboard" />}>
+              Back to dashboard
+            </Button>
+          </div>
         ))}
     </div>
   );

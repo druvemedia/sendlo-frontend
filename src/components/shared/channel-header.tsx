@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -34,8 +33,7 @@ interface ChannelHeaderProps {
   primaryAction?: { label: string; onClick: () => void; pending?: boolean };
 }
 
-/** Generic connected-channel header — Instagram today, WhatsApp/Google Reviews reuse unchanged.
- * Sticky; condenses to avatar+status+title once the page scrolls, per the approved plan's motion spec. */
+/** Generic connected-channel header — Instagram today, WhatsApp/Google Reviews reuse unchanged. */
 export function ChannelHeader({
   avatar,
   title,
@@ -45,35 +43,18 @@ export function ChannelHeader({
   actions = [],
   primaryAction,
 }: ChannelHeaderProps) {
-  const [condensed, setCondensed] = useState(false);
-
-  useEffect(() => {
-    function onScroll() {
-      setCondensed(window.scrollY > 40);
-    }
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
   return (
-    <div className="sticky top-0 z-10 bg-background pb-3 pt-4">
-      <div
-        className={cn(
-          "flex items-start gap-4 rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(17,24,39,0.03),0_8px_20px_rgba(17,24,39,0.04)] transition-[padding] duration-200",
-          condensed ? "px-5 py-2.5" : "px-5 py-4"
-        )}
-      >
-        <div className={cn("shrink-0 origin-left transition-transform duration-200", condensed && "scale-[0.7]")}>
-          {avatar}
-        </div>
+    <div className="pb-3 pt-4">
+      <div className="flex items-start gap-4 rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgba(17,24,39,0.03),0_8px_20px_rgba(17,24,39,0.04)]">
+        <div className="shrink-0">{avatar}</div>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-[16.5px] font-semibold tracking-tight">{title}</h1>
             {statusBadge}
           </div>
-          {!condensed && subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
-          {!condensed && stats.length > 0 && (
+          {subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
+          {stats.length > 0 && (
             <div className="mt-3.5 flex flex-wrap gap-2.5">
               {stats.map((s) => (
                 <div key={s.label} className="min-w-[92px] rounded-xl border border-border px-3.5 py-2.5">

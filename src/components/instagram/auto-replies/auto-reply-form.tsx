@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ChevronDown, Loader2, Reply, Send, EyeOff, UserPlus } from "lucide-react";
+import { ChevronDown, Loader2, Reply, Send, EyeOff /*, UserPlus */ } from "lucide-react";
 import { toast } from "sonner";
 
 import { Input } from "@/components/ui/input";
@@ -209,7 +209,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const [publicReplySource, setPublicReplySource] = useState<MessageSource>("text");
   const [publicReplyTemplateId, setPublicReplyTemplateId] = useState<string | null>(null);
   const [hideEnabled, setHideEnabled] = useState(false);
-  const [followGateEnabled, setFollowGateEnabled] = useState(false);
+  const [followGateEnabled, _setFollowGateEnabled] = useState(false);
   const [buttonError, setButtonError] = useState<string | null>(null);
 
   const { data: templates } = useMessageTemplates();
@@ -276,7 +276,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       setPublicReplySource(parsed.publicReplySource);
       setPublicReplyTemplateId(parsed.publicReplyTemplateId);
       setHideEnabled(parsed.hideEnabled);
-      setFollowGateEnabled(parsed.followGateEnabled);
+      // setFollowGateEnabled(parsed.followGateEnabled);
     }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -610,7 +610,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           <ButtonEditor value={baseButtons} onChange={setBaseButtons} />
         </section>
 
-        {/* Follow Gate */}
+        {/* Follow Gate (Temporarily commented out until backend fix) */}
+        {/*
         <OptCard
           icon={<UserPlus className="size-4" />}
           title="Require a follow (Beta)"
@@ -664,6 +665,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
             </FormField>
           </div>
         </OptCard>
+        */}
 
         {/* Follow-up */}
         <OptCard
@@ -826,7 +828,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         </div>
       </div>
 
-      <div className="lg:sticky lg:top-5">
+      <div className="lg:sticky lg:top-[81px]">
         <IgPreview
           baseMessage={substitute(resolvedBaseMessage)}
           baseButtons={baseButtons}
