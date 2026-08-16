@@ -9,6 +9,8 @@ interface IgPreviewProps {
   baseMessage: string;
   baseButtons: ButtonValue[];
   followGateEnabled: boolean;
+  followGateConfirmMessage: string;
+  followGateConfirmButtonText?: string;
   followGatePromptMessage: string;
   followupEnabled: boolean;
   followupMessage: string;
@@ -17,6 +19,10 @@ interface IgPreviewProps {
   publicReplyEnabled: boolean;
   publicReplyMessage: string;
   hideEnabled: boolean;
+  /** Creator's plan appends/prepends a watermark to every DM server-side (SEND_DM, and every
+   * FOLLOW_GATE confirm/prompt/retry/unavailable message) — never PUBLIC_REPLY. Shown as a note here
+   * so the preview doesn't imply the fan receives only the literal message_template text. */
+  watermarkEnabled?: boolean;
 }
 
 function MessageCard({ text, buttons }: { text: string; buttons: ButtonValue[] }) {
@@ -36,7 +42,6 @@ function MessageCard({ text, buttons }: { text: string; buttons: ButtonValue[] }
   );
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const FOLLOW_GATE_BUTTONS: ButtonValue[] = [
   { id: "visit-profile", title: "Visit Profile", kind: "LINK", url: "" },
   { id: "im-following", title: "I'm Following", kind: "REPLY", url: "" },
@@ -45,8 +50,10 @@ const FOLLOW_GATE_BUTTONS: ButtonValue[] = [
 export function IgPreview({
   baseMessage,
   baseButtons,
-  followGateEnabled: _followGateEnabled,
-  followGatePromptMessage: _followGatePromptMessage,
+  followGateEnabled,
+  followGateConfirmMessage,
+  followGateConfirmButtonText,
+  followGatePromptMessage,
   followupEnabled,
   followupMessage,
   followupButtons,
@@ -54,8 +61,12 @@ export function IgPreview({
   publicReplyEnabled,
   publicReplyMessage,
   hideEnabled,
+  watermarkEnabled,
 }: IgPreviewProps) {
   const [tab, setTab] = useState<"dm" | "comments">("dm");
+  const confirmButtons: ButtonValue[] = [
+    { id: "confirm", title: followGateConfirmButtonText || "Confirm", kind: "REPLY", url: "" },
+  ];
 
   return (
     <div className="rounded-2xl border border-border bg-card p-4.5">
@@ -96,19 +107,38 @@ export function IgPreview({
             <Info className="ml-auto size-4 text-muted-foreground" />
           </div>
           <div className="flex min-h-[130px] flex-col gap-2.5 bg-background p-3">
-            <MessageCard text={baseMessage} buttons={baseButtons} />
-            {/* Follow Gate temporarily commented out
-            {followGateEnabled && (
+            {followGateEnabled ? (
               <>
-                <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">
+                <div className="flex items-center gap-2 self-center text-[10px] font-medium text-muted-foreground">
                   <span className="h-px w-6 bg-border" />
-                  requires a follow to continue
+                  1. Access Confirmation
                   <span className="h-px w-6 bg-border" />
                 </div>
-                <MessageCard text={followGatePromptMessage} buttons={FOLLOW_GATE_BUTTONS} />
+                <MessageCard text={followGateConfirmMessage || "Click below to get access"} buttons={confirmButtons} />
+
+                <div className="my-1 rounded-xl border border-border/60 bg-secondary/50 p-2.5 text-center text-[10.5px] text-muted-foreground">
+                  <span className="font-semibold text-foreground">Already following?</span> → Access granted immediately
+                  <br />
+                  <span className="font-semibold text-foreground">Not following?</span> → Follow Gate prompt sent below:
+                </div>
+
+                <div className="flex items-center gap-2 self-center text-[10px] font-medium text-muted-foreground">
+                  <span className="h-px w-6 bg-border" />
+                  2. Follow Verification
+                  <span className="h-px w-6 bg-border" />
+                </div>
+                <MessageCard text={followGatePromptMessage || "Follow this to unlock"} buttons={FOLLOW_GATE_BUTTONS} />
+
+                <div className="flex items-center gap-2 self-center text-[10px] font-medium text-muted-foreground">
+                  <span className="h-px w-6 bg-border" />
+                  Protected Content (After Follow Verified)
+                  <span className="h-px w-6 bg-border" />
+                </div>
+                <MessageCard text={baseMessage} buttons={baseButtons} />
               </>
+            ) : (
+              <MessageCard text={baseMessage} buttons={baseButtons} />
             )}
-            */}
             {followupEnabled && (
               <>
                 <div className="flex items-center gap-2 self-center text-[10px] text-muted-foreground">
@@ -118,6 +148,11 @@ export function IgPreview({
                 </div>
                 <MessageCard text={followupMessage} buttons={followupButtons} />
               </>
+            )}
+            {watermarkEnabled && (
+              <p className="self-center text-center text-[10px] text-muted-foreground">
+                + your plan&apos;s watermark is added to every DM above
+              </p>
             )}
             <p className="mr-1 self-end text-[10px] text-muted-foreground">Just now</p>
           </div>

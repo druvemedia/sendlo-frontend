@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ChevronDown, Loader2, Reply, Send, EyeOff /*, UserPlus */ } from "lucide-react";
+import { ChevronDown, Loader2, Lock, Reply, Send, EyeOff, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,7 @@ import { usePublishWorkflow } from "@/hooks/automation/usePublishWorkflow";
 import { useWorkflow } from "@/hooks/automation/useWorkflow";
 import { useMessageTemplates } from "@/hooks/message-templates/useMessageTemplates";
 import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
+import { useCurrentPlan } from "@/hooks/payment/useCurrentPlan";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 import { applyApiFieldErrors } from "@/lib/formErrors";
@@ -59,7 +60,23 @@ const PUBLIC_REPLY_TOKENS: { label: string; token: string }[] = [
   { label: "The word they used", token: "{{keyword}}" },
 ];
 
+const FOLLOW_GATE_TOKENS: { label: string; token: string }[] = [
+  { label: "Their name", token: "{{username}}" },
+  { label: "Your handle", token: "@{{creator_username}}" },
+  { label: "What they said", token: "{{comment}}" },
+  { label: "The word they used", token: "{{keyword}}" },
+];
+
 const TIMEOUT_OPTIONS = [1, 24, 72, 168];
+
+// Follow Gate's real-world reliability against Meta's follow-status API is not yet confirmed by
+// backend (see docs/WORKFLOW_ENGINE_INTEGRATION.md §5) — surface it as Beta everywhere it appears
+// rather than promising creators a guaranteed "gate content behind a follow."
+const FOLLOW_GATE_BETA_BADGE = (
+  <span className="inline-flex items-center rounded-md bg-warning/15 px-2 py-0.5 text-[10.5px] font-medium text-warning">
+    Beta
+  </span>
+);
 
 const schema = z
   .object({
@@ -69,6 +86,10 @@ const schema = z
     followupMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
     followupTimeoutHours: z.number(),
     publicReplyMessage: z.string().trim().max(2200, "Keep it under 2,200 characters"),
+    followGateConfirmMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    // Same 20-char limit as every other interactive button title in this form (see validateButtons/
+    // button-editor.tsx) — the Confirm button is just another Instagram interactive button under the hood.
+    followGateConfirmButtonText: z.string().trim().max(20, "Keep it under 20 characters"),
     followGatePromptMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
     followGateRetryMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
     followGateUnavailableMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
@@ -169,9 +190,11 @@ function parseWorkflowSteps(steps: WorkflowStepResponse[]) {
     publicReplyTemplateId: publicReplyConfig?.template_id ?? null,
     hideEnabled: Boolean(hideStep),
     followGateEnabled: Boolean(followGateStep),
-    followGatePromptMessage: followGateConfig?.prompt_message_template ?? "",
-    followGateRetryMessage: followGateConfig?.retry_message_template ?? "",
-    followGateUnavailableMessage: followGateConfig?.unavailable_message_template ?? "",
+    followGateConfirmMessage: followGateConfig?.confirm_message_template ?? "Click below to get access",
+    followGateConfirmButtonText: followGateConfig?.confirm_button_text?.trim() || "Confirm",
+    followGatePromptMessage: followGateConfig?.prompt_message_template ?? "Follow this to unlock",
+    followGateRetryMessage: followGateConfig?.retry_message_template ?? "Still don't see it — try following again?",
+    followGateUnavailableMessage: followGateConfig?.unavailable_message_template ?? "We couldn't confirm — reach out if you need help!",
     followGateMaxRetries: followGateConfig?.max_retries ?? 5,
     followGateTimeoutHours: followGateConfig?.timeout_hours ?? 24,
   };
@@ -208,11 +231,15 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const [publicReplyEnabled, setPublicReplyEnabled] = useState(false);
   const [publicReplySource, setPublicReplySource] = useState<MessageSource>("text");
   const [publicReplyTemplateId, setPublicReplyTemplateId] = useState<string | null>(null);
+  const [followGateConfirmSource, setFollowGateConfirmSource] = useState<MessageSource>("text");
+  const [followGateConfirmTemplateId, setFollowGateConfirmTemplateId] = useState<string | null>(null);
   const [hideEnabled, setHideEnabled] = useState(false);
-  const [followGateEnabled, _setFollowGateEnabled] = useState(false);
+  const [followGateEnabled, setFollowGateEnabled] = useState(false);
   const [buttonError, setButtonError] = useState<string | null>(null);
 
   const { data: templates } = useMessageTemplates();
+  const { data: currentPlanData, isPending: isPlanPending } = useCurrentPlan();
+  const hasFollowGateEntitlement = Boolean(currentPlanData?.features?.workflow?.follow_gate);
 
   const {
     register,
@@ -233,9 +260,11 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       followupMessage: "",
       followupTimeoutHours: 24,
       publicReplyMessage: "",
-      followGatePromptMessage: "",
-      followGateRetryMessage: "",
-      followGateUnavailableMessage: "",
+      followGateConfirmMessage: "Click below to get access",
+      followGateConfirmButtonText: "Confirm",
+      followGatePromptMessage: "Follow this to unlock",
+      followGateRetryMessage: "Still don't see it — try following again?",
+      followGateUnavailableMessage: "We couldn't confirm — reach out if you need help!",
       followGateMaxRetries: 5,
       followGateTimeoutHours: 24,
       cooldown_seconds: automation?.cooldown_seconds ?? 0,
@@ -259,6 +288,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         followupMessage: parsed.followupMessage,
         followupTimeoutHours: parsed.followupTimeoutHours,
         publicReplyMessage: parsed.publicReplyMessage,
+        followGateConfirmMessage: parsed.followGateConfirmMessage,
+        followGateConfirmButtonText: parsed.followGateConfirmButtonText,
         followGatePromptMessage: parsed.followGatePromptMessage,
         followGateRetryMessage: parsed.followGateRetryMessage,
         followGateUnavailableMessage: parsed.followGateUnavailableMessage,
@@ -276,7 +307,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       setPublicReplySource(parsed.publicReplySource);
       setPublicReplyTemplateId(parsed.publicReplyTemplateId);
       setHideEnabled(parsed.hideEnabled);
-      // setFollowGateEnabled(parsed.followGateEnabled);
+      setFollowGateEnabled(parsed.followGateEnabled);
     }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,16 +319,30 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const followupMessage = watch("followupMessage");
   const followupTimeoutHours = watch("followupTimeoutHours");
   const publicReplyMessage = watch("publicReplyMessage");
+  const followGateConfirmMessage = watch("followGateConfirmMessage");
+  const followGateConfirmButtonText = watch("followGateConfirmButtonText");
   const followGatePromptMessage = watch("followGatePromptMessage");
 
   const baseTemplateContent = templates?.find((t) => t.id === baseTemplateId)?.content ?? "";
   const followupTemplateContent = templates?.find((t) => t.id === followupTemplateId)?.content ?? "";
   const publicReplyTemplateContent = templates?.find((t) => t.id === publicReplyTemplateId)?.content ?? "";
+  const confirmTemplateContent = templates?.find((t) => t.id === followGateConfirmTemplateId)?.content ?? "";
   const resolvedBaseMessage = baseSource === "template" ? baseTemplateContent : baseMessage;
   const resolvedFollowupMessage = followupSource === "template" ? followupTemplateContent : followupMessage;
   const resolvedPublicReplyMessage = publicReplySource === "template" ? publicReplyTemplateContent : publicReplyMessage;
+  const resolvedFollowGateConfirmMessage = followGateConfirmSource === "template" ? confirmTemplateContent : followGateConfirmMessage;
 
-  function insertToken(field: "message_template" | "followupMessage" | "publicReplyMessage", token: string) {
+  function insertToken(
+    field:
+      | "message_template"
+      | "followupMessage"
+      | "publicReplyMessage"
+      | "followGateConfirmMessage"
+      | "followGatePromptMessage"
+      | "followGateRetryMessage"
+      | "followGateUnavailableMessage",
+    token: string
+  ) {
     const current = getValues(field);
     setValue(field, current ? `${current} ${token}` : token, { shouldDirty: true });
   }
@@ -306,7 +351,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     return text
       .replaceAll("{{username}}", "jordan.k")
       .replaceAll("{{comment}}", "Do you have this in blue?")
-      .replaceAll("{{keyword}}", keyword || "…");
+      .replaceAll("{{keyword}}", keyword || "…")
+      .replaceAll("{{creator_username}}", "yourbusiness");
   }
 
   const mutationError = (createAutomation.error ?? updateAutomation.error) as unknown;
@@ -363,9 +409,12 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     }
     if (
       followGateEnabled &&
-      (!values.followGatePromptMessage.trim() || !values.followGateRetryMessage.trim() || !values.followGateUnavailableMessage.trim())
+      ((followGateConfirmSource === "template" ? !followGateConfirmTemplateId : !values.followGateConfirmMessage.trim()) ||
+        !values.followGatePromptMessage.trim() ||
+        !values.followGateRetryMessage.trim() ||
+        !values.followGateUnavailableMessage.trim())
     ) {
-      toast.error("Fill in all three Follow Gate messages.");
+      toast.error("Fill in all Follow Gate messages.");
       return;
     }
 
@@ -393,23 +442,17 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
     let steps: WorkflowStepInput[] = [];
     if (needsWorkflow) {
       let order = 0;
-      steps = [
-        {
-          step_order: order++,
-          step_type: "SEND_DM",
-          config:
-            baseSource === "template"
-              ? { template_id: baseTemplateId!, buttons: toWorkflowButtons(baseButtons) }
-              : { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
-        },
-      ];
-      // Gates the rest of the flow on following first — runs right after the initial DM and before
-      // any follow-up/public-reply/hide-comment step, so nothing else fires until they follow.
+      steps = [];
+      // Runs first when enabled, ahead of the base DM — the base message (and everything after it)
+      // is the "protected" content that must not be delivered until the backend confirms the
+      // commenter follows the account. See docs on FOLLOW_GATE execution order.
       if (followGateEnabled) {
         steps.push({
           step_order: order++,
           step_type: "FOLLOW_GATE",
           config: {
+            confirm_message_template: followGateConfirmSource === "template" ? confirmTemplateContent : values.followGateConfirmMessage,
+            confirm_button_text: values.followGateConfirmButtonText.trim() || "Confirm",
             prompt_message_template: values.followGatePromptMessage,
             retry_message_template: values.followGateRetryMessage,
             unavailable_message_template: values.followGateUnavailableMessage,
@@ -418,6 +461,14 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           },
         });
       }
+      steps.push({
+        step_order: order++,
+        step_type: "SEND_DM",
+        config:
+          baseSource === "template"
+            ? { template_id: baseTemplateId!, buttons: toWorkflowButtons(baseButtons) }
+            : { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
+      });
       if (followupEnabled) {
         steps.push({
           step_order: order++,
@@ -610,62 +661,235 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           <ButtonEditor value={baseButtons} onChange={setBaseButtons} />
         </section>
 
-        {/* Follow Gate (Temporarily commented out until backend fix) */}
-        {/*
-        <OptCard
-          icon={<UserPlus className="size-4" />}
-          title="Require a follow (Beta)"
-          subtitle="They must follow you before this continues"
-          on={followGateEnabled}
-          onToggle={() => setFollowGateEnabled((v) => !v)}
-        >
-          <p className="mb-3 text-[11.5px] text-muted-foreground">
-            Sends a DM asking them to follow, with two buttons Instagram generates for you
-            (&ldquo;Visit Profile&rdquo; / &ldquo;I&apos;m Following&rdquo;) — checked against Instagram&apos;s
-            real follow status. Reliability of this check is still being confirmed — don&apos;t promise
-            it&apos;s guaranteed.
-          </p>
+        {/* Follow Gate */}
+        {isPlanPending ? (
+          <section className="rounded-2xl border border-border bg-card p-5">
+            <div className="flex items-center gap-3">
+              <span className="flex size-9 items-center justify-center rounded-[11px] bg-secondary text-muted-foreground">
+                <UserPlus className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13.5px] font-semibold">Follow Gate</p>
+                <p className="text-[11.5px] text-muted-foreground">Checking your plan…</p>
+              </div>
+              <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+            </div>
+          </section>
+        ) : !hasFollowGateEntitlement ? (
+          <section className="rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 items-center justify-center rounded-[11px] bg-secondary text-muted-foreground">
+                  <UserPlus className="size-4" />
+                </span>
+                <div>
+                  <p className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+                    Follow Gate
+                    {FOLLOW_GATE_BETA_BADGE}
+                    <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                      <Lock className="size-3" /> Locked
+                    </span>
+                  </p>
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Require commenters to follow your account to unlock protected content.
+                  </p>
+                </div>
+              </div>
+              <Button type="button" size="sm" variant="outline" className="rounded-lg" render={<Link href="/billing?tab=plans" />}>
+                Upgrade Plan
+              </Button>
+            </div>
+          </section>
+        ) : (
+          <OptCard
+            icon={<UserPlus className="size-4" />}
+            title={
+              <>
+                Follow Gate
+                {FOLLOW_GATE_BETA_BADGE}
+              </>
+            }
+            subtitle="Require commenters to follow your account before delivering protected content"
+            on={followGateEnabled}
+            onToggle={() => setFollowGateEnabled((v) => !v)}
+          >
+            <div className="space-y-4">
+              <div className="rounded-xl border border-border/70 bg-secondary/30 p-3.5 text-[12px] leading-relaxed text-muted-foreground">
+                <p className="mb-1 font-semibold text-foreground">How Follow Gate works:</p>
+                <p>
+                  When someone comments, Sendlo will first send them a confirmation message. If they already follow your account, access is granted immediately. If not, Sendlo prompts them to follow and verifies before continuing.
+                </p>
+              </div>
 
-          <p className="mb-2 text-[12.5px] font-semibold">Ask them to follow</p>
-          <Controller
-            name="followGatePromptMessage"
-            control={control}
-            render={({ field }) => (
-              <textarea {...field} rows={2} placeholder="Follow us to unlock this! 🔒" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
-            )}
-          />
-          {errors.followGatePromptMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGatePromptMessage.message}</p>}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <p className="text-[12.5px] font-semibold">1. Access confirmation message</p>
+                  <span className="text-[11px] text-muted-foreground">Sent first</span>
+                </div>
+                <SourceToggle value={followGateConfirmSource} onChange={setFollowGateConfirmSource} />
+                {followGateConfirmSource === "template" ? (
+                  <div className="mt-2">
+                    <TemplatePicker allowedTypes={["DM", "GENERIC"]} value={followGateConfirmTemplateId} onChange={setFollowGateConfirmTemplateId} />
+                  </div>
+                ) : (
+                  <>
+                    <Controller
+                      name="followGateConfirmMessage"
+                      control={control}
+                      render={({ field }) => (
+                        <textarea
+                          {...field}
+                          rows={2}
+                          placeholder="Click below to get access"
+                          className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                        />
+                      )}
+                    />
+                    {errors.followGateConfirmMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateConfirmMessage.message}</p>}
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {FOLLOW_GATE_TOKENS.map((t) => (
+                        <button
+                          key={t.token}
+                          type="button"
+                          onClick={() => insertToken("followGateConfirmMessage", t.token)}
+                          className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
 
-          <p className="mt-3 mb-2 text-[12.5px] font-semibold">If they haven&apos;t followed yet</p>
-          <Controller
-            name="followGateRetryMessage"
-            control={control}
-            render={({ field }) => (
-              <textarea {...field} rows={2} placeholder="Still don't see it — try following again?" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
-            )}
-          />
-          {errors.followGateRetryMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateRetryMessage.message}</p>}
+                <div className="mt-3">
+                  <FormField label="Confirmation button text" htmlFor="followGateConfirmButtonText" hint="Max 20 characters">
+                    <Input
+                      id="followGateConfirmButtonText"
+                      maxLength={20}
+                      placeholder="Confirm"
+                      className="h-10 rounded-xl"
+                      {...register("followGateConfirmButtonText")}
+                    />
+                  </FormField>
+                  {errors.followGateConfirmButtonText && (
+                    <p className="mt-1.5 text-xs text-destructive">{errors.followGateConfirmButtonText.message}</p>
+                  )}
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                    The button users tap to start the access verification. Defaults to &quot;Confirm&quot; if left blank.
+                  </p>
+                </div>
+              </div>
 
-          <p className="mt-3 mb-2 text-[12.5px] font-semibold">If we can&apos;t confirm either way</p>
-          <Controller
-            name="followGateUnavailableMessage"
-            control={control}
-            render={({ field }) => (
-              <textarea {...field} rows={2} placeholder="We couldn't confirm — reach out if you need help!" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
-            )}
-          />
-          {errors.followGateUnavailableMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateUnavailableMessage.message}</p>}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <p className="text-[12.5px] font-semibold">2. Follow Gate prompt message</p>
+                  <span className="text-[11px] text-muted-foreground">Sent if not following</span>
+                </div>
+                <Controller
+                  name="followGatePromptMessage"
+                  control={control}
+                  render={({ field }) => (
+                    <textarea
+                      {...field}
+                      rows={2}
+                      placeholder="Follow this to unlock"
+                      className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    />
+                  )}
+                />
+                {errors.followGatePromptMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGatePromptMessage.message}</p>}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {FOLLOW_GATE_TOKENS.map((t) => (
+                    <button
+                      key={t.token}
+                      type="button"
+                      onClick={() => insertToken("followGatePromptMessage", t.token)}
+                      className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+                  Buttons attached: <span className="font-semibold text-foreground">[ Visit Profile ]</span> <span className="font-semibold text-foreground">[ I&apos;m Following ]</span>
+                </p>
+              </div>
 
-          <div className="mt-3.5 grid grid-cols-2 gap-3">
-            <FormField label="Max retries" htmlFor="followGateMaxRetries" hint="1–10">
-              <Input id="followGateMaxRetries" type="number" min={1} max={10} className="h-10 rounded-xl" {...register("followGateMaxRetries", { valueAsNumber: true })} />
-            </FormField>
-            <FormField label="Give up after (hours)" htmlFor="followGateTimeoutHours">
-              <Input id="followGateTimeoutHours" type="number" min={1} className="h-10 rounded-xl" {...register("followGateTimeoutHours", { valueAsNumber: true })} />
-            </FormField>
-          </div>
-        </OptCard>
-        */}
+              <div>
+                <p className="mb-1.5 text-[12.5px] font-semibold">If they haven&apos;t followed yet on retry</p>
+                <Controller
+                  name="followGateRetryMessage"
+                  control={control}
+                  render={({ field }) => (
+                    <textarea
+                      {...field}
+                      rows={2}
+                      placeholder="Still don't see it — try following again?"
+                      className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    />
+                  )}
+                />
+                {errors.followGateRetryMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateRetryMessage.message}</p>}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {FOLLOW_GATE_TOKENS.map((t) => (
+                    <button
+                      key={t.token}
+                      type="button"
+                      onClick={() => insertToken("followGateRetryMessage", t.token)}
+                      className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[12.5px] font-semibold">If follow status cannot be verified</p>
+                <Controller
+                  name="followGateUnavailableMessage"
+                  control={control}
+                  render={({ field }) => (
+                    <textarea
+                      {...field}
+                      rows={2}
+                      placeholder="We couldn't confirm — reach out if you need help!"
+                      className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    />
+                  )}
+                />
+                {errors.followGateUnavailableMessage && <p className="mt-1.5 text-xs text-destructive">{errors.followGateUnavailableMessage.message}</p>}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {FOLLOW_GATE_TOKENS.map((t) => (
+                    <button
+                      key={t.token}
+                      type="button"
+                      onClick={() => insertToken("followGateUnavailableMessage", t.token)}
+                      className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/70"
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <FormField label="Max retries" htmlFor="followGateMaxRetries" hint="1–10">
+                  <Input id="followGateMaxRetries" type="number" min={1} max={10} className="h-10 rounded-xl" {...register("followGateMaxRetries", { valueAsNumber: true })} />
+                </FormField>
+                <FormField label="Give up after (hours)" htmlFor="followGateTimeoutHours" hint="Default 24">
+                  <Input id="followGateTimeoutHours" type="number" min={1} className="h-10 rounded-xl" {...register("followGateTimeoutHours", { valueAsNumber: true })} />
+                </FormField>
+              </div>
+
+              <div className="space-y-1 rounded-xl border border-primary/25 bg-primary/5 p-3 text-[11.5px] text-muted-foreground">
+                <p className="font-medium text-foreground">💡 Note:</p>
+                <p>• Users who already follow your account will skip the follow requirement automatically.</p>
+                <p>• The next workflow step runs only after the follow requirement is satisfied.</p>
+              </div>
+            </div>
+          </OptCard>
+        )}
 
         {/* Follow-up */}
         <OptCard
@@ -833,6 +1057,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           baseMessage={substitute(resolvedBaseMessage)}
           baseButtons={baseButtons}
           followGateEnabled={followGateEnabled}
+          followGateConfirmMessage={substitute(resolvedFollowGateConfirmMessage)}
+          followGateConfirmButtonText={followGateConfirmButtonText.trim() || "Confirm"}
           followGatePromptMessage={substitute(followGatePromptMessage)}
           followupEnabled={followupEnabled}
           followupMessage={substitute(resolvedFollowupMessage)}
@@ -841,6 +1067,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           publicReplyEnabled={publicReplyEnabled}
           publicReplyMessage={substitute(resolvedPublicReplyMessage)}
           hideEnabled={hideEnabled}
+          watermarkEnabled={Boolean(currentPlanData?.features?.branding?.watermark?.enabled)}
         />
       </div>
     </form>
@@ -879,7 +1106,7 @@ function OptCard({
   children,
 }: {
   icon: React.ReactNode;
-  title: string;
+  title: React.ReactNode;
   subtitle: string;
   on: boolean;
   onToggle: () => void;
@@ -892,7 +1119,7 @@ function OptCard({
           {icon}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-semibold">{title}</p>
+          <p className="flex items-center gap-1.5 text-[13.5px] font-semibold">{title}</p>
           <p className="text-[11.5px] text-muted-foreground">{subtitle}</p>
         </div>
         <span

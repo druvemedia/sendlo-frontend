@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Zap, MessageSquare, Reply, Trash2 } from "lucide-react";
+import { Zap, MessageSquare, Reply, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ProcessFlow } from "@/components/shared/process-flow";
@@ -81,9 +81,19 @@ export function AutoRepliesList({ automations }: AutoRepliesListProps) {
               key={a.id}
               className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 py-3 sm:grid-cols-[auto_1fr_auto_auto_auto]"
             >
-              <span className="w-fit rounded-lg border border-border px-2.5 py-1 text-[12px] font-semibold">
-                &ldquo;{a.keyword}&rdquo;
-              </span>
+              <div className="flex w-fit items-center gap-1.5">
+                <span className="rounded-lg border border-border px-2.5 py-1 text-[12px] font-semibold">
+                  &ldquo;{a.keyword}&rdquo;
+                </span>
+                {a.follow_gate_enabled && (
+                  <span
+                    title="This Auto Reply has a Follow Gate step — protected content only sends once the commenter follows the account."
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2 py-1 text-[10.5px] font-medium text-muted-foreground"
+                  >
+                    <UserPlus className="size-3" /> Follow-gated
+                  </span>
+                )}
+              </div>
               <span className="hidden truncate text-[12.5px] text-muted-foreground sm:block">{a.message_template}</span>
               <button
                 type="button"

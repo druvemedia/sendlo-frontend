@@ -30,7 +30,7 @@ export interface WatermarkConfig {
 
 export interface PlanFeatures {
   instagram?: { enabled: boolean; interactive_buttons: boolean; public_reply: boolean; hide_comment: boolean };
-  workflow?: { builder: boolean; wait_step: boolean; media_specific_automation: boolean };
+  workflow?: { builder: boolean; wait_step: boolean; media_specific_automation: boolean; follow_gate?: boolean };
   branding?: { watermark: WatermarkConfig };
   support?: { priority: boolean };
 }

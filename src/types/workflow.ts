@@ -36,6 +36,8 @@ export interface WaitForMessageStepConfig {
 // — not configurable here. Feature-flagged off by default backend-side (INSTAGRAM_FOLLOW_GATE) — publish
 // can 422 with `{field: "follow_gate"}` if the flag is off; treat this feature as Beta in any UI copy.
 export interface FollowGateStepConfig {
+  confirm_message_template: string;
+  confirm_button_text?: string;
   prompt_message_template: string;
   retry_message_template: string;
   unavailable_message_template: string;
