@@ -3,6 +3,7 @@ import { env } from "@/config/env";
 import { ApiError } from "@/services/error";
 import { TokenResponse } from "@/types/auth";
 import { ApiEnvelope } from "@/types/envelope";
+import { tokenStorage } from "@/lib/tokenStorage";
 
 let inFlightRefresh: Promise<TokenResponse> | null = null;
 
@@ -61,6 +62,10 @@ export async function ensureFreshAccessToken(expiryBufferMs = 60_000): Promise<s
     inFlightRefresh = requestRefresh(refreshToken)
       .then((tokens) => {
         setTokens(tokens);
+        // The backend rotates the refresh token on every successful call — persist the new one to
+        // the same storage tier the old one came from, or the next page load re-sends the now-dead
+        // pre-rotation token and gets rejected as reused (see refresh-logout investigation).
+        tokenStorage.write(tokens.refresh_token, tokenStorage.wasRemembered());
         return tokens;
       })
       .catch((err) => {

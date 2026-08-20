@@ -2,7 +2,18 @@
   "permissions": {
     "allow": [
       "Bash(npx tsc *)",
-      "Bash(npx expo *)"
+      "Bash(npx expo *)",
+      "Bash(grep -n \"RAZORPAY\\\\|razorpay_key\\\\|razorpay_webhook\\\\|SecretStr\\\\|env\\\\b\" \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/payment-service/app/core/config.py\" | head -60)",
+      "Read(//Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/payment-service/app/core/**)",
+      "Bash(grep -n \"confirm_button_text\\\\|FOLLOW_GATE_CONFIRM_PAYLOAD\\\\|def send_confirm\\\\|def send_prompt\\\\|def send_retry\\\\|def send_unavailable\" \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/instagram-service/app/services/follow_gate_prompter.py\")",
+      "Read(//Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/instagram-service/app/services/**)",
+      "Bash(grep -n \"last_aggregated\\\\|updated_at\\\\|freshness\\\\|generated_at\\\\|as_of\" -r \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/analytics-service/app\" 2>/dev/null)",
+      "Read(//Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/analytics-service/app/**)",
+      "Bash(grep -n \"location /api/v1/usage\\\\|location /api/v1/analytics\" -A5 \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/infra/nginx/conf.d/sendlo.conf\" 2>/dev/null)",
+      "Read(//Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/infra/nginx/conf.d/**)",
+      "Bash(grep -n \"ConflictException\\\\|def handle_callback\\\\|def create_connect_request\\\\|already connected\\\\|def disconnect\\\\|def refresh_profile\\\\|def list_accounts\\\\|def resolve_redirect_platform\" \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/instagram-service/app/services/oauth_service.py\")",
+      "Bash(test -f \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/payment-service/.env\" && echo \"env file exists\" || echo \"no .env file found\"; ls \"/Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/payment-service/\" | grep -i env)",
+      "Read(//Users/yashmishra/Documents/Druve Media/products/sendlo-backend/sendlo/payment-service/**)"
     ]
   }
 }

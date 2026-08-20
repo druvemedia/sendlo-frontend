@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +10,12 @@ import { useSubscription } from "@/hooks/payment/useSubscription";
 import { useCancelSubscription } from "@/hooks/payment/useCancelSubscription";
 import { useResumeSubscription } from "@/hooks/payment/useResumeSubscription";
 import { useManualRenew } from "@/hooks/payment/useManualRenew";
+import { useVerifyCheckout } from "@/hooks/payment/useVerifyCheckout";
+import { useCheckoutSession } from "@/hooks/payment/useCheckoutSession";
 import { openRazorpayCheckout } from "@/lib/razorpay";
+import { useQueryClient } from "@tanstack/react-query";
+import { qk } from "@/lib/queryKeys";
+import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 
@@ -29,6 +35,20 @@ export function BillingOverviewPanel() {
   const cancel = useCancelSubscription();
   const resume = useResumeSubscription();
   const manualRenew = useManualRenew();
+  const verify = useVerifyCheckout();
+  const qc = useQueryClient();
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const { data: session } = useCheckoutSession(sessionId);
+
+  useEffect(() => {
+    if (session?.state === "PAID") {
+      qc.invalidateQueries({ queryKey: qk.billingStatus });
+      qc.invalidateQueries({ queryKey: qk.subscription });
+      qc.invalidateQueries({ queryKey: qk.currentPlan });
+      qc.invalidateQueries({ queryKey: qk.payments });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.state]);
 
   if (isLoading) {
     return (
@@ -64,7 +84,16 @@ export function BillingOverviewPanel() {
           currency: checkout.currency,
           name: "Sendlo",
           order_id: checkout.order_id,
-          handler: () => window.location.reload(),
+          // Same widget-handler → verify → poll-session pattern as every other checkout path here —
+          // the widget's own success callback is not proof of payment on its own.
+          handler: (response) => {
+            verify.mutate({
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              razorpay_order_id: response.razorpay_order_id,
+            });
+            setSessionId(checkout.payment_id);
+          },
         });
       }
     } catch (err) {
@@ -76,6 +105,25 @@ export function BillingOverviewPanel() {
     <div className="rounded-2xl border border-border bg-card p-6">
       <p className="text-[15px] font-semibold tracking-tight">Overview</p>
       <p className="mt-0.5 text-xs text-muted-foreground">What you&apos;re on right now.</p>
+
+      {sessionId && session && (
+        <div
+          className={cn(
+            "mt-4 rounded-xl p-3.5 text-[12.5px] font-medium",
+            session.state === "PAID"
+              ? "bg-success/10 text-success"
+              : session.state === "FAILED" || session.state === "EXPIRED" || session.state === "CANCELLED"
+                ? "bg-destructive/10 text-destructive"
+                : "bg-secondary text-muted-foreground"
+          )}
+        >
+          {session.state === "PAID"
+            ? "Payment confirmed — your subscription is renewed."
+            : session.state === "FAILED" || session.state === "EXPIRED" || session.state === "CANCELLED"
+              ? `Payment ${session.state.toLowerCase()}. ${session.failure_reason ?? ""}`
+              : "Confirming your payment…"}
+        </div>
+      )}
 
       <div className="mt-5 rounded-2xl border border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -126,18 +174,36 @@ export function BillingOverviewPanel() {
               Resume subscription
             </Button>
           ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={cancel.isPending}
-              onClick={() => {
-                if (window.confirm("Cancel your subscription? You'll keep access until the end of this billing period.")) {
-                  cancel.mutate(true);
-                }
-              }}
-            >
-              Cancel subscription
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={cancel.isPending}
+                onClick={() => {
+                  if (window.confirm("Cancel your subscription? You'll keep access until the end of this billing period.")) {
+                    cancel.mutate(true);
+                  }
+                }}
+              >
+                Cancel subscription
+              </Button>
+              <button
+                type="button"
+                disabled={cancel.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Cancel immediately? This ends your access right away instead of at the end of the billing period — this can't be undone."
+                    )
+                  ) {
+                    cancel.mutate(false);
+                  }
+                }}
+                className="text-[11.5px] font-medium text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-destructive disabled:opacity-50"
+              >
+                Cancel immediately instead
+              </button>
+            </>
           )}
           {status.renewal_mode === "MANUAL" && (
             <Button variant="outline" size="sm" disabled={manualRenew.isPending} onClick={handleManualRenew}>

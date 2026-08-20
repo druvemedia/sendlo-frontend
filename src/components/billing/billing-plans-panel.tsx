@@ -9,8 +9,9 @@ import { useBillingStatus } from "@/hooks/payment/useBillingStatus";
 import { useCreateCheckoutOrder } from "@/hooks/payment/useCreateCheckoutOrder";
 import { useVerifyCheckout } from "@/hooks/payment/useVerifyCheckout";
 import { useCheckoutSession } from "@/hooks/payment/useCheckoutSession";
+import { useChangePlan } from "@/hooks/payment/useChangePlan";
 import { openRazorpayCheckout } from "@/lib/razorpay";
-import { CatalogPlanEntry } from "@/types/payment";
+import { CatalogPlanEntry, CheckoutResponse } from "@/types/payment";
 import { useQueryClient } from "@tanstack/react-query";
 import { qk } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
@@ -26,54 +27,84 @@ export function BillingPlansPanel() {
   const { data: catalog, isLoading, isError, error, refetch } = usePlans();
   const { data: status } = useBillingStatus();
   const createOrder = useCreateCheckoutOrder();
+  const changePlan = useChangePlan();
   const verify = useVerifyCheckout();
   const qc = useQueryClient();
 
   const [purchasingSlug, setPurchasingSlug] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const { data: session } = useCheckoutSession(sessionId);
+  // Only meaningful for a plan where both modes are actually allowed — see renewalMode usage below.
+  const [renewalModeBySlug, setRenewalModeBySlug] = useState<Record<string, "AUTO" | "MANUAL">>({});
+
+  const hasActiveSubscription = Boolean(status?.plan);
+
+  async function runCheckout(checkout: CheckoutResponse) {
+    if (checkout.checkout_type === "order") {
+      await openRazorpayCheckout({
+        key: checkout.razorpay_key_id,
+        amount: checkout.amount,
+        currency: checkout.currency,
+        name: "Sendlo",
+        order_id: checkout.order_id,
+        handler: (response) => {
+          verify.mutate({
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+            razorpay_order_id: response.razorpay_order_id,
+          });
+          setSessionId(checkout.payment_id);
+        },
+        modal: { ondismiss: () => setPurchasingSlug(null) },
+      });
+    } else {
+      await openRazorpayCheckout({
+        key: checkout.razorpay_key_id,
+        name: "Sendlo",
+        subscription_id: checkout.provider_subscription_id,
+        handler: (response) => {
+          verify.mutate({
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+            razorpay_subscription_id: response.razorpay_subscription_id,
+          });
+          setSessionId(checkout.subscription_id);
+        },
+        modal: { ondismiss: () => setPurchasingSlug(null) },
+      });
+    }
+  }
 
   async function handleBuy(plan: CatalogPlanEntry) {
     if (!plan.id) return;
     setPurchasingSlug(plan.slug);
     try {
+      // An existing subscriber picking a different plan is a plan change, not a new purchase —
+      // POST /checkout/order would 409 (SubscriptionAlreadyExists) for this caller otherwise.
+      // Default `effective` (server defaults to "next_cycle") — no immediate-vs-scheduled picker here.
+      if (hasActiveSubscription) {
+        const result = await changePlan.mutateAsync({ plan_id: plan.id });
+        if (result.effective === "immediate") {
+          await runCheckout(result.checkout);
+        } else {
+          setPurchasingSlug(null);
+          toast.success(`Your plan will switch to ${plan.display.display_name ?? plan.name} at the next billing cycle.`);
+        }
+        return;
+      }
+
+      // A plan that only allows one mode must still get that mode explicitly — the backend's own
+      // "AUTO if omitted" default would 409 (RenewalModeNotAllowed) for a MANUAL-only plan.
+      const renewalMode = plan.allow_auto_subscription
+        ? (renewalModeBySlug[plan.slug] ?? "AUTO")
+        : plan.allow_manual_payment
+          ? "MANUAL"
+          : undefined;
       const checkout = await createOrder.mutateAsync({
-        input: { plan_id: plan.id },
+        input: { plan_id: plan.id, renewal_mode: renewalMode },
         idempotencyKey: crypto.randomUUID(),
       });
-      if (checkout.checkout_type === "order") {
-        await openRazorpayCheckout({
-          key: checkout.razorpay_key_id,
-          amount: checkout.amount,
-          currency: checkout.currency,
-          name: "Sendlo",
-          order_id: checkout.order_id,
-          handler: (response) => {
-            verify.mutate({
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-              razorpay_order_id: response.razorpay_order_id,
-            });
-            setSessionId(checkout.payment_id);
-          },
-          modal: { ondismiss: () => setPurchasingSlug(null) },
-        });
-      } else {
-        await openRazorpayCheckout({
-          key: checkout.razorpay_key_id,
-          name: "Sendlo",
-          subscription_id: checkout.provider_subscription_id,
-          handler: (response) => {
-            verify.mutate({
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-              razorpay_subscription_id: response.razorpay_subscription_id,
-            });
-            setSessionId(checkout.subscription_id);
-          },
-          modal: { ondismiss: () => setPurchasingSlug(null) },
-        });
-      }
+      await runCheckout(checkout);
     } catch (err) {
       setPurchasingSlug(null);
       toast.error(err instanceof ApiError ? getDisplayMessage(err) : "Couldn't start checkout.");
@@ -131,7 +162,11 @@ export function BillingPlansPanel() {
             const isFreeCurrent = !status?.plan && plan.slug === "free";
             const current = isCurrent || isFreeCurrent;
             const cta = plan.display.cta ?? "BUY_NOW";
-            const purchasing = purchasingSlug === plan.slug && createOrder.isPending;
+            const purchasing = purchasingSlug === plan.slug && (createOrder.isPending || changePlan.isPending);
+            // renewal_mode only applies to a brand-new subscription — an existing subscriber changing
+            // plans keeps their current renewal mode, the backend doesn't ask for one on that path.
+            const canPickRenewalMode = !hasActiveSubscription && plan.allow_auto_subscription && plan.allow_manual_payment;
+            const selectedRenewalMode = renewalModeBySlug[plan.slug] ?? "AUTO";
 
             return (
               <div
@@ -196,9 +231,39 @@ export function BillingPlansPanel() {
                     Coming Soon
                   </Button>
                 ) : (
-                  <Button size="sm" className="w-full" disabled={purchasing || !plan.id} onClick={() => handleBuy(plan)}>
-                    {purchasing ? "Opening checkout…" : (plan.display.button_text ?? (cta === "START_TRIAL" ? "Start Trial" : "Upgrade"))}
-                  </Button>
+                  <>
+                    {canPickRenewalMode && (
+                      <div className="mb-2 inline-flex w-full rounded-lg border border-border bg-secondary p-0.5 text-[10.5px] font-medium">
+                        <button
+                          type="button"
+                          onClick={() => setRenewalModeBySlug((m) => ({ ...m, [plan.slug]: "AUTO" }))}
+                          className={cn(
+                            "flex-1 rounded-md py-1 transition-colors",
+                            selectedRenewalMode === "AUTO" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+                          )}
+                        >
+                          Auto-renew
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenewalModeBySlug((m) => ({ ...m, [plan.slug]: "MANUAL" }))}
+                          className={cn(
+                            "flex-1 rounded-md py-1 transition-colors",
+                            selectedRenewalMode === "MANUAL" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+                          )}
+                        >
+                          Pay manually
+                        </button>
+                      </div>
+                    )}
+                    <Button size="sm" className="w-full" disabled={purchasing || !plan.id} onClick={() => handleBuy(plan)}>
+                      {purchasing
+                        ? "Opening checkout…"
+                        : hasActiveSubscription
+                          ? "Switch plan"
+                          : (plan.display.button_text ?? (cta === "START_TRIAL" ? "Start Trial" : "Upgrade"))}
+                    </Button>
+                  </>
                 )}
               </div>
             );

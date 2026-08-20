@@ -14,13 +14,14 @@ interface ButtonEditorProps {
   value: ButtonValue[];
   onChange: (value: ButtonValue[]) => void;
   max?: number;
+  titleMaxLength?: number;
 }
 
 /** Buttons attach inline to whichever message they belong to (base or follow-up) — the technical
  * "payload" field Instagram needs for a reply-action button is auto-generated from its title at
  * submit time and never shown here; a business owner only ever picks "opens a link" or "waits for
  * a reply". */
-export function ButtonEditor({ value, onChange, max = 3 }: ButtonEditorProps) {
+export function ButtonEditor({ value, onChange, max = 3, titleMaxLength = 20 }: ButtonEditorProps) {
   function update(id: string, patch: Partial<ButtonValue>) {
     onChange(value.map((b) => (b.id === id ? { ...b, ...patch } : b)));
   }
@@ -40,7 +41,7 @@ export function ButtonEditor({ value, onChange, max = 3 }: ButtonEditorProps) {
               value={b.title}
               onChange={(e) => update(b.id, { title: e.target.value })}
               placeholder="Button text"
-              maxLength={20}
+              maxLength={titleMaxLength}
               className="h-9 flex-1 bg-card"
               aria-label="Button text"
             />

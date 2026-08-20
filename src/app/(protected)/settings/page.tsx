@@ -7,8 +7,9 @@ import { SettingsProfilePanel } from "@/components/settings/settings-profile-pan
 import { SettingsSecurityPanel } from "@/components/settings/settings-security-panel";
 import { SettingsAccountsPanel } from "@/components/settings/settings-accounts-panel";
 import { SettingsAppearancePanel } from "@/components/settings/settings-appearance-panel";
+import { SettingsNotificationsPanel } from "@/components/settings/settings-notifications-panel";
 
-const SECTION_IDS = ["profile", "security", "accounts", "appearance"];
+const SECTION_IDS = ["profile", "security", "accounts", "notifications", "appearance"];
 
 export default function SettingsPage() {
   return (
@@ -33,6 +34,7 @@ function SettingsPageInner() {
         { id: "profile", label: "Profile", content: <SettingsProfilePanel /> },
         { id: "security", label: "Security", content: <SettingsSecurityPanel /> },
         { id: "accounts", label: "Connected Accounts", content: <SettingsAccountsPanel /> },
+        { id: "notifications", label: "Notifications", content: <SettingsNotificationsPanel /> },
         { id: "appearance", label: "Appearance", content: <SettingsAppearancePanel /> },
       ]}
     />

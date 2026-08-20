@@ -99,8 +99,11 @@ export interface BillingStatus {
   plan: Plan | null;
 }
 
+// GET /plans/current — `plan` is a real Plan object (Free is now backed by a canonical `slug: "free"`
+// row, not a bare display-name string). `null` only in the disaster-recovery edge case where the
+// Free plan row's own migration hasn't run yet — never a normal runtime state, but still nullable.
 export interface CurrentPlan {
-  plan: string; // plan name, or "Free"
+  plan: Plan | null;
   limits: PlanLimits;
   features: PlanFeatures;
 }
@@ -156,6 +159,9 @@ export interface Invoice {
 // --- Checkout ---
 export interface CheckoutOrderInput {
   plan_id: string;
+  // Default "AUTO" server-side if omitted. Only send "MANUAL" for a plan whose
+  // `allow_manual_payment` is true — the backend 409s (RenewalModeNotAllowed) otherwise.
+  renewal_mode?: "AUTO" | "MANUAL";
 }
 
 export interface CheckoutOrderResponse {

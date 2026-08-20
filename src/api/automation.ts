@@ -1,7 +1,14 @@
 import { apiRequest } from "@/services/interceptor";
 import { env } from "@/config/env";
 import { Automation, AutomationCreateInput, AutomationUpdateInput } from "@/types/automation";
-import { BuilderOptions, Workflow, WorkflowPublishInput } from "@/types/workflow";
+import {
+  AutomationTestInput,
+  AutomationTestResult,
+  BuilderOptions,
+  Workflow,
+  WorkflowAnalyzeResult,
+  WorkflowPublishInput,
+} from "@/types/workflow";
 
 const BASE = env.automationApiUrl;
 
@@ -19,6 +26,15 @@ export const automation = {
   delete: (id: string) => apiRequest<null>(BASE, `/automation/${id}`, { method: "DELETE" }),
 
   getBuilderOptions: () => apiRequest<BuilderOptions>(BASE, "/automation/builder/options"),
+
+  // Always 200, even for an invalid/incomplete draft — validate-without-publishing preview.
+  analyzeWorkflow: (input: WorkflowPublishInput) =>
+    apiRequest<WorkflowAnalyzeResult>(BASE, "/automation/workflow/analyze", { method: "POST", body: input }),
+
+  // Dry-run: matches a synthetic comment against the creator's real, already-published automations.
+  // No side effects (no cooldown/trigger-counter writes, no real Meta call).
+  testAutomation: (input: AutomationTestInput) =>
+    apiRequest<AutomationTestResult>(BASE, "/automation/test", { method: "POST", body: input }),
 
   publishWorkflow: (automationId: string, input: WorkflowPublishInput) =>
     apiRequest<Workflow>(BASE, `/automation/${automationId}/workflow`, { method: "POST", body: input }),

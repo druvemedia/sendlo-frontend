@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ChevronDown, Loader2, Lock, Reply, Send, EyeOff, UserPlus } from "lucide-react";
+import { AlertTriangle, ChevronDown, Loader2, Lock, Reply, Send, EyeOff, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Input } from "@/components/ui/input";
@@ -20,10 +20,13 @@ import { ButtonEditor, ButtonValue } from "./button-editor";
 import { MediaPicker } from "./media-picker";
 import { IgPreview } from "./ig-preview";
 import { TemplatePicker } from "./template-picker";
+import { TestAutomationDialog } from "./test-automation-dialog";
 import { useCreateAutomation } from "@/hooks/automation/useCreateAutomation";
 import { useUpdateAutomation } from "@/hooks/automation/useUpdateAutomation";
 import { usePublishWorkflow } from "@/hooks/automation/usePublishWorkflow";
 import { useWorkflow } from "@/hooks/automation/useWorkflow";
+import { useAnalyzeWorkflow } from "@/hooks/automation/useAnalyzeWorkflow";
+import { useBuilderOptions } from "@/hooks/automation/useBuilderOptions";
 import { useMessageTemplates } from "@/hooks/message-templates/useMessageTemplates";
 import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
 import { useCurrentPlan } from "@/hooks/payment/useCurrentPlan";
@@ -31,7 +34,15 @@ import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 import { applyApiFieldErrors } from "@/lib/formErrors";
 import { Automation, MatchType } from "@/types/automation";
-import { FollowGateStepConfig, PublicReplyStepConfig, SendDmStepConfig, WorkflowButton, WorkflowStepInput, WorkflowStepResponse } from "@/types/workflow";
+import {
+  FollowGateStepConfig,
+  PublicReplyStepConfig,
+  SendDmStepConfig,
+  WorkflowAnalyzeResult,
+  WorkflowButton,
+  WorkflowStepInput,
+  WorkflowStepResponse,
+} from "@/types/workflow";
 import { cn } from "@/lib/utils";
 
 type MessageSource = "text" | "template";
@@ -51,6 +62,10 @@ const PLACEHOLDER_TOKENS: { label: string; token: string }[] = [
   { label: "What they said", token: "{{comment}}" },
   { label: "The word they used", token: "{{keyword}}" },
 ];
+
+// {{link}} only resolves on the base message — it's filled from the Link field below, which only
+// that step's config carries (see basePayload.link / SEND_DM step config.link).
+const BASE_MESSAGE_TOKENS: { label: string; token: string }[] = [...PLACEHOLDER_TOKENS, { label: "Your link", token: "{{link}}" }];
 
 /** A public reply is a comment posted under the original one — Instagram's own convention there is
  * to @-mention who you're replying to, unlike a DM where a bare name reads naturally on its own. */
@@ -83,6 +98,7 @@ const schema = z
     keyword: z.string().trim().max(100, "Keep it under 100 characters"),
     match_type: z.enum(["CONTAINS", "EXACT", "STARTS_WITH", "ENDS_WITH", "ANY_COMMENT"]),
     message_template: z.string().trim().max(4000, "Keep it under 4,000 characters"),
+    link: z.string().trim().max(500, "Keep it under 500 characters"),
     followupMessage: z.string().trim().max(4000, "Keep it under 4,000 characters"),
     followupTimeoutHours: z.number(),
     publicReplyMessage: z.string().trim().max(2200, "Keep it under 2,200 characters"),
@@ -137,11 +153,11 @@ function fromWorkflowButtons(buttons?: WorkflowButton[]): ButtonValue[] {
   }));
 }
 
-function validateButtons(buttons: ButtonValue[]): string | null {
+function validateButtons(buttons: ButtonValue[], titleMaxLength = 20): string | null {
   const titles = new Set<string>();
   for (const b of buttons) {
     if (!b.title.trim()) return "Every button needs a label";
-    if (b.title.length > 20) return "Button labels must be 20 characters or fewer";
+    if (b.title.length > titleMaxLength) return `Button labels must be ${titleMaxLength} characters or fewer`;
     if (titles.has(b.title.trim().toLowerCase())) return "Button labels must be unique";
     titles.add(b.title.trim().toLowerCase());
     if (b.kind === "LINK" && !/^https:\/\/.+/.test(b.url.trim())) return "Link buttons need a link starting with https://";
@@ -200,6 +216,129 @@ function parseWorkflowSteps(steps: WorkflowStepResponse[]) {
   };
 }
 
+interface StepBuilderInput {
+  baseSource: MessageSource;
+  baseMessage: string;
+  baseLink: string;
+  baseTemplateId: string | null;
+  baseTemplateContent: string;
+  baseButtons: ButtonValue[];
+  followGateEnabled: boolean;
+  followGateConfirmSource: MessageSource;
+  followGateConfirmMessage: string;
+  followGateConfirmTemplateId: string | null;
+  confirmTemplateContent: string;
+  followGateConfirmButtonText: string;
+  followGatePromptMessage: string;
+  followGateRetryMessage: string;
+  followGateUnavailableMessage: string;
+  followGateMaxRetries: number;
+  followGateTimeoutHours: number;
+  followupEnabled: boolean;
+  followupSource: MessageSource;
+  followupMessage: string;
+  followupTemplateId: string | null;
+  followupTemplateContent: string;
+  followupButtons: ButtonValue[];
+  followupTimeoutHours: number;
+  publicReplyEnabled: boolean;
+  publicReplySource: MessageSource;
+  publicReplyMessage: string;
+  publicReplyTemplateId: string | null;
+  publicReplyTemplateContent: string;
+  hideEnabled: boolean;
+}
+
+/** True once every enabled section that's in "use a template" mode actually has a template picked —
+ * the only readiness gate `buildWorkflowSteps` itself doesn't check. Used both to guard the live
+ * analyze preview and (implicitly, via the same checks already in onSubmit) real submission. */
+function stepsAreReady(a: StepBuilderInput): boolean {
+  if (a.baseSource === "template" && !a.baseTemplateId) return false;
+  if (a.followGateEnabled && a.followGateConfirmSource === "template" && !a.followGateConfirmTemplateId) return false;
+  if (a.followupEnabled && a.followupSource === "template" && !a.followupTemplateId) return false;
+  if (a.publicReplyEnabled && a.publicReplySource === "template" && !a.publicReplyTemplateId) return false;
+  return true;
+}
+
+/** The single source of truth for step order/shape — shared by real submission (onSubmit) and the
+ * live pre-publish analyze preview, so the two can never silently diverge. FOLLOW_GATE (when enabled)
+ * runs first, ahead of the base DM — the base message (and everything after it) is the "protected"
+ * content that must not be delivered until the backend confirms the commenter follows the account. */
+function buildWorkflowSteps(a: StepBuilderInput): WorkflowStepInput[] {
+  let order = 0;
+  const steps: WorkflowStepInput[] = [];
+
+  if (a.followGateEnabled) {
+    steps.push({
+      step_order: order++,
+      step_type: "FOLLOW_GATE",
+      config: {
+        confirm_message_template: a.followGateConfirmSource === "template" ? a.confirmTemplateContent : a.followGateConfirmMessage,
+        confirm_button_text: a.followGateConfirmButtonText.trim() || "Confirm",
+        prompt_message_template: a.followGatePromptMessage,
+        retry_message_template: a.followGateRetryMessage,
+        unavailable_message_template: a.followGateUnavailableMessage,
+        max_retries: a.followGateMaxRetries,
+        timeout_hours: a.followGateTimeoutHours,
+      },
+    });
+  }
+
+  steps.push({
+    step_order: order++,
+    step_type: "SEND_DM",
+    config:
+      a.baseSource === "template"
+        ? { template_id: a.baseTemplateId!, buttons: toWorkflowButtons(a.baseButtons), link: a.baseLink.trim() || undefined }
+        : { message_template: a.baseMessage, buttons: toWorkflowButtons(a.baseButtons), link: a.baseLink.trim() || undefined },
+  });
+
+  if (a.followupEnabled) {
+    steps.push({
+      step_order: order++,
+      step_type: "WAIT_FOR_MESSAGE",
+      config: { interaction_types: ["MESSAGE", "POSTBACK"], timeout_hours: a.followupTimeoutHours },
+    });
+    steps.push({
+      step_order: order++,
+      step_type: "SEND_DM",
+      config:
+        a.followupSource === "template"
+          ? { template_id: a.followupTemplateId!, buttons: toWorkflowButtons(a.followupButtons) }
+          : { message_template: a.followupMessage, buttons: toWorkflowButtons(a.followupButtons) },
+    });
+  }
+
+  if (a.publicReplyEnabled) {
+    steps.push({
+      step_order: order++,
+      step_type: "PUBLIC_REPLY",
+      config: a.publicReplySource === "template" ? { template_id: a.publicReplyTemplateId! } : { message_template: a.publicReplyMessage },
+    });
+  }
+
+  if (a.hideEnabled) {
+    steps.push({ step_order: order++, step_type: "HIDE_COMMENT", config: {} });
+  }
+
+  return steps;
+}
+
+/** Maps a built step's index back to a friendly section label, for showing analyze errors/warnings
+ * against the right part of this fixed-section form (which has no per-step card list to anchor to). */
+function stepLabels(a: StepBuilderInput): string[] {
+  const labels: string[] = [];
+  if (a.followGateEnabled) labels.push("Follow Gate");
+  labels.push("Message");
+  if (a.followupEnabled) {
+    labels.push("Follow-up wait");
+    labels.push("Follow-up message");
+  }
+  if (a.publicReplyEnabled) labels.push("Public reply");
+  if (a.hideEnabled) labels.push("Hide comment");
+  return labels;
+}
+
 interface AutoReplyFormProps {
   mode: "create" | "edit";
   instagramAccountId: string;
@@ -212,6 +351,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const updateAutomation = useUpdateAutomation();
   const publishWorkflow = usePublishWorkflow();
   const workflowQuery = useWorkflow(mode === "edit" ? automation?.id : undefined);
+  const analyzeWorkflow = useAnalyzeWorkflow();
   const connect = useConnectInstagram();
 
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
@@ -236,10 +376,18 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const [hideEnabled, setHideEnabled] = useState(false);
   const [followGateEnabled, setFollowGateEnabled] = useState(false);
   const [buttonError, setButtonError] = useState<string | null>(null);
+  const [testDialogOpen, setTestDialogOpen] = useState(false);
 
   const { data: templates } = useMessageTemplates();
   const { data: currentPlanData, isPending: isPlanPending } = useCurrentPlan();
   const hasFollowGateEntitlement = Boolean(currentPlanData?.features?.workflow?.follow_gate);
+  const { data: builderOptions } = useBuilderOptions();
+  // Fall back to the current known defaults while builder options are still loading (or if the
+  // fetch fails) so validation/UI behavior never regresses — these fallbacks already matched the
+  // real backend constants at the time this fallback was written.
+  const maxButtons = builderOptions?.limits.max_buttons ?? 3;
+  const maxButtonTitleLength = builderOptions?.limits.max_button_title_length ?? 20;
+  const maxPublicReplyLength = builderOptions?.limits.max_public_reply_length ?? 2200;
 
   const {
     register,
@@ -257,6 +405,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       keyword: automation?.keyword ?? "",
       match_type: automation?.match_type && automation.match_type !== "REGEX" ? automation.match_type : "CONTAINS",
       message_template: automation?.message_template ?? "",
+      link: automation?.link ?? "",
       followupMessage: "",
       followupTimeoutHours: 24,
       publicReplyMessage: "",
@@ -314,6 +463,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   }, [mode, hydrated, workflowQuery.isPending, workflowQuery.data]);
 
   const keyword = watch("keyword");
+  const link = watch("link");
   const matchType = watch("match_type");
   const baseMessage = watch("message_template");
   const followupMessage = watch("followupMessage");
@@ -322,6 +472,10 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const followGateConfirmMessage = watch("followGateConfirmMessage");
   const followGateConfirmButtonText = watch("followGateConfirmButtonText");
   const followGatePromptMessage = watch("followGatePromptMessage");
+  const followGateRetryMessage = watch("followGateRetryMessage");
+  const followGateUnavailableMessage = watch("followGateUnavailableMessage");
+  const followGateMaxRetries = watch("followGateMaxRetries");
+  const followGateTimeoutHours = watch("followGateTimeoutHours");
 
   const baseTemplateContent = templates?.find((t) => t.id === baseTemplateId)?.content ?? "";
   const followupTemplateContent = templates?.find((t) => t.id === followupTemplateId)?.content ?? "";
@@ -331,6 +485,59 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
   const resolvedFollowupMessage = followupSource === "template" ? followupTemplateContent : followupMessage;
   const resolvedPublicReplyMessage = publicReplySource === "template" ? publicReplyTemplateContent : publicReplyMessage;
   const resolvedFollowGateConfirmMessage = followGateConfirmSource === "template" ? confirmTemplateContent : followGateConfirmMessage;
+
+  const stepBuilderInput: StepBuilderInput = {
+    baseSource,
+    baseMessage,
+    baseLink: link,
+    baseTemplateId,
+    baseTemplateContent,
+    baseButtons,
+    followGateEnabled,
+    followGateConfirmSource,
+    followGateConfirmMessage,
+    followGateConfirmTemplateId,
+    confirmTemplateContent,
+    followGateConfirmButtonText,
+    followGatePromptMessage,
+    followGateRetryMessage,
+    followGateUnavailableMessage,
+    followGateMaxRetries,
+    followGateTimeoutHours,
+    followupEnabled,
+    followupSource,
+    followupMessage,
+    followupTemplateId,
+    followupTemplateContent,
+    followupButtons,
+    followupTimeoutHours,
+    publicReplyEnabled,
+    publicReplySource,
+    publicReplyMessage,
+    publicReplyTemplateId,
+    publicReplyTemplateContent,
+    hideEnabled,
+  };
+  const needsWorkflowPreview =
+    baseSource === "template" || baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled || followGateEnabled;
+
+  // Live pre-publish validation preview — debounced 400ms after the last edit, matching the backend
+  // doc's recommendation. Informational only: publish's own 422 handling remains the real
+  // enforcement, this just surfaces the same checks earlier so a creator isn't surprised on save.
+  useEffect(() => {
+    if (!hydrated || !needsWorkflowPreview || !stepsAreReady(stepBuilderInput)) {
+      analyzeWorkflow.reset();
+      return;
+    }
+    const handle = setTimeout(() => {
+      analyzeWorkflow.mutate({ steps: buildWorkflowSteps(stepBuilderInput) });
+    }, 400);
+    return () => clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, needsWorkflowPreview, JSON.stringify(stepBuilderInput)]);
+
+  const analyzeResult = analyzeWorkflow.data as WorkflowAnalyzeResult | undefined;
+  const analyzeLabels = stepLabels(stepBuilderInput);
 
   function insertToken(
     field:
@@ -352,7 +559,8 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       .replaceAll("{{username}}", "jordan.k")
       .replaceAll("{{comment}}", "Do you have this in blue?")
       .replaceAll("{{keyword}}", keyword || "…")
-      .replaceAll("{{creator_username}}", "yourbusiness");
+      .replaceAll("{{creator_username}}", "yourbusiness")
+      .replaceAll("{{link}}", link.trim() || "https://example.com");
   }
 
   const mutationError = (createAutomation.error ?? updateAutomation.error) as unknown;
@@ -385,7 +593,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       else setError("message_template", { type: "manual", message: "Write the reply message" });
       return;
     }
-    const baseBtnErr = validateButtons(baseButtons);
+    const baseBtnErr = validateButtons(baseButtons, maxButtonTitleLength);
     if (baseBtnErr) {
       setButtonError(baseBtnErr);
       return;
@@ -396,7 +604,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         else setError("followupMessage", { type: "manual", message: "Write the follow-up message" });
         return;
       }
-      const followupBtnErr = validateButtons(followupButtons);
+      const followupBtnErr = validateButtons(followupButtons, maxButtonTitleLength);
       if (followupBtnErr) {
         setButtonError(followupBtnErr);
         return;
@@ -430,6 +638,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
       keyword: values.match_type === "ANY_COMMENT" && !values.keyword.trim() ? undefined : values.keyword,
       match_type: values.match_type,
       message_template: baseSource === "template" ? baseTemplateContent : values.message_template,
+      link: values.link.trim() || null,
       instagram_media_id: mediaScope === "ONE" ? selectedMediaId : null,
       priority: values.priority,
       cooldown_seconds: values.cooldown_seconds,
@@ -439,62 +648,40 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
 
     const needsWorkflow =
       baseSource === "template" || baseButtons.length > 0 || followupEnabled || publicReplyEnabled || hideEnabled || followGateEnabled;
-    let steps: WorkflowStepInput[] = [];
-    if (needsWorkflow) {
-      let order = 0;
-      steps = [];
-      // Runs first when enabled, ahead of the base DM — the base message (and everything after it)
-      // is the "protected" content that must not be delivered until the backend confirms the
-      // commenter follows the account. See docs on FOLLOW_GATE execution order.
-      if (followGateEnabled) {
-        steps.push({
-          step_order: order++,
-          step_type: "FOLLOW_GATE",
-          config: {
-            confirm_message_template: followGateConfirmSource === "template" ? confirmTemplateContent : values.followGateConfirmMessage,
-            confirm_button_text: values.followGateConfirmButtonText.trim() || "Confirm",
-            prompt_message_template: values.followGatePromptMessage,
-            retry_message_template: values.followGateRetryMessage,
-            unavailable_message_template: values.followGateUnavailableMessage,
-            max_retries: values.followGateMaxRetries,
-            timeout_hours: values.followGateTimeoutHours,
-          },
-        });
-      }
-      steps.push({
-        step_order: order++,
-        step_type: "SEND_DM",
-        config:
-          baseSource === "template"
-            ? { template_id: baseTemplateId!, buttons: toWorkflowButtons(baseButtons) }
-            : { message_template: values.message_template, buttons: toWorkflowButtons(baseButtons) },
-      });
-      if (followupEnabled) {
-        steps.push({
-          step_order: order++,
-          step_type: "WAIT_FOR_MESSAGE",
-          config: { interaction_types: ["MESSAGE", "POSTBACK"], timeout_hours: values.followupTimeoutHours },
-        });
-        steps.push({
-          step_order: order++,
-          step_type: "SEND_DM",
-          config:
-            followupSource === "template"
-              ? { template_id: followupTemplateId!, buttons: toWorkflowButtons(followupButtons) }
-              : { message_template: values.followupMessage, buttons: toWorkflowButtons(followupButtons) },
-        });
-      }
-      if (publicReplyEnabled) {
-        steps.push({
-          step_order: order++,
-          step_type: "PUBLIC_REPLY",
-          config: publicReplySource === "template" ? { template_id: publicReplyTemplateId! } : { message_template: values.publicReplyMessage },
-        });
-      }
-      if (hideEnabled) {
-        steps.push({ step_order: order++, step_type: "HIDE_COMMENT", config: {} });
-      }
-    }
+    const steps: WorkflowStepInput[] = needsWorkflow
+      ? buildWorkflowSteps({
+          baseSource,
+          baseMessage: values.message_template,
+          baseLink: values.link,
+          baseTemplateId,
+          baseTemplateContent,
+          baseButtons,
+          followGateEnabled,
+          followGateConfirmSource,
+          followGateConfirmMessage: values.followGateConfirmMessage,
+          followGateConfirmTemplateId,
+          confirmTemplateContent,
+          followGateConfirmButtonText: values.followGateConfirmButtonText,
+          followGatePromptMessage: values.followGatePromptMessage,
+          followGateRetryMessage: values.followGateRetryMessage,
+          followGateUnavailableMessage: values.followGateUnavailableMessage,
+          followGateMaxRetries: values.followGateMaxRetries,
+          followGateTimeoutHours: values.followGateTimeoutHours,
+          followupEnabled,
+          followupSource,
+          followupMessage: values.followupMessage,
+          followupTemplateId,
+          followupTemplateContent,
+          followupButtons,
+          followupTimeoutHours: values.followupTimeoutHours,
+          publicReplyEnabled,
+          publicReplySource,
+          publicReplyMessage: values.publicReplyMessage,
+          publicReplyTemplateId,
+          publicReplyTemplateContent,
+          hideEnabled,
+        })
+      : [];
 
     async function run() {
       const id =
@@ -644,7 +831,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
               />
               {errors.message_template && <p className="mt-1.5 text-xs text-destructive">{errors.message_template.message}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {PLACEHOLDER_TOKENS.map((t) => (
+                {BASE_MESSAGE_TOKENS.map((t) => (
                   <button
                     key={t.token}
                     type="button"
@@ -658,7 +845,14 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
             </>
           )}
 
-          <ButtonEditor value={baseButtons} onChange={setBaseButtons} />
+          <ButtonEditor value={baseButtons} onChange={setBaseButtons} max={maxButtons} titleMaxLength={maxButtonTitleLength} />
+
+          <div className="mt-3">
+            <FormField label="Link" htmlFor="link" hint="Optional — fills the {{link}} placeholder above, separate from any button URL">
+              <Input id="link" placeholder="https://…" className="h-10 rounded-xl" {...register("link")} />
+            </FormField>
+            {errors.link && <p className="mt-1.5 text-xs text-destructive">{errors.link.message}</p>}
+          </div>
         </section>
 
         {/* Follow Gate */}
@@ -762,10 +956,10 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
                 )}
 
                 <div className="mt-3">
-                  <FormField label="Confirmation button text" htmlFor="followGateConfirmButtonText" hint="Max 20 characters">
+                  <FormField label="Confirmation button text" htmlFor="followGateConfirmButtonText" hint={`Max ${maxButtonTitleLength} characters`}>
                     <Input
                       id="followGateConfirmButtonText"
-                      maxLength={20}
+                      maxLength={maxButtonTitleLength}
                       placeholder="Confirm"
                       className="h-10 rounded-xl"
                       {...register("followGateConfirmButtonText")}
@@ -928,7 +1122,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
               </div>
             </>
           )}
-          <ButtonEditor value={followupButtons} onChange={setFollowupButtons} />
+          <ButtonEditor value={followupButtons} onChange={setFollowupButtons} max={maxButtons} titleMaxLength={maxButtonTitleLength} />
           <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
             <span>Only send this if they reply within</span>
             <Controller
@@ -970,7 +1164,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
                 name="publicReplyMessage"
                 control={control}
                 render={({ field }) => (
-                  <textarea {...field} rows={2} maxLength={2200} placeholder="Thanks for joining — check your DMs! 💌" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+                  <textarea {...field} rows={2} maxLength={maxPublicReplyLength} placeholder="Thanks for joining — check your DMs! 💌" className="w-full resize-none rounded-xl border border-input bg-transparent p-3 text-[14px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
                 )}
               />
               {errors.publicReplyMessage && <p className="mt-1.5 text-xs text-destructive">{errors.publicReplyMessage.message}</p>}
@@ -986,7 +1180,9 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
                   </button>
                 ))}
               </div>
-              <p className="mt-1 text-right text-[11px] text-muted-foreground">{publicReplyMessage.length} / 2,200</p>
+              <p className="mt-1 text-right text-[11px] text-muted-foreground">
+                {publicReplyMessage.length} / {maxPublicReplyLength.toLocaleString()}
+              </p>
             </>
           )}
           <p className="mt-2 text-[11.5px] text-muted-foreground">No buttons here — Instagram doesn&apos;t allow them on public replies.</p>
@@ -1034,6 +1230,32 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           )}
         </section>
 
+        {analyzeResult && (analyzeResult.errors.length > 0 || analyzeResult.warnings.length > 0) && (
+          <section className="rounded-2xl border border-border bg-card p-5">
+            <p className="mb-2.5 flex items-center gap-1.5 text-[13px] font-semibold">
+              <AlertTriangle className="size-3.5 text-warning" />
+              Workflow check
+            </p>
+            <div className="space-y-1.5">
+              {analyzeResult.errors.map((e, i) => (
+                <p key={`err-${i}`} className="rounded-lg bg-destructive/10 px-3 py-2 text-[11.5px] text-destructive">
+                  {e.step != null && analyzeLabels[e.step] ? <b>{analyzeLabels[e.step]}: </b> : null}
+                  {e.message}
+                </p>
+              ))}
+              {analyzeResult.warnings.map((w, i) => (
+                <p key={`warn-${i}`} className="rounded-lg bg-warning/10 px-3 py-2 text-[11.5px] text-warning">
+                  {w.step != null && analyzeLabels[w.step] ? <b>{analyzeLabels[w.step]}: </b> : null}
+                  {w.message}
+                </p>
+              ))}
+            </div>
+            <p className="mt-2.5 text-[11px] text-muted-foreground">
+              A preview check — saving still runs the full check server-side.
+            </p>
+          </section>
+        )}
+
         <div className="flex flex-wrap items-center justify-end gap-2 pb-1">
           <p className="mr-auto text-[11.5px] text-muted-foreground">
             Changes apply right away — anyone already mid-conversation won&apos;t be interrupted.
@@ -1068,10 +1290,19 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
           publicReplyMessage={substitute(resolvedPublicReplyMessage)}
           hideEnabled={hideEnabled}
           watermarkEnabled={Boolean(currentPlanData?.features?.branding?.watermark?.enabled)}
+          onTest={mode === "edit" && automation ? () => setTestDialogOpen(true) : undefined}
         />
       </div>
     </form>
     <VerifyPhoneDialog open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
+    {mode === "edit" && automation && (
+      <TestAutomationDialog
+        open={testDialogOpen}
+        onClose={() => setTestDialogOpen(false)}
+        instagramAccountId={instagramAccountId}
+        automationId={automation.id}
+      />
+    )}
     </>
   );
 }

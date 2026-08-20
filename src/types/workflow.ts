@@ -33,8 +33,10 @@ export interface WaitForMessageStepConfig {
 
 // Engine-handled like WAIT_FOR_MESSAGE, not dispatched through the step-executor registry. The two
 // buttons shown on the prompt/retry DM ("Visit Profile"/"I'm Following") are fixed and backend-generated
-// — not configurable here. Feature-flagged off by default backend-side (INSTAGRAM_FOLLOW_GATE) — publish
-// can 422 with `{field: "follow_gate"}` if the flag is off; treat this feature as Beta in any UI copy.
+// — not configurable here. Availability is a per-plan entitlement (`features.workflow.follow_gate`),
+// not an env var — publish 422s with `{field: "follow_gate"}` if the caller's plan lacks it. Real-world
+// reliability against Meta's follow-status API is explicitly unconfirmed backend-side — treat this
+// feature as Beta in any UI copy, see docs/WORKFLOW_ENGINE_INTEGRATION.md §5.
 export interface FollowGateStepConfig {
   confirm_message_template: string;
   confirm_button_text?: string;

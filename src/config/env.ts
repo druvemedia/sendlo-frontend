@@ -14,6 +14,9 @@ export const env = {
   paymentApiUrl: required("NEXT_PUBLIC_PAYMENT_API_URL", process.env.NEXT_PUBLIC_PAYMENT_API_URL),
   analyticsApiUrl: required("NEXT_PUBLIC_ANALYTICS_API_URL", process.env.NEXT_PUBLIC_ANALYTICS_API_URL),
   usageApiUrl: required("NEXT_PUBLIC_USAGE_API_URL", process.env.NEXT_PUBLIC_USAGE_API_URL),
+  // notification-service has no direct host port either, like usage-service — always reached through
+  // the gateway (`/api/v1/notifications`), even outside a shared-gateway setup.
+  notificationApiUrl: required("NEXT_PUBLIC_NOTIFICATION_API_URL", process.env.NEXT_PUBLIC_NOTIFICATION_API_URL),
 
   // Optional — left blank in .env.local. Consumers must degrade gracefully (e.g. render the
   // Google button disabled) rather than throwing, since these aren't required for email/phone auth.

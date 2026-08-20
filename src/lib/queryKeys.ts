@@ -7,6 +7,7 @@ export const qk = {
   instagramStatus: ["instagramStatus"] as const,
   instagramAccounts: ["instagramAccounts"] as const,
   automations: ["automations"] as const,
+  builderOptions: ["automation", "builder-options"] as const,
   automationWorkflow: (automationId: string) => ["automation", "workflow", automationId] as const,
   automationMediaStatus: (mediaIds: string[]) => ["automation", "media-status", ...mediaIds.sort()] as const,
   messageTemplates: ["automation", "templates", "list"] as const,
@@ -35,4 +36,7 @@ export const qk = {
     ["analytics", "conversions", period, dateFrom ?? "", dateTo ?? ""] as const,
   analyticsMetricDefinitions: ["analytics", "metric-definitions"] as const,
   usageSummary: ["usage", "summary"] as const,
+  notifications: (page: number) => ["notifications", "list", page] as const,
+  notificationUnreadCount: ["notifications", "unread-count"] as const,
+  notificationPreferences: ["notifications", "preferences"] as const,
 };

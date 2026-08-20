@@ -23,6 +23,10 @@ interface IgPreviewProps {
    * FOLLOW_GATE confirm/prompt/retry/unavailable message) — never PUBLIC_REPLY. Shown as a note here
    * so the preview doesn't imply the fan receives only the literal message_template text. */
   watermarkEnabled?: boolean;
+  /** Omit to keep the "Test with a real comment" button disabled (e.g. not yet saved — the backend's
+   * dry-run endpoint tests against a creator's real, already-published automations, so there's
+   * nothing to test until this one exists). */
+  onTest?: () => void;
 }
 
 function MessageCard({ text, buttons }: { text: string; buttons: ButtonValue[] }) {
@@ -62,6 +66,7 @@ export function IgPreview({
   publicReplyMessage,
   hideEnabled,
   watermarkEnabled,
+  onTest,
 }: IgPreviewProps) {
   const [tab, setTab] = useState<"dm" | "comments">("dm");
   const confirmButtons: ButtonValue[] = [
@@ -208,15 +213,21 @@ export function IgPreview({
 
       <button
         type="button"
-        disabled
-        className="mt-3.5 flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-[11px] border border-border py-2.5 text-[12.5px] font-semibold text-muted-foreground"
+        disabled={!onTest}
+        onClick={onTest}
+        className={cn(
+          "mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-[11px] border border-border py-2.5 text-[12.5px] font-semibold",
+          onTest ? "text-foreground hover:bg-secondary/50" : "cursor-not-allowed text-muted-foreground"
+        )}
       >
         <Clock className="size-3.5" />
         Test with a real comment
       </button>
-      <p className="mt-1.5 text-center text-[10.5px] leading-relaxed text-muted-foreground">
-        Available once you&apos;ve saved this Auto Reply.
-      </p>
+      {!onTest && (
+        <p className="mt-1.5 text-center text-[10.5px] leading-relaxed text-muted-foreground">
+          Available once you&apos;ve saved this Auto Reply.
+        </p>
+      )}
     </div>
   );
 }
