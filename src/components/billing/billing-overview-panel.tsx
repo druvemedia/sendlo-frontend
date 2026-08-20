@@ -18,6 +18,7 @@ import { qk } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
+import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
 
 const STATUS_TONE: Record<string, string> = {
   ACTIVE: "bg-success/15 text-success",
@@ -39,6 +40,7 @@ export function BillingOverviewPanel() {
   const qc = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const { data: session } = useCheckoutSession(sessionId);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
   useEffect(() => {
     if (session?.state === "PAID") {
@@ -174,36 +176,9 @@ export function BillingOverviewPanel() {
               Resume subscription
             </Button>
           ) : (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={cancel.isPending}
-                onClick={() => {
-                  if (window.confirm("Cancel your subscription? You'll keep access until the end of this billing period.")) {
-                    cancel.mutate(true);
-                  }
-                }}
-              >
-                Cancel subscription
-              </Button>
-              <button
-                type="button"
-                disabled={cancel.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Cancel immediately? This ends your access right away instead of at the end of the billing period — this can't be undone."
-                    )
-                  ) {
-                    cancel.mutate(false);
-                  }
-                }}
-                className="text-[11.5px] font-medium text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-destructive disabled:opacity-50"
-              >
-                Cancel immediately instead
-              </button>
-            </>
+            <Button variant="ghost" size="sm" onClick={() => setCancelDialogOpen(true)}>
+              Cancel subscription
+            </Button>
           )}
           {status.renewal_mode === "MANUAL" && (
             <Button variant="outline" size="sm" disabled={manualRenew.isPending} onClick={handleManualRenew}>
@@ -212,6 +187,15 @@ export function BillingOverviewPanel() {
           )}
         </div>
       )}
+
+      <CancelSubscriptionDialog
+        open={cancelDialogOpen}
+        onClose={() => setCancelDialogOpen(false)}
+        nextBillingLabel={status.next_billing ? format(new Date(status.next_billing), "MMM d, yyyy") : undefined}
+        pending={cancel.isPending}
+        onCancelAtPeriodEnd={() => cancel.mutate(true, { onSuccess: () => setCancelDialogOpen(false) })}
+        onCancelImmediately={() => cancel.mutate(false, { onSuccess: () => setCancelDialogOpen(false) })}
+      />
     </div>
   );
 }
