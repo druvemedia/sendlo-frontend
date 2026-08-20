@@ -1,0 +1,17 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path
+    d="M350 110
+       H185
+       C140 110 110 140 110 185
+       C110 230 140 260 185 260
+       H305
+       C350 260 380 290 380 335
+       C380 380 350 410 305 410
+       H145"
+    stroke="#FFFFFF"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"/>
+  <circle cx="350" cy="110" r="32" fill="#FFFFFF"/>
+  <circle cx="145" cy="410" r="32" fill="#FFFFFF"/>
+</svg>

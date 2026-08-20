@@ -3,13 +3,12 @@ import { AmbientGlow } from "@/components/auth/ambient-glow";
 import { PageAmbient } from "@/components/auth/page-ambient";
 import { AuthCardShell } from "@/components/auth/auth-card-shell";
 import { BrandPanelContent } from "@/components/auth/brand-panel-content";
+import { SendloMark } from "@/components/shared/sendlo-mark";
 
 function Logo() {
   return (
     <Link href="/" className="flex items-center gap-2.5">
-      <span className="flex size-7 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
-        S
-      </span>
+      <SendloMark className="size-7" />
       <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>
     </Link>
   );

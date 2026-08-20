@@ -5,6 +5,7 @@ import { X, LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { SidebarNav } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
+import { SendloMark } from "@/components/shared/sendlo-mark";
 import { useAuth } from "@/providers/AuthProvider";
 
 export function MobileNavDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -36,9 +37,7 @@ export function MobileNavDrawer({ open, onClose }: { open: boolean; onClose: () 
           >
             <div className="mb-6 flex items-center justify-between pt-1">
               <div className="flex items-center gap-2.5 px-2">
-                <span className="flex size-7 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
-                  S
-                </span>
+                <SendloMark className="size-7" />
                 <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>
               </div>
               <Button variant="outline" size="icon" onClick={onClose} aria-label="Close menu">

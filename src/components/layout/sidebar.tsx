@@ -7,14 +7,13 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { NAV_GROUPS, isWorkspaceRoute } from "@/components/layout/nav-items";
 import { useMe } from "@/hooks/auth/useMe";
+import { SendloMark } from "@/components/shared/sendlo-mark";
 import { cn } from "@/lib/utils";
 
 function Logo({ collapsed }: { collapsed: boolean }) {
   return (
     <Link href="/dashboard" className={cn("flex items-center gap-2.5", collapsed ? "justify-center px-0" : "px-2")}>
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
-        S
-      </span>
+      <SendloMark className="size-7" />
       {!collapsed && <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>}
     </Link>
   );

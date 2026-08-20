@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SendloMark } from "@/components/shared/sendlo-mark";
 import { qk } from "@/lib/queryKeys";
 import { InstagramConnectFailReason } from "@/types/instagram";
 import { useConnectInstagram } from "@/hooks/instagram/useConnectInstagram";
@@ -83,9 +84,7 @@ function CallbackShell({ result, reason }: { result: Result; reason?: InstagramC
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-center">
       <div className="flex items-center gap-2.5">
-        <span className="flex size-7 items-center justify-center rounded-[8px] bg-gradient-to-br from-primary to-[#0072C6] text-sm font-bold text-primary-foreground">
-          S
-        </span>
+        <SendloMark className="size-7" />
         <span className="text-[15px] font-semibold tracking-tight">Sendlo</span>
       </div>
 
