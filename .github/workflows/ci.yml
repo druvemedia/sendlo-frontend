@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # NEXT_PUBLIC_* vars are required at import time by src/config/env.ts.
+      # These are build-time placeholders only — CI runs no real API calls.
+      NEXT_PUBLIC_AUTH_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_INSTAGRAM_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_AUTOMATION_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_PAYMENT_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_ANALYTICS_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_USAGE_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_NOTIFICATION_API_URL: https://api.sendlo.app/api/v1
+      NEXT_PUBLIC_REVIEW_API_URL: https://api.sendlo.app/api/v1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E (Playwright)
+        run: npm run test:e2e
+
+      - name: Accessibility (axe)
+        run: npm run test:a11y
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

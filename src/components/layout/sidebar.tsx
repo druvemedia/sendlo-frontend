@@ -39,6 +39,7 @@ export function SidebarNav({ collapsed = false }: { collapsed?: boolean }) {
               if (collapsed) {
                 const iconEl = (
                   <span
+                    aria-hidden="true"
                     className={cn(
                       "flex size-9 items-center justify-center rounded-lg transition-colors",
                       active
@@ -51,14 +52,15 @@ export function SidebarNav({ collapsed = false }: { collapsed?: boolean }) {
                     <Icon className="size-4 shrink-0" />
                   </span>
                 );
+                const railLabel = item.enabled ? item.label : `${item.label} — Planned`;
                 return (
                   <Tooltip key={item.href}>
                     <TooltipTrigger
                       render={
                         item.enabled ? (
-                          <Link href={item.href} className="flex justify-center" />
+                          <Link href={item.href} aria-label={railLabel} className="flex justify-center" />
                         ) : (
-                          <div className="flex justify-center" />
+                          <div className="flex justify-center" role="img" aria-label={railLabel} />
                         )
                       }
                     >

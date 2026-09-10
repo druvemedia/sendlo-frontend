@@ -39,4 +39,32 @@ export const qk = {
   notifications: (page: number) => ["notifications", "list", page] as const,
   notificationUnreadCount: ["notifications", "unread-count"] as const,
   notificationPreferences: ["notifications", "preferences"] as const,
+
+  // Review Collector — console surface (PLAN §12.2). Hierarchical so a mutation can
+  // invalidate a whole subtree (`["review", "businesses", id]`) or the domain root
+  // (`["review"]`). Consumed by `src/hooks/review/*` from FRONTEND-3.
+  reviewBusinesses: ["review", "businesses"] as const,
+  reviewBusiness: (businessId: string) => ["review", "businesses", businessId] as const,
+  reviewLocations: (businessId: string) => ["review", "businesses", businessId, "locations"] as const,
+  reviewLocation: (locationId: string) => ["review", "locations", locationId] as const,
+  reviewCampaigns: (locationId: string) => ["review", "locations", locationId, "campaigns"] as const,
+  reviewCampaign: (campaignId: string) => ["review", "campaigns", campaignId] as const,
+  reviewCampaignQr: (campaignId: string, format: "png" | "svg") =>
+    ["review", "campaigns", campaignId, "qr", format] as const,
+  reviewServiceOfferings: (businessId: string) => ["review", "businesses", businessId, "services"] as const,
+  reviewQuestionnaireDrafts: (businessId: string, serviceId: string) =>
+    ["review", "businesses", businessId, "services", serviceId, "questionnaire-drafts"] as const,
+  reviewQuestionnaireDraft: (businessId: string, serviceId: string, versionId: string) =>
+    ["review", "businesses", businessId, "services", serviceId, "questionnaire-drafts", versionId] as const,
+  reviewContext: (businessId: string) => ["review", "businesses", businessId, "context"] as const,
+  reviewAnalytics: (
+    kind: string,
+    businessId: string,
+    scope: string,
+    period: string,
+    from?: string,
+    to?: string,
+    metric?: string,
+  ) =>
+    ["review", "analytics", kind, businessId, scope, period, from ?? "", to ?? "", metric ?? ""] as const,
 };

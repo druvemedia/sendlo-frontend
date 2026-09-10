@@ -18,6 +18,12 @@ export const env = {
   // the gateway (`/api/v1/notifications`), even outside a shared-gateway setup.
   notificationApiUrl: required("NEXT_PUBLIC_NOTIFICATION_API_URL", process.env.NEXT_PUBLIC_NOTIFICATION_API_URL),
 
+  // review-service (console surface) — reached through the gateway at `/api/v1/review/*` with the
+  // same creator JWT as every other domain (see docs/FRONTEND_REVIEW_COLLECTOR_IMPLEMENTATION_PLAN.md
+  // §4 / §22.3). The customer collector's public `/api/v1/r/*` API is a SEPARATE app on a different
+  // origin (sendlo.one) and is deliberately NOT configured here.
+  reviewApiUrl: required("NEXT_PUBLIC_REVIEW_API_URL", process.env.NEXT_PUBLIC_REVIEW_API_URL),
+
   // Optional — left blank in .env.local. Consumers must degrade gracefully (e.g. render the
   // Google button disabled) rather than throwing, since these aren't required for email/phone auth.
   googleClientId: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || undefined,

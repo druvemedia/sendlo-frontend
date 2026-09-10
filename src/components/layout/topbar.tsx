@@ -49,10 +49,13 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
       <Popover>
         <PopoverTrigger
           render={
-            <button className="flex h-9 flex-1 max-w-sm items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary" />
+            <button
+              aria-label="Search"
+              className="flex h-9 flex-1 max-w-sm items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
+            />
           }
         >
-          <Search className="size-4" />
+          <Search className="size-4" aria-hidden="true" />
           <span className="hidden sm:inline">Search…</span>
         </PopoverTrigger>
         <PopoverContent align="start">

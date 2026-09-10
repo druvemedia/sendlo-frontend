@@ -21,6 +21,10 @@ interface ChannelWorkspaceLayoutProps {
   pills?: React.ReactNode;
   sections: ChannelSection[];
   defaultSectionId?: string;
+  /** Optional — fired when the user picks a section, so a caller can mirror the choice into the
+   * URL (`?section=`). Backward-compatible: omitted by Instagram, used by `/reviews` which keeps
+   * its whole workspace state in the query string (PLAN §14.2). */
+  onSectionChange?: (id: string) => void;
   /** Defaults to "sidebar" (a left rail on desktop, a horizontal chip row on mobile). "tabs" keeps
    * the nav horizontal at every breakpoint and drops the side rail — a better fit for a channel with
    * few, flat sections than a 172px rail built for six-plus items. */
@@ -31,7 +35,7 @@ interface ChannelWorkspaceLayoutProps {
  * Generic workspace shell reused by every connected channel (Instagram today, WhatsApp/Google
  * Reviews later): a persistent header + pills row, a section nav, and a fade+slide section switcher.
  */
-export function ChannelWorkspaceLayout({ crumb, header, pills, sections, defaultSectionId, navStyle = "sidebar" }: ChannelWorkspaceLayoutProps) {
+export function ChannelWorkspaceLayout({ crumb, header, pills, sections, defaultSectionId, onSectionChange, navStyle = "sidebar" }: ChannelWorkspaceLayoutProps) {
   const [activeId, setActiveId] = useState(defaultSectionId ?? sections[0]?.id);
   const active = sections.find((s) => s.id === activeId) ?? sections[0];
 
@@ -55,7 +59,11 @@ export function ChannelWorkspaceLayout({ crumb, header, pills, sections, default
           className={cn(
             "flex gap-1.5 overflow-x-auto pb-1",
             tabs
-              ? "w-fit rounded-xl bg-secondary p-1"
+              // `w-fit` lets the pill hug its tabs on wide screens; `max-w-full` stops it
+              // growing past the viewport on narrow ones (it's an `overflow-x-auto` scroll
+              // container, so without the cap its `fit-content` width becomes `max-content`
+              // and forces a horizontal page scroll / mobile layout-viewport zoom).
+              ? "w-fit max-w-full rounded-xl bg-secondary p-1"
               : "lg:sticky lg:top-[92px] lg:flex-col lg:gap-0.5 lg:self-start lg:overflow-visible lg:pb-0"
           )}
         >
@@ -68,7 +76,11 @@ export function ChannelWorkspaceLayout({ crumb, header, pills, sections, default
                 key={section.id}
                 type="button"
                 disabled={!enabled}
-                onClick={() => enabled && setActiveId(section.id)}
+                onClick={() => {
+                  if (!enabled) return;
+                  setActiveId(section.id);
+                  onSectionChange?.(section.id);
+                }}
                 className={cn(
                   "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-3.5 py-2 text-[13px] font-medium text-muted-foreground transition-colors",
                   tabs
