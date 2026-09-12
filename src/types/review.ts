@@ -37,9 +37,9 @@ export interface BusinessCreateInput {
   /** ≤ 120 (free text) */
   niche?: string;
   /**
-   * uuid. BACKEND GAP-5: there is no `GET /review/niches` catalog endpoint, so
-   * the console has no way to *discover* valid niche ids — the owner must supply
-   * one manually. Do NOT stub a niche list (audit §4, GAP-5).
+   * uuid. FRONTEND-7: resolved via GAP-5's `GET /review/catalog` — the console
+   * now has a real niche list to pick from (`NicheSelect`), rather than the
+   * owner supplying an id by hand.
    */
   niche_id?: string;
 }
@@ -260,7 +260,9 @@ export interface QuestionnaireDraftSummary {
 }
 
 export interface QuestionnaireDraftResponse extends QuestionnaireDraftSummary {
-  generation_input_snapshot: Record<string, unknown>;
+  /** FRONTEND-4: verified `dict | None` in review-service
+   * schemas/questionnaire_draft.py `DraftVersionResponse` — nullable, was `Record<…>`. */
+  generation_input_snapshot: Record<string, unknown> | null;
   generation_prompt_tokens: number | null;
   generation_completion_tokens: number | null;
   question_count: number;
@@ -283,9 +285,31 @@ export interface PublishQuestionnaireDraftResponse {
   question_set_version_id: string;
   version: number;
   status: QuestionnaireDraftStatus;
-  published_at: string;
+  /** FRONTEND-4: verified `datetime | None` (set on the publish that returns it, but
+   * the schema field is nullable). */
+  published_at: string | null;
   previous_version_id: string | null;
 }
+
+/**
+ * FRONTEND-4: the exact `TIMESERIES_METRICS` frozenset from review-service
+ * analytics_service.py. A `metric` outside this set 422s with a message that
+ * lists the valid values. Kept as a doc-synced constant (see
+ * `useReviewAnalytics` for the choice rationale) with a test that pins it.
+ */
+export const REVIEW_TIMESERIES_METRICS = [
+  "sessions_started",
+  "sessions_rated",
+  "reviews_collected",
+  "private_feedback",
+  "reviews_generated",
+  "reviews_copied",
+  "google_redirects",
+] as const;
+export type ReviewTimeseriesMetric = (typeof REVIEW_TIMESERIES_METRICS)[number];
+
+/** O-10 filter-bar scope: whole business, one campaign, or one location. */
+export type ReviewAnalyticsScope = "all" | "campaign" | "location";
 
 /** `POST {base}/questionnaire-drafts/{v}/discard` */
 export interface DiscardQuestionnaireDraftResponse {
@@ -293,10 +317,137 @@ export interface DiscardQuestionnaireDraftResponse {
   status: QuestionnaireDraftStatus;
 }
 
-/*
- * BACKEND GAP-4: there is no non-draft, session-free "current published
- * questionnaire" read endpoint for the owner preview. Not modelled here.
+/* ------------------------------------------------- Published questionnaire (GAP-4) */
+// console/questionnaire_drafts.py :: GET {base}/questionnaire — the LIVE version a
+// new collector session would be pinned to right now. Verified against
+// docs/BACKEND_REVIEW_COLLECTOR_GAP3_GAP4_GAP5_CHECKPOINT.md §6: always
+// `status === "PUBLISHED"`; 404 (not an empty 200) when nothing has been
+// published yet. Deliberately leaner than `QuestionnaireDraftResponse` — no
+// `generation_provider`/`generation_model`/`generation_input_snapshot`/token
+// counts, since those are config-time authoring internals the live-preview
+// contract doesn't return.
+export interface PublishedQuestionnaireResponse {
+  id: string;
+  version: number;
+  status: QuestionnaireDraftStatus;
+  /** true = this business's own override; false = falling back to the niche's
+   * global catalog template. Derived server-side from the version's actual
+   * parent question set, not merely echoed from the request. */
+  is_business_override: boolean;
+  published_at: string | null;
+  question_count: number;
+  questions: QuestionnaireDraftQuestion[];
+}
+
+/* --------------------------------------------------- Owner reviews inbox (GAP-3) */
+// console/review_inbox.py :: GET /review/reviews + GET /review/feedback. Two
+// distinct item shapes for two distinct authoritative tables — see the
+// checkpoint §3: the PRIVATE branch never runs the questionnaire, so
+// `FeedbackInboxItem` structurally has no services/questionnaire-version
+// fields at all (not merely nulled out).
+
+export interface InboxSelectedService {
+  service_id: string;
+  slug: string;
+  name: string;
+  question_set_version_id: string;
+}
+
+export interface InboxHandoffStatus {
+  copied: boolean;
+  copied_at: string | null;
+  redirected: boolean;
+  redirected_at: string | null;
+}
+
+/** `GET /review/reviews` — one GOOGLE-branch (4-5 star) item. */
+export interface ReviewInboxItem {
+  id: string;
+  session_id: string;
+  campaign_id: string;
+  location_id: string;
+  rating: number;
+  /** the live `ReviewSession.state` at read time, e.g. "REVIEW_COLLECTED" */
+  submission_status: string;
+  /** current attempt's status; `null` if generation was never attempted */
+  generation_status: "SUCCEEDED" | "FAILED" | null;
+  generated_text: string | null;
+  edited_text: string | null;
+  services_selected: InboxSelectedService[];
+  google_redirect: InboxHandoffStatus;
+  created_at: string;
+}
+
+/** `GET /review/feedback` — one PRIVATE-branch (1-3 star) item. */
+export interface FeedbackInboxItem {
+  id: string;
+  session_id: string;
+  campaign_id: string;
+  location_id: string;
+  rating: number;
+  submission_status: string;
+  feedback_text: string;
+  created_at: string;
+}
+
+/**
+ * Shared query shape for both inbox endpoints. `rating` is intentionally a
+ * plain `number` here (not narrowed to 4|5 or 1|3) — the two endpoints
+ * enforce their own domain server-side (422 outside 4-5 / 1-3 respectively);
+ * narrowing it here would just duplicate that check with a second place to
+ * keep in sync.
  */
+export interface ReviewInboxQuery {
+  business_id: string;
+  campaign_id?: string;
+  location_id?: string;
+  rating?: number;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+/** `{page, page_size, total}` from the envelope's `metadata` — see
+ * `apiRequestWithMeta`. `total` is the only field the inbox UI actually needs
+ * (to compute "has a next page"); `page`/`page_size` echo the request. */
+export interface PageMeta {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export interface PagedResult<T> {
+  items: T[];
+  meta: PageMeta;
+}
+
+/* ------------------------------------------------------ Niche catalog (GAP-5) */
+// console/catalog.py :: GET /review/catalog — replaces the free-form niche_id
+// workflow. Ids returned here are exactly `Niche.id` / `Service.id`, verified
+// (checkpoint §9) to be the same ids `BusinessUpdateInput.niche_id` and
+// `SetBusinessServicesInput.enabled_service_ids` already accept — no mapping.
+
+export interface CatalogServiceItem {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  position: number;
+  is_active: boolean;
+}
+
+export interface CatalogNicheItem {
+  id: string;
+  slug: string;
+  name: string;
+  is_active: boolean;
+  services: CatalogServiceItem[];
+}
+
+export interface CatalogResponse {
+  niches: CatalogNicheItem[];
+}
 
 /* ------------------------------------------------------ Owner analytics (RC-6) */
 // console/analytics.py — read-only, content-free (counts / categories / ratios /
@@ -328,7 +479,9 @@ export interface ReviewAnalyticsTimeseriesQuery extends ReviewAnalyticsQuery {
 export interface ReviewAnalyticsConversion {
   numerator: number;
   denominator: number;
-  pct: number;
+  /** FRONTEND-4: verified `float | None` — `_pct()` returns `None` when the
+   * denominator is 0 (review-service analytics_service.py). Was `number`. */
+  pct: number | null;
 }
 
 export interface ReviewAnalyticsOverview {
@@ -344,14 +497,16 @@ export interface ReviewAnalyticsFunnelStage {
   key: string;
   label: string;
   count: number;
-  step_conversion_pct: number;
+  /** FRONTEND-4: verified `float | None` (null on the first stage / zero base). */
+  step_conversion_pct: number | null;
 }
 
 export interface ReviewAnalyticsFunnel {
   date_from: string;
   date_to: string;
   stages: ReviewAnalyticsFunnelStage[];
-  overall_conversion_pct: number;
+  /** FRONTEND-4: verified `float | None`. */
+  overall_conversion_pct: number | null;
 }
 
 export interface ReviewAnalyticsCampaignRow {
@@ -365,7 +520,8 @@ export interface ReviewAnalyticsCampaignRow {
   reviews_generated: number;
   reviews_copied: number;
   google_redirects: number;
-  redirect_conversion_pct: number;
+  /** FRONTEND-4: verified `float | None`. */
+  redirect_conversion_pct: number | null;
 }
 
 export interface ReviewAnalyticsCampaigns {
@@ -390,12 +546,15 @@ export interface ReviewAnalyticsTimeseries {
 export interface ReviewAnalyticsRatings {
   date_from: string;
   date_to: string;
-  distribution: Record<"1" | "2" | "3" | "4" | "5", number>;
+  /** BE `dict[str, int]` keyed by the rating string; may omit buckets with no data. */
+  distribution: Record<string, number>;
   total: number;
   positive: number;
   negative: number;
-  positive_pct: number;
-  average: number;
+  /** FRONTEND-4: verified `float | None` (null when `total === 0`). */
+  positive_pct: number | null;
+  /** FRONTEND-4: verified `float | None`. */
+  average: number | null;
 }
 
 export interface ReviewAnalyticsServiceRow {

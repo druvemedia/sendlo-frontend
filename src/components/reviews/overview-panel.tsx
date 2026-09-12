@@ -96,6 +96,7 @@ export function OverviewPanel({ business }: { business: BusinessResponse }) {
         <div className="mt-4 flex flex-wrap gap-2">
           <ButtonLink href={`/reviews?business=${business.id}&section=locations`}>Add a location</ButtonLink>
           <ButtonLink href={`/reviews?business=${business.id}&section=context`}>Brand context</ButtonLink>
+          <ButtonLink href={`/reviews/analytics?business=${business.id}`}>Full analytics</ButtonLink>
         </div>
       </section>
     </div>

@@ -87,6 +87,28 @@ describe("ReviewsWorkspace (O-01)", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("section=context"), expect.anything()));
   });
 
+  it("GAP-3: the Inbox tab renders the real owner inbox, not the old placeholder", async () => {
+    search = "business=b1&section=inbox";
+    server.use(
+      http.get(`${REVIEW_BASE}/review/businesses`, () => HttpResponse.json(envelope([biz()]))),
+      http.get(`${REVIEW_BASE}/review/businesses/b1/locations`, () => HttpResponse.json(envelope([]))),
+      http.get(`${REVIEW_BASE}/review/reviews`, () =>
+        HttpResponse.json({
+          success: true,
+          message: "ok",
+          data: [],
+          errors: [],
+          metadata: { request_id: "r", page: 1, page_size: 20, total: 0 },
+        }),
+      ),
+    );
+    renderWithClient(<ReviewsWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: /^inbox$/i }));
+    expect(await screen.findByText(/no reviews yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/BACKEND GAP-3/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/doesn.t exist yet/i)).not.toBeInTheDocument();
+  });
+
   it("surfaces a list load error with a retry", async () => {
     server.use(
       http.get(`${REVIEW_BASE}/review/businesses`, () =>

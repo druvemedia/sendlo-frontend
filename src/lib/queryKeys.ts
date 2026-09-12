@@ -67,4 +67,66 @@ export const qk = {
     metric?: string,
   ) =>
     ["review", "analytics", kind, businessId, scope, period, from ?? "", to ?? "", metric ?? ""] as const,
+
+  // GAP-4: the live/published questionnaire for a (business, service) — a
+  // separate key from `reviewQuestionnaireDraft*` (a different resource, not
+  // just a different id), so publishing a draft can invalidate one without
+  // disturbing the other's cache.
+  reviewPublishedQuestionnaire: (businessId: string, serviceId: string) =>
+    ["review", "businesses", businessId, "services", serviceId, "questionnaire"] as const,
+
+  // GAP-5: the niche/service catalog. Global (no business scoping), so it's
+  // keyed only by the one filter the endpoint supports.
+  reviewCatalog: (includeInactive: boolean) => ["review", "catalog", includeInactive] as const,
+
+  // GAP-3: every filter that affects the result set is part of the key so a
+  // filter/page/business change is always a distinct query, never a stale
+  // cache hit from a different scope.
+  reviewInboxReviews: (
+    businessId: string,
+    campaignId: string | undefined,
+    locationId: string | undefined,
+    rating: number | undefined,
+    dateFrom: string | undefined,
+    dateTo: string | undefined,
+    page: number,
+    pageSize: number,
+  ) =>
+    [
+      "review",
+      "businesses",
+      businessId,
+      "reviews",
+      campaignId ?? "",
+      locationId ?? "",
+      rating ?? "",
+      dateFrom ?? "",
+      dateTo ?? "",
+      page,
+      pageSize,
+    ] as const,
+
+  reviewInboxFeedback: (
+    businessId: string,
+    campaignId: string | undefined,
+    locationId: string | undefined,
+    rating: number | undefined,
+    dateFrom: string | undefined,
+    dateTo: string | undefined,
+    page: number,
+    pageSize: number,
+  ) =>
+    [
+      "review",
+      "businesses",
+      businessId,
+      "feedback",
+      campaignId ?? "",
+      locationId ?? "",
+      rating ?? "",
+      dateFrom ?? "",
+      dateTo ?? "",
+      page,
+      pageSize,
+    ] as const,
 };

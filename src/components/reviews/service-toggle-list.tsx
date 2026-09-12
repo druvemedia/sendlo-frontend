@@ -14,8 +14,9 @@ import { useServiceOfferings, useSetServiceOfferings } from "@/hooks/review/useR
 
 /**
  * O-06 — service adopt-list. `GET /review/businesses/{id}/services` /
- * `PUT …` (replaces the enabled set). There is NO niche catalog to browse
- * (GAP-5) — when a business has no niche the panel points back to O-02.
+ * `PUT …` (replaces the enabled set). Services come from the business's
+ * niche (GAP-5's catalog) — when a business has no niche yet, the panel
+ * points back to O-02 to pick one.
  */
 export function ServiceToggleList({ businessId }: { businessId: string }) {
   const query = useServiceOfferings(businessId);
@@ -41,7 +42,7 @@ export function ServiceToggleList({ businessId }: { businessId: string }) {
       <ReviewEmptyState
         icon={ListChecks}
         title="This business has no niche yet"
-        message="Services come from the niche's catalog. Set a niche ID on the business first — a niche picker is coming (BACKEND GAP-5)."
+        message="Services come from the niche's catalog. Pick a niche on the business first."
         action={<ButtonLink href={`/reviews/businesses/${businessId}/edit`}>Edit business</ButtonLink>}
       />
     );

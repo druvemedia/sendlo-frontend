@@ -9,7 +9,6 @@ import {
   ChannelWorkspaceLayout,
   type ChannelSection,
 } from "@/components/shared/channel-workspace-layout";
-import { EmptyPanel } from "@/components/shared/empty-panel";
 import { FullScreenSpinner } from "@/components/shared/full-screen-spinner";
 import { ReviewErrorState, ReviewEmptyState } from "@/components/reviews/review-states";
 import { ButtonLink } from "@/components/reviews/button-link";
@@ -18,6 +17,8 @@ import { OverviewPanel } from "@/components/reviews/overview-panel";
 import { LocationsPanel } from "@/components/reviews/locations-panel";
 import { ServiceToggleList } from "@/components/reviews/service-toggle-list";
 import { ContextForm } from "@/components/reviews/context-form";
+import { QuestionnairePanel } from "@/components/reviews/questionnaire-panel";
+import { ReviewInboxPanel } from "@/components/reviews/review-inbox-panel";
 import { useReviewBusinesses } from "@/hooks/review/useReviewBusinesses";
 import { useReviewParams, type ReviewSection } from "@/components/reviews/use-review-params";
 
@@ -111,6 +112,7 @@ export function ReviewsWorkspace({ initialBusinessId }: { initialBusinessId?: st
       }
       subtitle={selected.niche ? `${selected.niche}` : "Review Collector"}
       actions={[
+        { label: "Analytics", onClick: () => router.push(`/reviews/analytics?business=${selected.id}`) },
         { label: "Edit business", onClick: () => router.push(`/reviews/businesses/${selected.id}/edit`) },
         { label: "New business", onClick: () => router.push("/reviews/businesses/new") },
       ]}
@@ -126,25 +128,13 @@ export function ReviewsWorkspace({ initialBusinessId }: { initialBusinessId?: st
       id: "questionnaires",
       label: "Questionnaires",
       icon: MessageSquareText,
-      content: (
-        <EmptyPanel
-          icon={MessageSquareText}
-          title="AI questionnaires"
-          message="Generating and publishing per-service AI questionnaires arrives in the next phase. Turn on services here first (Services tab)."
-        />
-      ),
+      content: <QuestionnairePanel businessId={selected.id} />,
     },
     {
       id: "inbox",
       label: "Inbox",
       icon: Inbox,
-      content: (
-        <EmptyPanel
-          icon={Inbox}
-          title="Reviews & feedback inbox"
-          message="Reading the actual generated reviews and private feedback needs a backend endpoint that doesn't exist yet (BACKEND GAP-3). The at-a-glance counts are on the Overview tab."
-        />
-      ),
+      content: <ReviewInboxPanel businessId={selected.id} />,
     },
   ];
 

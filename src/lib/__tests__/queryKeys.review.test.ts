@@ -60,6 +60,53 @@ describe("qk review* keys", () => {
       "b1",
       "context",
     ]);
+    expect(qk.reviewPublishedQuestionnaire("b1", "s1")).toEqual([
+      "review",
+      "businesses",
+      "b1",
+      "services",
+      "s1",
+      "questionnaire",
+    ]);
+    expect(qk.reviewCatalog(false)).toEqual(["review", "catalog", false]);
+    expect(qk.reviewCatalog(true)).toEqual(["review", "catalog", true]);
+  });
+
+  it("GAP-3: the inbox keys include every filter that affects the result", () => {
+    expect(qk.reviewInboxReviews("b1", undefined, undefined, undefined, undefined, undefined, 1, 25)).toEqual([
+      "review",
+      "businesses",
+      "b1",
+      "reviews",
+      "",
+      "",
+      "",
+      "",
+      "",
+      1,
+      25,
+    ]);
+    expect(qk.reviewInboxFeedback("b1", "c1", "l1", 2, "2026-01-01", "2026-01-31", 3, 10)).toEqual([
+      "review",
+      "businesses",
+      "b1",
+      "feedback",
+      "c1",
+      "l1",
+      2,
+      "2026-01-01",
+      "2026-01-31",
+      3,
+      10,
+    ]);
+    // reviews vs feedback never collide even with identical filters.
+    expect(qk.reviewInboxReviews("b1", undefined, undefined, undefined, undefined, undefined, 1, 25)).not.toEqual(
+      qk.reviewInboxFeedback("b1", undefined, undefined, undefined, undefined, undefined, 1, 25),
+    );
+    // A different business is a different key — never a stale cross-business hit.
+    expect(qk.reviewInboxReviews("b1", undefined, undefined, undefined, undefined, undefined, 1, 25)).not.toEqual(
+      qk.reviewInboxReviews("b2", undefined, undefined, undefined, undefined, undefined, 1, 25),
+    );
   });
 
   it("builds a fully-parameterised analytics key with stable empty slots", () => {
@@ -111,6 +158,10 @@ describe("qk review* keys", () => {
       qk.reviewQuestionnaireDraft("b1", "s1", "v1"),
       qk.reviewContext("b1"),
       qk.reviewAnalytics("funnel", "b1", "all", "last_7_days"),
+      qk.reviewPublishedQuestionnaire("b1", "s1"),
+      qk.reviewCatalog(false),
+      qk.reviewInboxReviews("b1", undefined, undefined, undefined, undefined, undefined, 1, 25),
+      qk.reviewInboxFeedback("b1", undefined, undefined, undefined, undefined, undefined, 1, 25),
     ];
     for (const key of keys) expect(key[0]).toBe("review");
   });

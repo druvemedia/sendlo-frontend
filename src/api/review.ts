@@ -1,4 +1,4 @@
-import { apiRequest } from "@/services/interceptor";
+import { apiRequest, apiRequestWithMeta } from "@/services/interceptor";
 import { env } from "@/config/env";
 import type {
   BusinessResponse,
@@ -21,6 +21,12 @@ import type {
   GenerateQuestionnaireDraftInput,
   PublishQuestionnaireDraftResponse,
   DiscardQuestionnaireDraftResponse,
+  PublishedQuestionnaireResponse,
+  ReviewInboxQuery,
+  ReviewInboxItem,
+  FeedbackInboxItem,
+  PagedResult,
+  CatalogResponse,
   ReviewAnalyticsQuery,
   ReviewAnalyticsTimeseriesQuery,
   ReviewAnalyticsOverview,
@@ -37,11 +43,12 @@ import type {
  * of tiny functions, each a single `apiRequest` call, no caching or React here
  * (that belongs in `src/hooks/review/*` from FRONTEND-3).
  *
- * Every route below is a VERIFIED endpoint from
- * docs/FRONTEND_REVIEW_COLLECTOR_AUDIT.md §3.2. Nothing here is invented:
- *  - niche discovery (GAP-5), owner reviews/feedback inbox (GAP-3), published
- *    questionnaire preview (GAP-4) and the Super Admin proxy (GAP-1) have NO
- *    endpoint and are intentionally absent.
+ * Every route below is a VERIFIED endpoint — the original set from
+ * docs/FRONTEND_REVIEW_COLLECTOR_AUDIT.md §3.2, plus (FRONTEND-7) niche
+ * discovery, the owner reviews/feedback inbox, and the published-questionnaire
+ * preview, verified against
+ * docs/BACKEND_REVIEW_COLLECTOR_GAP3_GAP4_GAP5_CHECKPOINT.md. The Super Admin
+ * proxy (GAP-1) lives in `sendlo-admin`, not here.
  */
 
 const BASE = env.reviewApiUrl;
@@ -63,6 +70,19 @@ function analyticsQuery(q: ReviewAnalyticsQuery): string {
     period: q.period,
     date_from: q.date_from,
     date_to: q.date_to,
+  });
+}
+
+function inboxQuery(q: ReviewInboxQuery): string {
+  return toQuery({
+    business_id: q.business_id,
+    campaign_id: q.campaign_id,
+    location_id: q.location_id,
+    rating: q.rating != null ? String(q.rating) : undefined,
+    date_from: q.date_from,
+    date_to: q.date_to,
+    page: q.page != null ? String(q.page) : undefined,
+    page_size: q.page_size != null ? String(q.page_size) : undefined,
   });
 }
 
@@ -192,6 +212,50 @@ export const review = {
       BASE,
       `/review/businesses/${businessId}/services/${serviceId}/questionnaire-drafts/${versionId}/discard`,
       { method: "POST" },
+    ),
+
+  /* ---------------------------------------------- published questionnaire (GAP-4) */
+  /** The LIVE version a new collector session would be pinned to right now.
+   * A 404 (no published version yet) is a normal, expected outcome here —
+   * callers should check for it, not treat it as a generic failure. */
+  getPublishedQuestionnaire: (businessId: string, serviceId: string) =>
+    apiRequest<PublishedQuestionnaireResponse>(
+      BASE,
+      `/review/businesses/${businessId}/services/${serviceId}/questionnaire`,
+    ),
+
+  /* --------------------------------------------------- owner inbox (GAP-3) */
+  /** `metadata.total` powers pagination — `apiRequest` alone discards it, so
+   * this one goes through `apiRequestWithMeta` instead. */
+  listReviews: (q: ReviewInboxQuery) =>
+    apiRequestWithMeta<ReviewInboxItem[]>(BASE, `/review/reviews${inboxQuery(q)}`).then(
+      ({ data, metadata }): PagedResult<ReviewInboxItem> => ({
+        items: data,
+        meta: {
+          page: metadata?.page ?? q.page ?? 1,
+          page_size: metadata?.page_size ?? q.page_size ?? data.length,
+          total: metadata?.total ?? data.length,
+        },
+      }),
+    ),
+
+  listFeedback: (q: ReviewInboxQuery) =>
+    apiRequestWithMeta<FeedbackInboxItem[]>(BASE, `/review/feedback${inboxQuery(q)}`).then(
+      ({ data, metadata }): PagedResult<FeedbackInboxItem> => ({
+        items: data,
+        meta: {
+          page: metadata?.page ?? q.page ?? 1,
+          page_size: metadata?.page_size ?? q.page_size ?? data.length,
+          total: metadata?.total ?? data.length,
+        },
+      }),
+    ),
+
+  /* -------------------------------------------------- niche catalog (GAP-5) */
+  getCatalog: (includeInactive = false) =>
+    apiRequest<CatalogResponse>(
+      BASE,
+      `/review/catalog${includeInactive ? "?include_inactive=true" : ""}`,
     ),
 
   /* ---------------------------------------------------- owner analytics (RC-6) */

@@ -10,9 +10,40 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), 
 
 import { BusinessForm } from "@/components/reviews/business-form";
 
+/** GAP-5: `NicheSelect` (mounted unconditionally in the form) fetches the
+ * catalog on every render — every test needs a handler for it, whether or
+ * not that particular test cares about niche selection. */
+function mockCatalog() {
+  server.use(
+    http.get(`${REVIEW_BASE}/review/catalog`, () =>
+      HttpResponse.json(
+        envelope({
+          niches: [
+            {
+              id: "11111111-1111-1111-1111-111111111111",
+              slug: "beauty-salon",
+              name: "Beauty Salon",
+              is_active: true,
+              services: [],
+            },
+            {
+              id: "22222222-2222-2222-2222-222222222222",
+              slug: "restaurant",
+              name: "Restaurant",
+              is_active: true,
+              services: [],
+            },
+          ],
+        }),
+      ),
+    ),
+  );
+}
+
 beforeEach(() => {
   push.mockClear();
   setAuthenticated();
+  mockCatalog();
 });
 
 describe("BusinessForm (O-02)", () => {
@@ -41,20 +72,55 @@ describe("BusinessForm (O-02)", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("exposes the GAP-5 niche gap as a plain text field — no fabricated dropdown", () => {
+  it("GAP-5: offers a real catalog-backed niche picker, not a free-form ID field", async () => {
     renderWithClient(<BusinessForm mode="create" onCancelHref="/reviews" />);
-    expect(screen.getByText(/BACKEND GAP-5/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/niche id/i)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    const picker = await screen.findByLabelText(/^niche$/i);
+    expect(picker.tagName).toBe("SELECT");
+    // Options come from the catalog, not typed by the owner.
+    expect(await screen.findByRole("option", { name: "Beauty Salon" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Restaurant" })).toBeInTheDocument();
   });
 
-  it("rejects a malformed niche ID client-side", async () => {
+  it("GAP-5: selecting a catalog niche sends that niche's exact id, unmodified", async () => {
+    let sent: unknown;
+    server.use(
+      http.post(`${REVIEW_BASE}/review/businesses`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json(envelope({ id: "b1", name: "X", is_active: true }));
+      }),
+    );
     renderWithClient(<BusinessForm mode="create" onCancelHref="/reviews" />);
     await userEvent.type(screen.getByLabelText(/business name/i), "X");
-    await userEvent.type(screen.getByLabelText(/niche id/i), "not-a-uuid");
+    const picker = await screen.findByLabelText(/^niche$/i);
+    await screen.findByRole("option", { name: "Beauty Salon" });
+    await userEvent.selectOptions(picker, "Beauty Salon");
     await userEvent.click(screen.getByRole("button", { name: /create business/i }));
-    expect(await screen.findByText(/valid niche id/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(sent).toEqual({ name: "X", niche_id: "11111111-1111-1111-1111-111111111111" }),
+    );
+  });
+
+  it("GAP-5: an existing niche_id absent from the (active) catalog is preserved, not silently cleared", async () => {
+    renderWithClient(
+      <BusinessForm
+        mode="edit"
+        business={{
+          id: "b1",
+          name: "Acme",
+          description: null,
+          niche: null,
+          niche_id: "99999999-9999-9999-9999-999999999999",
+          is_active: true,
+          created_at: "",
+          updated_at: "",
+        }}
+        onCancelHref="/reviews?business=b1"
+      />,
+    );
+    const picker = await screen.findByLabelText(/^niche$/i);
+    await screen.findByRole("option", { name: "Beauty Salon" }); // catalog loaded
+    expect((picker as HTMLSelectElement).value).toBe("99999999-9999-9999-9999-999999999999");
+    expect(screen.getByRole("option", { name: /current niche \(not in catalog\)/i })).toBeInTheDocument();
   });
 
   it("maps a 422 onto the field", async () => {

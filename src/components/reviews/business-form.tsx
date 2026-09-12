@@ -1,7 +1,7 @@
 "use client";
 
+import { Controller, useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Input } from "@/components/ui/input";
@@ -9,24 +9,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/shared/form-field";
 import { ErrorBanner } from "@/components/shared/error-banner";
+import { NicheSelect } from "@/components/reviews/niche-select";
 import { applyApiFieldErrors } from "@/lib/formErrors";
 import { ApiError } from "@/services/error";
 import { reviewErrorMessage } from "@/lib/reviewErrors";
 import { useCreateBusiness, useUpdateBusiness } from "@/hooks/review/useReviewBusinesses";
 import type { BusinessResponse } from "@/types/review";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
+// GAP-5: `niche_id` is now always chosen from `NicheSelect` — a real catalog
+// id or the untouched existing value — never free-typed, so the client-side
+// UUID-shape check this field used to need (guarding against a mistyped
+// paste) no longer applies to how the value gets here. The backend remains
+// the authority on whether an id is a real, active niche either way.
 const schema = z.object({
   name: z.string().trim().min(1, "Give the business a name").max(255, "Keep the name under 255 characters"),
   description: z.string().trim().max(8000, "Keep the description under 8000 characters").optional().or(z.literal("")),
   niche: z.string().trim().max(120, "Keep the niche under 120 characters").optional().or(z.literal("")),
-  niche_id: z
-    .string()
-    .trim()
-    .optional()
-    .or(z.literal(""))
-    .refine((v) => !v || UUID_RE.test(v), "That doesn't look like a valid niche ID"),
+  niche_id: z.string().trim().optional().or(z.literal("")),
 });
 type Values = z.infer<typeof schema>;
 
@@ -46,6 +45,7 @@ export function BusinessForm({
 
   const {
     register,
+    control,
     handleSubmit,
     setError,
     formState: { errors, isSubmitting, isDirty },
@@ -101,26 +101,31 @@ export function BusinessForm({
       </FormField>
 
       <FormField
-        label="Niche"
+        label="Niche label (optional)"
         htmlFor="rb-niche"
         error={errors.niche?.message}
-        hint="Optional free text, e.g. “hair salon”."
+        hint="Free text shown alongside the business name, e.g. “hair salon”. Separate from the Niche below, which drives the catalog."
       >
         <Input id="rb-niche" autoComplete="off" {...register("niche")} aria-invalid={!!errors.niche} />
       </FormField>
 
       <FormField
-        label="Niche ID (advanced)"
+        label="Niche"
         htmlFor="rb-niche-id"
         error={errors.niche_id?.message}
-        hint="A niche picker is coming. Until then, the service adopt-list needs a niche ID — paste one here if support gave you one. BACKEND GAP-5: there is no catalog to browse yet."
+        hint="Determines the catalog services available for this business (Services tab) and the questionnaire they use."
       >
-        <Input
-          id="rb-niche-id"
-          autoComplete="off"
-          placeholder="00000000-0000-0000-0000-000000000000"
-          {...register("niche_id")}
-          aria-invalid={!!errors.niche_id}
+        <Controller
+          control={control}
+          name="niche_id"
+          render={({ field }) => (
+            <NicheSelect
+              id="rb-niche-id"
+              value={field.value || undefined}
+              onChange={(v) => field.onChange(v ?? "")}
+              invalid={!!errors.niche_id}
+            />
+          )}
         />
       </FormField>
 

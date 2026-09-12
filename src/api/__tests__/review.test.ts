@@ -112,6 +112,102 @@ describe("api/review — console endpoint layer", () => {
     expect(params.get("period")).toBe("last_7_days");
   });
 
+  it("GAP-3: GET /review/reviews forwards filters and surfaces metadata.total via listReviews", async () => {
+    let url = "";
+    server.use(
+      http.get(`${BASE}/review/reviews`, ({ request }) => {
+        url = request.url;
+        return HttpResponse.json({
+          success: true,
+          message: "ok",
+          data: [{ id: "r1" }],
+          errors: [],
+          metadata: { request_id: "req-1", page: 2, page_size: 20, total: 41 },
+        });
+      }),
+    );
+
+    const result = await review.listReviews({
+      business_id: "b1",
+      campaign_id: "c1",
+      location_id: "l1",
+      rating: 5,
+      date_from: "2026-01-01",
+      date_to: "2026-01-31",
+      page: 2,
+      page_size: 20,
+    });
+
+    const params = new URL(url).searchParams;
+    expect(params.get("business_id")).toBe("b1");
+    expect(params.get("campaign_id")).toBe("c1");
+    expect(params.get("location_id")).toBe("l1");
+    expect(params.get("rating")).toBe("5");
+    expect(params.get("date_from")).toBe("2026-01-01");
+    expect(params.get("date_to")).toBe("2026-01-31");
+    expect(params.get("page")).toBe("2");
+    expect(params.get("page_size")).toBe("20");
+    expect(result).toEqual({ items: [{ id: "r1" }], meta: { page: 2, page_size: 20, total: 41 } });
+  });
+
+  it("GAP-3: GET /review/feedback unwraps items + pagination the same way", async () => {
+    server.use(
+      http.get(`${BASE}/review/feedback`, () =>
+        HttpResponse.json({
+          success: true,
+          message: "ok",
+          data: [{ id: "f1" }],
+          errors: [],
+          metadata: { request_id: "req-1", page: 1, page_size: 25, total: 1 },
+        }),
+      ),
+    );
+
+    const result = await review.listFeedback({ business_id: "b1" });
+    expect(result).toEqual({ items: [{ id: "f1" }], meta: { page: 1, page_size: 25, total: 1 } });
+  });
+
+  it("GAP-4: GET .../questionnaire fetches the published version at the checkpoint path", async () => {
+    let url = "";
+    server.use(
+      http.get(`${BASE}/review/businesses/b1/services/s1/questionnaire`, ({ request }) => {
+        url = request.url;
+        return HttpResponse.json(
+          envelope({
+            id: "v1",
+            version: 3,
+            status: "PUBLISHED",
+            is_business_override: true,
+            published_at: "2026-01-01T00:00:00Z",
+            question_count: 1,
+            questions: [],
+          }),
+        );
+      }),
+    );
+
+    const result = await review.getPublishedQuestionnaire("b1", "s1");
+    expect(url).toContain("/review/businesses/b1/services/s1/questionnaire");
+    expect(result.status).toBe("PUBLISHED");
+    expect(result.is_business_override).toBe(true);
+  });
+
+  it("GAP-5: GET /review/catalog omits include_inactive by default and sends it when requested", async () => {
+    const urls: string[] = [];
+    server.use(
+      http.get(`${BASE}/review/catalog`, ({ request }) => {
+        urls.push(request.url);
+        return HttpResponse.json(envelope({ niches: [] }));
+      }),
+    );
+
+    await review.getCatalog();
+    await review.getCatalog(true);
+
+    expect(new URL(urls[0]).searchParams.has("include_inactive")).toBe(false);
+    expect(new URL(urls[1]).searchParams.get("include_inactive")).toBe("true");
+  });
+
   it("analytics campaigns omits campaign_id (unsupported by that route)", async () => {
     let url = "";
     server.use(

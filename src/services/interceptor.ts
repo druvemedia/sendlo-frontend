@@ -20,7 +20,21 @@ interface RequestOptions {
   _retried?: boolean;
 }
 
-export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
+/**
+ * Shared implementation returning the full envelope. `apiRequest` (below)
+ * unwraps `.data` — the shape every existing caller expects. `apiRequestWithMeta`
+ * additionally exposes `.metadata` (`{page, page_size, total, request_id}`) for
+ * the few endpoints — GAP-3's owner inbox — that are genuinely paginated and
+ * need a real `total`, not just "fewer than page_size back". Everything else
+ * about the request (auth header, 401 retry-once, error mapping, the blob
+ * escape hatch) is identical between the two; nothing about `apiRequest`'s own
+ * behavior changes.
+ */
+async function request<T>(
+  baseUrl: string,
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiEnvelope<T>> {
   const { method = "GET", body, auth = true, headers: extraHeaders, responseType = "json", _retried } = options;
   const isFormData = body instanceof FormData;
 
@@ -52,7 +66,7 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
       // A 401 here gets the same one-shot silent refresh + retry as the JSON path.
       if (auth && response.status === 401 && !_retried) {
         await ensureFreshAccessToken(0);
-        return apiRequest<T>(baseUrl, path, { ...options, _retried: true });
+        return request<T>(baseUrl, path, { ...options, _retried: true });
       }
       let message = "Request failed";
       let errors: ApiErrorDetail[] = [];
@@ -65,7 +79,10 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
       }
       throw new ApiError(response.status, message, errors, requestId);
     }
-    return (await response.blob()) as T;
+    // Callers using responseType:"blob" go through `apiRequest`, which returns
+    // `.data` — wrap the blob so both code paths share this one `request()`.
+    const blob = await response.blob();
+    return { success: true, message: "ok", data: blob as unknown as T, errors: [], metadata: null };
   }
 
   let envelope: ApiEnvelope<T>;
@@ -83,11 +100,27 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
     // missed proactive refresh window. Never loop.
     if (auth && response.status === 401 && !_retried) {
       await ensureFreshAccessToken(0); // force a refresh attempt
-      return apiRequest<T>(baseUrl, path, { ...options, _retried: true });
+      return request<T>(baseUrl, path, { ...options, _retried: true });
     }
 
     throw error;
   }
 
+  return envelope;
+}
+
+export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
+  const envelope = await request<T>(baseUrl, path, options);
   return envelope.data as T;
+}
+
+/** See `request()`'s docstring above. Same request/auth/error/retry behavior
+ * as `apiRequest`, plus the envelope's `metadata`. */
+export async function apiRequestWithMeta<T>(
+  baseUrl: string,
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ data: T; metadata: ApiEnvelope<T>["metadata"] }> {
+  const envelope = await request<T>(baseUrl, path, options);
+  return { data: envelope.data as T, metadata: envelope.metadata };
 }
