@@ -111,6 +111,8 @@ describe("BusinessForm (O-02)", () => {
           niche: null,
           niche_id: "99999999-9999-9999-9999-999999999999",
           is_active: true,
+          logo_url: null,
+          welcome_image_url: null,
           created_at: "",
           updated_at: "",
         }}
@@ -169,6 +171,8 @@ describe("BusinessForm (O-02)", () => {
           niche: null,
           niche_id: null,
           is_active: true,
+          logo_url: null,
+          welcome_image_url: null,
           created_at: "",
           updated_at: "",
         }}

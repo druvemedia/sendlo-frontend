@@ -64,3 +64,52 @@ export function useDeleteBusiness() {
     },
   });
 }
+
+/* -------------------------------------------------------- branding images */
+// Both images return the full updated `BusinessResponse` (same shape as
+// create/update above) — no separate image-fetch endpoint exists, so the
+// returned `logo_url`/`welcome_image_url` is used directly, never re-polled.
+
+export function useUploadBusinessLogo(businessId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => review.uploadBusinessLogo(businessId, file),
+    onSuccess: (updated) => {
+      qc.setQueryData(qk.reviewBusiness(businessId), updated);
+      qc.invalidateQueries({ queryKey: qk.reviewBusinesses });
+    },
+  });
+}
+
+export function useDeleteBusinessLogo(businessId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => review.deleteBusinessLogo(businessId),
+    onSuccess: (updated) => {
+      qc.setQueryData(qk.reviewBusiness(businessId), updated);
+      qc.invalidateQueries({ queryKey: qk.reviewBusinesses });
+    },
+  });
+}
+
+export function useUploadBusinessWelcomeImage(businessId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => review.uploadBusinessWelcomeImage(businessId, file),
+    onSuccess: (updated) => {
+      qc.setQueryData(qk.reviewBusiness(businessId), updated);
+      qc.invalidateQueries({ queryKey: qk.reviewBusinesses });
+    },
+  });
+}
+
+export function useDeleteBusinessWelcomeImage(businessId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => review.deleteBusinessWelcomeImage(businessId),
+    onSuccess: (updated) => {
+      qc.setQueryData(qk.reviewBusiness(businessId), updated);
+      qc.invalidateQueries({ queryKey: qk.reviewBusinesses });
+    },
+  });
+}

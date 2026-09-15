@@ -25,6 +25,9 @@ export interface BusinessResponse {
   niche: string | null;
   niche_id: string | null;
   is_active: boolean;
+  /** Owner-managed branding shown on the public collector's landing screen. */
+  logo_url: string | null;
+  welcome_image_url: string | null;
   created_at: string;
   updated_at: string;
 }

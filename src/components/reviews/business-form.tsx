@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/shared/form-field";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { NicheSelect } from "@/components/reviews/niche-select";
+import { BusinessBrandingPanel } from "@/components/reviews/business-branding-panel";
 import { applyApiFieldErrors } from "@/lib/formErrors";
 import { ApiError } from "@/services/error";
 import { reviewErrorMessage } from "@/lib/reviewErrors";
@@ -84,59 +85,63 @@ export function BusinessForm({
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
-      {showBanner && <ErrorBanner message={reviewErrorMessage(apiError)} />}
+    <div className="space-y-5">
+      {mode === "edit" && business && <BusinessBrandingPanel business={business} />}
 
-      <FormField label="Business name" htmlFor="rb-name" error={errors.name?.message}>
-        <Input id="rb-name" autoFocus autoComplete="off" {...register("name")} aria-invalid={!!errors.name} />
-      </FormField>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+        {showBanner && <ErrorBanner message={reviewErrorMessage(apiError)} />}
 
-      <FormField
-        label="Description"
-        htmlFor="rb-description"
-        error={errors.description?.message}
-        hint="Optional. What the business does — used to help write reviews."
-      >
-        <Textarea id="rb-description" rows={3} {...register("description")} aria-invalid={!!errors.description} />
-      </FormField>
+        <FormField label="Business name" htmlFor="rb-name" error={errors.name?.message}>
+          <Input id="rb-name" autoFocus autoComplete="off" {...register("name")} aria-invalid={!!errors.name} />
+        </FormField>
 
-      <FormField
-        label="Niche label (optional)"
-        htmlFor="rb-niche"
-        error={errors.niche?.message}
-        hint="Free text shown alongside the business name, e.g. “hair salon”. Separate from the Niche below, which drives the catalog."
-      >
-        <Input id="rb-niche" autoComplete="off" {...register("niche")} aria-invalid={!!errors.niche} />
-      </FormField>
+        <FormField
+          label="Description"
+          htmlFor="rb-description"
+          error={errors.description?.message}
+          hint="Optional. What the business does — used to help write reviews."
+        >
+          <Textarea id="rb-description" rows={3} {...register("description")} aria-invalid={!!errors.description} />
+        </FormField>
 
-      <FormField
-        label="Niche"
-        htmlFor="rb-niche-id"
-        error={errors.niche_id?.message}
-        hint="Determines the catalog services available for this business (Services tab) and the questionnaire they use."
-      >
-        <Controller
-          control={control}
-          name="niche_id"
-          render={({ field }) => (
-            <NicheSelect
-              id="rb-niche-id"
-              value={field.value || undefined}
-              onChange={(v) => field.onChange(v ?? "")}
-              invalid={!!errors.niche_id}
-            />
-          )}
-        />
-      </FormField>
+        <FormField
+          label="Niche label (optional)"
+          htmlFor="rb-niche"
+          error={errors.niche?.message}
+          hint="Free text shown alongside the business name, e.g. “hair salon”. Separate from the Niche below, which drives the catalog."
+        >
+          <Input id="rb-niche" autoComplete="off" {...register("niche")} aria-invalid={!!errors.niche} />
+        </FormField>
 
-      <div className="flex items-center gap-2 pt-1">
-        <Button type="submit" disabled={isSubmitting || (mode === "edit" && !isDirty)}>
-          {isSubmitting ? "Saving…" : mode === "create" ? "Create business" : "Save changes"}
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => router.push(onCancelHref)}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+        <FormField
+          label="Niche"
+          htmlFor="rb-niche-id"
+          error={errors.niche_id?.message}
+          hint="Determines the catalog services available for this business (Services tab) and the questionnaire they use."
+        >
+          <Controller
+            control={control}
+            name="niche_id"
+            render={({ field }) => (
+              <NicheSelect
+                id="rb-niche-id"
+                value={field.value || undefined}
+                onChange={(v) => field.onChange(v ?? "")}
+                invalid={!!errors.niche_id}
+              />
+            )}
+          />
+        </FormField>
+
+        <div className="flex items-center gap-2 pt-1">
+          <Button type="submit" disabled={isSubmitting || (mode === "edit" && !isDirty)}>
+            {isSubmitting ? "Saving…" : mode === "create" ? "Create business" : "Save changes"}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => router.push(onCancelHref)}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }

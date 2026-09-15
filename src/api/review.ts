@@ -102,6 +102,32 @@ export const review = {
   deleteBusiness: (businessId: string) =>
     apiRequest<null>(BASE, `/review/businesses/${businessId}`, { method: "DELETE" }),
 
+  uploadBusinessLogo: (businessId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiRequest<BusinessResponse>(BASE, `/review/businesses/${businessId}/logo`, {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  deleteBusinessLogo: (businessId: string) =>
+    apiRequest<BusinessResponse>(BASE, `/review/businesses/${businessId}/logo`, { method: "DELETE" }),
+
+  uploadBusinessWelcomeImage: (businessId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiRequest<BusinessResponse>(BASE, `/review/businesses/${businessId}/welcome-image`, {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  deleteBusinessWelcomeImage: (businessId: string) =>
+    apiRequest<BusinessResponse>(BASE, `/review/businesses/${businessId}/welcome-image`, {
+      method: "DELETE",
+    }),
+
   /* --------------------------------------------------------------- locations */
   listLocations: (businessId: string) =>
     apiRequest<LocationResponse[]>(BASE, `/review/businesses/${businessId}/locations`),
