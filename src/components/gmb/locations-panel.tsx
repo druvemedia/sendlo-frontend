@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, MapPin, RefreshCw, Unplug } from "lucide-react";
+import { MapPin, RefreshCw, Unplug } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
@@ -13,11 +14,21 @@ import { businessStatusLabel, isProfileExpired, locationTitle } from "@/lib/gmbL
 import type { GmbAccount } from "@/types/gmb";
 
 /**
- * Locations for one connected Google account: list + drill-down. The list is a live Google discovery
+ * Locations for one connected Google account: the management/discovery list + drill-down. Opening a
+ * location makes it the workspace's active one (`?location=` — see `useActiveGmbLocation`); the list
+ * itself is always available and marks the current one. The list is a live Google discovery
  * (rate-limited) so it loads once and thereafter only re-runs from the explicit Refresh button — see
  * `useGmbLocations`.
  */
-export function LocationsPanel({ account, onReconnect }: { account: GmbAccount; onReconnect: () => void }) {
+export function LocationsPanel({
+  account,
+  activeLocationId,
+  onReconnect,
+}: {
+  account: GmbAccount;
+  activeLocationId?: string;
+  onReconnect: () => void;
+}) {
   const { location: selectedId, buildHref } = useGmbParams();
   const query = useGmbLocations(account.id, { enabled: account.connected });
 
@@ -26,7 +37,7 @@ export function LocationsPanel({ account, onReconnect }: { account: GmbAccount; 
       <GmbEmptyState
         icon={Unplug}
         title="This Google account is disconnected"
-        message="Reconnect it to discover and manage its business locations."
+        message="Reconnect it to discover and manage its locations."
         action={
           <Button size="sm" onClick={onReconnect}>
             Reconnect Google account
@@ -39,27 +50,16 @@ export function LocationsPanel({ account, onReconnect }: { account: GmbAccount; 
   const locations = query.data;
   const refreshing = query.isFetching;
 
-  if (selectedId) {
-    const selected = locations?.find((l) => l.id === selectedId);
-    if (!selected) {
-      if (query.isPending) return <GmbLoading rows={2} label="Loading location" />;
-      return (
-        <div className="space-y-3">
-          <Link
-            href={buildHref({ location: null })}
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" /> All locations
-          </Link>
-          <GmbEmptyState
-            title="Location not found"
-            message="This location isn't in your discovered list. It may have been removed, or the link is out of date."
-          />
-        </div>
-      );
-    }
+  // An id that isn't on this account is not a location: fall through to the list (the workspace drops the
+  // stale param and says so). Nothing is opened for it.
+  const selected = selectedId ? locations?.find((l) => l.id === selectedId) : undefined;
+  if (selectedId && !selected && query.isPending) return <GmbLoading rows={2} label="Loading location" />;
+
+  if (selected) {
     return (
       <LocationDetail
+        // A stable key so one location's form state can never show up under another.
+        key={selected.id}
         accountId={account.id}
         location={selected}
         backHref={buildHref({ location: null })}
@@ -92,7 +92,7 @@ export function LocationsPanel({ account, onReconnect }: { account: GmbAccount; 
         <GmbEmptyState
           icon={MapPin}
           title="No locations found for this Google account"
-          message="Sendlo couldn't find any business locations on this account. Check that you connected the right Google account, then refresh."
+          message="Sendlo couldn't find any locations on this account. Check that you connected the right Google account, then refresh."
         />
       )}
 
@@ -103,7 +103,14 @@ export function LocationsPanel({ account, onReconnect }: { account: GmbAccount; 
             return (
               <li key={loc.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <Link href={buildHref({ location: loc.id })} className="min-w-0 flex-1 rounded-md hover:opacity-80">
-                  <span className="block truncate text-sm font-medium text-foreground">{locationTitle(loc)}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 truncate text-sm font-medium text-foreground">{locationTitle(loc)}</span>
+                    {loc.id === activeLocationId && (
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
+                        Current
+                      </Badge>
+                    )}
+                  </span>
                   <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                     {isProfileExpired(loc)
                       ? "Profile data needs refreshing"

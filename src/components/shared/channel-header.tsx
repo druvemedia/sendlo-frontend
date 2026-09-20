@@ -25,7 +25,8 @@ interface ChannelHeaderProps {
   avatar: React.ReactNode;
   title: React.ReactNode;
   statusBadge?: React.ReactNode;
-  subtitle?: string;
+  /** Usually a string; a node lets a channel put a small control (e.g. an account switcher) on this line. */
+  subtitle?: React.ReactNode;
   stats?: ChannelHeaderStat[];
   actions?: ChannelHeaderAction[];
   /** A single prominent button shown instead of the ⋯ menu — e.g. "Connect Instagram" before
@@ -53,7 +54,7 @@ export function ChannelHeader({
             <h1 className="truncate text-[16.5px] font-semibold tracking-tight">{title}</h1>
             {statusBadge}
           </div>
-          {subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
+          {subtitle && <div className="mt-0.5 text-xs text-muted-foreground">{subtitle}</div>}
           {stats.length > 0 && (
             <div className="mt-3.5 flex flex-wrap gap-2.5">
               {stats.map((s) => (

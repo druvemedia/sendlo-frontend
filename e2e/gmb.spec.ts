@@ -41,6 +41,8 @@ const REVIEW = (loc: string, review: string) => `${LOC(loc, "reviews")}&review=$
 const POST = (loc: string, post: string) => `${LOC(loc, "posts")}&post=${post}`;
 
 const btn = (page: Page, name: string | RegExp, exact = false) => page.getByRole("button", { name, exact });
+/** The header's location switcher trigger (only present when the account has two or more locations). */
+const switcher = (page: Page) => page.getByRole("button", { name: /^switch location\. current location/i });
 /** Alerts that actually say something — Next's own (empty) route announcer is also `role="alert"`. */
 const alerts = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
 
@@ -221,10 +223,13 @@ test.describe("locations", () => {
     await expect(alerts(page)).toHaveCount(0); // never a generic server error
   });
 
-  test("a stale ?location= resolves to a not-found state, not a crash", async ({ page }) => {
+  test("a ?location= that isn't on the account is never opened: the list is shown, the param is dropped, and the user is told", async ({ page }) => {
     const { errors } = await start(page);
     await page.goto(LOC("loc-gone"));
-    await expect(page.getByText("Location not found")).toBeVisible();
+    await expect(page.getByText(/isn't on this google account/i)).toBeVisible();
+    await expect(page.getByRole("region", { name: /google profile/i })).toHaveCount(0);
+    await expect(page.getByRole("listitem").filter({ hasText: "Acme Coffee" })).toBeVisible();
+    await expect(page).not.toHaveURL(/loc-gone/);
     expect(errors).toEqual([]);
   });
 });
@@ -923,23 +928,34 @@ test.describe("navigation and URL state", () => {
     expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(2); // one per page load — never per tab switch
   });
 
-  test("location switching through the reviews and posts pickers, and back/forward through location links", async ({ page }) => {
+  test("location switching through the header switcher: reviews follow the active location, tab changes keep it, and it survives a reload", async ({ page }) => {
     const { mock } = await start(page);
-    mock.seedReviews("loc-1", 1, { reviewer_display_name: "Coffee Reviewer" });
     mock.seedReviews("loc-2", 1, { reviewer_display_name: "Bakery Reviewer" });
+    mock.seedReviews("loc-3", 1, { reviewer_display_name: "Roasters Reviewer" });
+    // No ?location=: the first enabled, non-expired location (Acme Bakery) opens directly — no picker.
     await page.goto("/gmb?account=acc-1&section=reviews");
-    await page.getByRole("link", { name: /acme coffee/i }).click();
-    await expect(page.getByText("Coffee Reviewer")).toBeVisible();
-    await page.getByRole("link", { name: /all locations/i }).click();
-    await page.getByRole("link", { name: /acme bakery/i }).click();
     await expect(page.getByText("Bakery Reviewer")).toBeVisible();
-    await page.goBack();
-    await page.goBack();
-    await expect(page.getByText("Coffee Reviewer")).toBeVisible();
-    await page.goForward();
-    await page.goForward();
-    await expect(page.getByText("Bakery Reviewer")).toBeVisible();
-    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+    await expect(page.getByText(/choose a location/i)).toHaveCount(0);
+    await expect(page).toHaveURL(/location=loc-2/);
+
+    await switcher(page).click();
+    await page.getByRole("list", { name: "Locations" }).getByRole("button", { name: /acme roasters/i }).click();
+    await expect(page.getByText("Roasters Reviewer")).toBeVisible();
+    await expect(page.getByText("Bakery Reviewer")).toHaveCount(0);
+    await expect(page).toHaveURL(/location=loc-3/);
+    await expect(switcher(page)).toContainText("Acme Roasters");
+
+    await btn(page, "Posts", true).click(); // a tab change keeps the location
+    await expect(page).toHaveURL(/section=posts/);
+    await expect(page).toHaveURL(/location=loc-3/);
+
+    await page.goto("/gmb?account=acc-1&section=reviews"); // a bare bookmark restores the last-used location
+    await expect(page.getByText("Roasters Reviewer")).toBeVisible();
+    await expect(page).toHaveURL(/location=loc-3/);
+    expect(await page.evaluate(() => localStorage.getItem("sendlo_gmb_active_location_acc-1"))).toBe("loc-3");
+    // …and nothing but that id is remembered
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("sendlo_gmb")))).toEqual(["sendlo_gmb_active_location_acc-1"]);
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(2); // one per page load — switching never re-discovers
   });
 
   test("account switching: a second connected account has its own locations", async ({ page }) => {
@@ -974,6 +990,11 @@ test.describe("navigation and URL state", () => {
       });
     });
     await page.goto("/gmb?account=acc-1&section=connection");
+    await expect(btn(page, "Disconnect owner@acme.example")).toBeVisible();
+    // The connected account is discovered once, on load (the header needs its active location). Wait for that
+    // request to have happened, so what is counted below can only be what the DISCONNECT causes.
+    await expect.poll(() => mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+    const discoveriesBeforeDisconnect = mock.count(/GET \/gmb\/accounts\/acc-1\/locations/);
     await btn(page, "Disconnect owner@acme.example").click();
     await page.getByRole("alertdialog").getByRole("button", { name: /^disconnect$/i }).click();
     await expect(btn(page, "Reconnect owner@acme.example")).toBeVisible();
@@ -983,7 +1004,7 @@ test.describe("navigation and URL state", () => {
     expect(mock.accounts[0].connected).toBe(false);
     await btn(page, "Locations", true).click();
     await expect(page.getByText("This Google account is disconnected")).toBeVisible();
-    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(0); // a disconnected account is never discovered at all
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(discoveriesBeforeDisconnect); // …and a disconnected account is never discovered again
   });
 });
 
@@ -1075,6 +1096,170 @@ test.describe("keyboard and focus", () => {
   });
 });
 
+/* ================================================================ location switcher */
+
+test.describe("location switcher", () => {
+  test.slow();
+
+  test("two or more locations: a compact header trigger opens a searchable list of ALL of them, with the active one checked and unusable ones marked", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    mock.seedReviews("loc-2", 1, { reviewer_display_name: "Bakery Reviewer" });
+    await page.goto("/gmb?account=acc-1&section=reviews");
+    await expect(page.getByText("Bakery Reviewer")).toBeVisible();
+
+    await expect(switcher(page)).toContainText("Acme Bakery");
+    await expect(switcher(page)).toContainText("9 Oak Ave, Springfield");
+    await switcher(page).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Switch location")).toBeVisible();
+    const rows = dialog.getByRole("list", { name: "Locations" }).getByRole("button");
+    await expect(rows).toHaveCount(4); // enabled, not enabled and expired locations are all listed
+    await expect(rows.filter({ hasText: "Acme Bakery" })).toHaveAttribute("aria-current", "true");
+    await expect(rows.filter({ hasText: "Acme Coffee" })).toContainText("Not enabled");
+    await expect(rows.filter({ hasText: "Location profile expired" })).toContainText("Profile expired");
+
+    await dialog.getByRole("searchbox", { name: "Search locations" }).fill("main st");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Acme Coffee");
+    await dialog.getByRole("searchbox", { name: "Search locations" }).fill("zzz");
+    await expect(dialog.getByText("No locations match your search.")).toBeVisible();
+
+    await dialog.getByRole("searchbox", { name: "Search locations" }).fill("");
+    await rows.filter({ hasText: "Acme Coffee" }).click();
+    await expect(dialog).toHaveCount(0); // closes on select
+    await expect(page).toHaveURL(/location=loc-1/);
+    await expect(page.getByText("Bakery Reviewer")).toHaveCount(0);
+    await expect(switcher(page)).toContainText("Acme Coffee");
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1); // searching and switching never re-run live discovery
+    expect(errors).toEqual([]);
+  });
+
+  test("one location: selected automatically, no switcher and no picker — just a quiet identity — and Reviews / Posts open directly", async ({ page }) => {
+    const { mock, errors } = await start(page, { noLocations: true });
+    mock.addLocation({ id: "only-1", display_name: "Skyra Unisex Salon", address: "Sector 17, Vashi, Navi Mumbai", is_verified: true, enabled: true, profile_sync_status: "OK" });
+    mock.seedReviews("only-1", 1, { reviewer_display_name: "Salon Reviewer" });
+    await page.goto("/gmb?account=acc-1&section=reviews");
+
+    await expect(page.getByText("Salon Reviewer")).toBeVisible();
+    await expect(page).toHaveURL(/location=only-1/);
+    await expect(page.getByRole("group", { name: "Active location: Skyra Unisex Salon" })).toContainText("Sector 17, Vashi, Navi Mumbai");
+    await expect(switcher(page)).toHaveCount(0);
+    await expect(page.getByText(/choose a location/i)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /all locations/i })).toHaveCount(0);
+
+    await btn(page, "Posts", true).click();
+    await expect(page.getByRole("button", { name: /generate post/i })).toBeVisible();
+    await expect(page).toHaveURL(/location=only-1/);
+    expect(errors).toEqual([]);
+  });
+
+  test("no locations at all: the setup state, no switcher, and no invented ?location=", async ({ page }) => {
+    await start(page, { noLocations: true });
+    await page.goto("/gmb?account=acc-1&section=reviews");
+    await expect(page.getByText("No locations yet")).toBeVisible();
+    await expect(switcher(page)).toHaveCount(0);
+    await expect(page).not.toHaveURL(/location=/);
+  });
+
+  test("a remembered location that no longer exists falls back to the default and is cleaned up", async ({ page }) => {
+    await start(page);
+    await page.addInitScript(() => localStorage.setItem("sendlo_gmb_active_location_acc-1", "deleted-on-google"));
+    await page.goto("/gmb?account=acc-1&section=reviews");
+    await expect(page).toHaveURL(/location=loc-2/); // the first enabled, non-expired location
+    await expect(switcher(page)).toContainText("Acme Bakery");
+    expect(await page.evaluate(() => localStorage.getItem("sendlo_gmb_active_location_acc-1"))).toBe("loc-2");
+  });
+
+  test("a second Google account resolves its OWN location — the first account's choice is never carried over", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.accounts.push({ id: "acc-2", google_user_id: "g2", email: "other@acme.example", connected: true, token_expires_at: null, created_at: "2026-09-02T00:00:00+00:00" });
+    mock.addLocation({ id: "loc-x", gmb_account_id: "acc-2", display_name: "Other Account Cafe", address: "5 Elm St", is_verified: true, enabled: true, profile_sync_status: "OK" });
+    mock.seedReviews("loc-x", 1, { reviewer_display_name: "Other Reviewer" });
+    await page.goto(LOC("loc-3", "reviews")); // account 1, a non-default location
+    await expect(page).toHaveURL(/location=loc-3/);
+
+    await page.getByRole("button", { name: /owner@acme\.example/ }).first().click();
+    await page.getByRole("link", { name: /other@acme\.example/ }).click();
+    await expect(page.getByText("Other Reviewer")).toBeVisible();
+    await expect(page).toHaveURL(/account=acc-2/);
+    await expect(page).toHaveURL(/location=loc-x/);
+    await expect(page).not.toHaveURL(/loc-3/);
+    expect(await page.evaluate(() => localStorage.getItem("sendlo_gmb_active_location_acc-1"))).toBe("loc-3");
+  });
+
+  test("hand-edited URL: a review or post of ANOTHER location is not shown under the selected one", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1, { id: "rev-a", reviewer_display_name: "Coffee Only Reviewer" });
+    mock.seedPost({ id: "post-a", gmb_location_id: "loc-1", title: "Coffee only post", workflow_status: "GENERATED" });
+    await page.goto(`${LOC("loc-2", "reviews")}&review=rev-a`);
+    await expect(page.getByText("This review is no longer available.")).toBeVisible();
+    await expect(page.getByText("Coffee Only Reviewer")).toHaveCount(0);
+    expect(mock.count(/\/reviews\/rev-a\/reply/)).toBe(0);
+    await page.goto(`${LOC("loc-2", "posts")}&post=post-a`);
+    await expect(page.getByText("This post is no longer available.")).toBeVisible();
+    await expect(page.getByText("Coffee only post")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /approve post|publish/i })).toHaveCount(0);
+  });
+
+  test("keyboard: the trigger opens with Enter, the search box takes typing, Enter picks a row, and Escape closes and returns focus", async ({ page }) => {
+    await start(page);
+    await page.goto("/gmb?account=acc-1&section=reviews");
+    await expect(switcher(page)).toBeVisible();
+
+    await switcher(page).focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(switcher(page)).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await dialog.getByRole("searchbox", { name: "Search locations" }).focus();
+    await page.keyboard.type("roasters");
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("list", { name: "Locations" }).getByRole("button").first()).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/location=loc-3/);
+  });
+
+  for (const viewport of [
+    { name: "mobile", width: 375, height: 667 },
+    { name: "tablet", width: 768, height: 1024 },
+    { name: "desktop", width: 1280, height: 800 },
+  ]) {
+    test(`${viewport.name} (${viewport.width}px): the header, popover and search fit the screen and stay usable`, async ({ page }) => {
+      await start(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto("/gmb?account=acc-1&section=reviews");
+      await expect(switcher(page)).toBeVisible();
+
+      const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(await overflow(), "page overflow before opening").toBeLessThanOrEqual(1);
+
+      await switcher(page).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      const box = (await dialog.boundingBox())!;
+      expect(box.x, "popover starts inside the viewport").toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, "popover ends inside the viewport").toBeLessThanOrEqual(viewport.width + 1);
+      expect(box.y + box.height, "popover fits vertically").toBeLessThanOrEqual(viewport.height + 1);
+      expect(await overflow(), "page overflow with the popover open").toBeLessThanOrEqual(1);
+
+      const search = dialog.getByRole("searchbox", { name: "Search locations" });
+      await search.fill("roasters");
+      const rows = dialog.getByRole("list", { name: "Locations" }).getByRole("button");
+      await expect(rows).toHaveCount(1);
+      const rowBox = (await rows.first().boundingBox())!;
+      expect(rowBox.height, "row is a comfortable touch target").toBeGreaterThanOrEqual(36);
+      await rows.first().click();
+      await expect(page).toHaveURL(/location=loc-3/);
+      await expect(switcher(page)).toContainText("Acme Roasters");
+      expect(await overflow(), "page overflow after switching").toBeLessThanOrEqual(1);
+    });
+  }
+});
+
 /* =================================================================== J. accessibility */
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -1105,6 +1290,17 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto("/gmb?account=acc-1&section=connection");
       await expect(page.getByText("Connected Google accounts")).toBeVisible();
       await axeClean(page, "connection panel");
+    });
+
+    test("location switcher: closed and open", async ({ page }) => {
+      const { mock } = await start(page);
+      await page.goto("/gmb?account=acc-1&section=reviews");
+      await expect(switcher(page)).toBeVisible();
+      await axeClean(page, "switcher closed");
+      await switcher(page).click();
+      await expect(page.getByRole("dialog").getByRole("searchbox", { name: "Search locations" })).toBeVisible();
+      await axeClean(page, "switcher open");
+      void mock;
     });
 
     test("settings forms: context, automation, and the reset dialog", async ({ page }) => {

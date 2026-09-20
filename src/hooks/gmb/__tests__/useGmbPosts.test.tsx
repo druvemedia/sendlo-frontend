@@ -59,6 +59,26 @@ beforeEach(() => {
 });
 afterEach(() => server.events.removeAllListeners());
 
+describe("useGmbPosts — location isolation", () => {
+  it("the previous page is only a placeholder within the SAME location — another location's posts never stand in", async () => {
+    const client = appLikeClient();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/locations/loc-1/posts`, () => page([makePost({ id: "post-a", gmb_location_id: "loc-1" })], 1, 1)),
+      http.get(`${GMB_BASE}/gmb/locations/loc-2/posts`, async () => {
+        await new Promise((r) => setTimeout(r, 80));
+        return page([makePost({ id: "post-b", gmb_location_id: "loc-2" })], 1, 1);
+      }),
+    );
+    const { result, rerender } = renderHook(({ loc }) => useGmbPosts(loc, 1), { wrapper: wrap(client), initialProps: { loc: "loc-1" } });
+    await waitFor(() => expect(result.current.data?.items[0].id).toBe("post-a"));
+
+    rerender({ loc: "loc-2" });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isPending).toBe(true);
+    await waitFor(() => expect(result.current.data?.items[0].id).toBe("post-b"));
+  });
+});
+
 describe("useGmbPosts", () => {
   it("loads a page: items + meta; each row already has its workflow state, and NO per-row detail request is made (no N+1)", async () => {
     server.use(http.get(LIST, () => page([makePost({ workflow_status: "APPROVED" }), makePost({ id: "post-2", workflow_status: "PUBLISH_UNKNOWN" }), makePost({ id: "post-3" })], 1, 3)));

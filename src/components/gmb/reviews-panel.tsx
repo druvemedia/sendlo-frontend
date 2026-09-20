@@ -3,16 +3,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Star, Unplug } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Star, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/shared/error-banner";
+import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
 import { ReviewDetail, REVIEW_UNAVAILABLE_MESSAGE } from "@/components/gmb/review-detail";
 import { ReviewInboxItems } from "@/components/gmb/review-inbox-items";
 import { formatDateTime } from "@/components/gmb/format";
+import type { ActiveGmbLocationState } from "@/components/gmb/use-active-gmb-location";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
-import { useGmbLocations } from "@/hooks/gmb/useGmbLocations";
 import { GMB_REVIEWS_PAGE_SIZE, useGmbReviewSync, useGmbReviews } from "@/hooks/gmb/useGmbReviews";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
 import { locationTitle, syncStatusLabel } from "@/lib/gmbLocation";
@@ -20,13 +21,19 @@ import { qk } from "@/lib/queryKeys";
 import type { GmbAccount, GmbLocation } from "@/types/gmb";
 
 /**
- * The Reviews section: pick a location → its reviews → open one → reply workflow. State lives in the
- * URL (`?location=&review=&page=`); nothing about a review is ever stored in the browser.
+ * The Reviews section: the ACTIVE location's reviews → open one → reply workflow. Which location that is
+ * comes from the workspace (`useActiveGmbLocation`, switched from the header) — there is no picker here.
+ * State lives in the URL (`?location=&review=&page=`); nothing about a review is ever stored in the browser.
  */
-export function ReviewsPanel({ account, onReconnect }: { account: GmbAccount; onReconnect: () => void }) {
-  const { location: locationId, buildHref } = useGmbParams();
-  const locations = useGmbLocations(account.id, { enabled: account.connected });
-
+export function ReviewsPanel({
+  account,
+  activeLocation,
+  onReconnect,
+}: {
+  account: GmbAccount;
+  activeLocation: ActiveGmbLocationState;
+  onReconnect: () => void;
+}) {
   if (!account.connected) {
     return (
       <GmbEmptyState
@@ -42,63 +49,22 @@ export function ReviewsPanel({ account, onReconnect }: { account: GmbAccount; on
     );
   }
 
-  if (locations.isPending) return <GmbLoading rows={3} label="Loading locations" />;
-  if (locations.isError && !locations.data) return <GmbErrorState error={locations.error} onRetry={() => locations.refetch()} />;
-
-  const list = locations.data ?? [];
-
-  if (!locationId) {
-    if (list.length === 0) {
-      return (
+  return (
+    <ActiveLocationGate
+      state={activeLocation}
+      empty={
         <GmbEmptyState
           icon={Star}
           title="No locations yet"
           message="Discover and enable a location first — its reviews will appear here."
         />
-      );
-    }
-    return (
-      <div className="space-y-4">
-        <div>
-          <h2 className="text-[15px] font-semibold tracking-tight">Reviews</h2>
-          <p className="text-xs text-muted-foreground">Choose a location to see its reviews.</p>
-        </div>
-        <ul className="divide-y divide-border rounded-2xl border border-border">
-          {list.map((loc) => (
-            <li key={loc.id}>
-              <Link
-                href={buildHref({ location: loc.id })}
-                className="flex flex-col gap-1.5 px-4 py-3 hover:bg-secondary/60"
-              >
-                <span className="truncate text-sm font-medium">{locationTitle(loc)}</span>
-                <LocationBadges location={loc} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-
-  const selected = list.find((l) => l.id === locationId);
-  if (!selected) {
-    return (
-      <div className="space-y-3">
-        <Link
-          href={buildHref({ location: null })}
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="size-3.5" aria-hidden="true" /> All locations
-        </Link>
-        <GmbEmptyState
-          title="Location not found"
-          message="This location isn't in your discovered list. It may have been removed, or the link is out of date."
-        />
-      </div>
-    );
-  }
-
-  return <LocationReviews accountId={account.id} location={selected} />;
+      }
+    >
+      {/* Keyed by location id: a switch remounts everything below, so review-sync state and any open
+          detail can never carry over to the next location. */}
+      {(location) => <LocationReviews key={location.id} accountId={account.id} location={location} />}
+    </ActiveLocationGate>
+  );
 }
 
 function LocationReviews({ accountId, location }: { accountId: string; location: GmbLocation }) {
@@ -120,12 +86,6 @@ function LocationReviews({ accountId, location }: { accountId: string; location:
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
-          <Link
-            href={buildHref({ location: null })}
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" /> All locations
-          </Link>
           <h2 className="break-words text-[15px] font-semibold tracking-tight">{locationTitle(location)}</h2>
           <LocationBadges location={location} />
         </div>
@@ -137,6 +97,7 @@ function LocationReviews({ accountId, location }: { accountId: string; location:
         <ReviewDetail
           key={reviewId}
           reviewId={reviewId}
+          locationId={location.id}
           backHref={listHref}
           onUnavailable={() => {
             setUnavailableId(reviewId);

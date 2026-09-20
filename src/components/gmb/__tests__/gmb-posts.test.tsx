@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { http, HttpResponse, delay } from "msw";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../../../test/msw/server";
 import {
   GMB_BASE,
   envelope,
   errorEnvelope,
+  expectOnlyLocationIdsStored,
+  expectOnlyLocationKeysWritten,
   makeAccount,
   makeAutomation,
   makeLocation,
@@ -68,14 +70,15 @@ describe("Posts section — navigation", () => {
     expect(replace).toHaveBeenCalledWith(expect.stringContaining("section=posts"), { scroll: false });
   });
 
-  it("with no location chosen, offers a location picker linking into that location's posts (no posts fetched yet)", async () => {
+  it("with no ?location=, opens the active location's posts directly — no picker — and canonicalises the URL", async () => {
     search = "account=acc-1&section=posts";
     serve();
     renderWithClient(<GmbWorkspace />);
-    const link = await screen.findByRole("link", { name: /acme coffee/i });
-    expect(link.getAttribute("href")).toContain("location=loc-1");
-    expect(link.getAttribute("href")).toContain("section=posts");
-    expect(count("GET /locations/loc-1/posts")).toBe(0);
+    expect((await screen.findAllByText("Original title")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/choose a location/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /all locations/i })).not.toBeInTheDocument();
+    expect(count("GET /locations/loc-1/posts")).toBe(1);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("location=loc-1"), { scroll: false }));
   });
 
   it("a disconnected account shows the reconnect state", async () => {
@@ -84,11 +87,14 @@ describe("Posts section — navigation", () => {
     expect(await screen.findByText("This Google account is disconnected")).toBeInTheDocument();
   });
 
-  it("an unknown ?location= resolves to a not-found state", async () => {
+  it("an unknown ?location= is never trusted: the default location's posts open, the URL is corrected, and the user is told", async () => {
     search = "account=acc-1&section=posts&location=nope";
     serve();
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByText("Location not found")).toBeInTheDocument();
+    expect((await screen.findAllByText("Original title")).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/isn't on this google account/i)).toBeInTheDocument();
+    expect(seen.some((s) => s.includes("/locations/nope"))).toBe(false);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("location=loc-1"), { scroll: false }));
   });
 });
 
@@ -234,7 +240,7 @@ describe("Generate", () => {
     expect(count("GET /posts/post-new")).toBe(0);
     expect(screen.queryByRole("button", { name: /publish/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve post" })).toBeInTheDocument();
-    expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
+    expectOnlyLocationIdsStored(["post-new", "Autumn", "Fresh AI"]); // no post id, typed topic or generated text
   });
 
   it("Cancel closes the generate form without any request", async () => {
@@ -271,8 +277,8 @@ describe("Post detail in the workspace", () => {
     const lastUrl = replace.mock.calls.at(-1)?.[0] as string;
     expect(lastUrl).not.toContain("post=");
     expect(lastUrl).toContain("location=loc-1");
-    expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
-    expect(setItem).not.toHaveBeenCalled();
+    expectOnlyLocationIdsStored(["post-gone", "post-here"]);
+    expectOnlyLocationKeysWritten(setItem.mock.calls);
 
     await userEvent.click(screen.getByRole("button", { name: /dismiss/i }));
     expect(screen.queryByText("This post is no longer available.")).not.toBeInTheDocument();

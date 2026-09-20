@@ -51,7 +51,7 @@ function rateLimited() {
 }
 
 beforeEach(() => {
-  replace.mockClear();
+  replace.mockReset();
   assign.mockClear();
   search = "account=acc-1";
   vi.stubGlobal("location", { ...window.location, assign });
@@ -131,8 +131,10 @@ describe("GmbWorkspace — connected account + locations", () => {
     mockLocations([makeLocation(), makeLocation({ id: "loc-2", display_name: "Acme Bakery", enabled: true })]);
     renderWithClient(<GmbWorkspace />);
 
-    expect(await screen.findByText("Acme Coffee")).toBeInTheDocument();
-    expect(screen.getByText("Acme Bakery")).toBeInTheDocument();
+    // Acme Coffee is listed first but not enabled, so the first USABLE location — Acme Bakery — is the
+    // active one: it is named in the header as well as in the list.
+    expect(await screen.findAllByText("Acme Bakery")).toHaveLength(2);
+    expect(screen.getAllByText("Acme Coffee")).toHaveLength(1);
     expect(screen.getByText("Connected")).toBeInTheDocument();
     expect(screen.getAllByText("owner@business.com").length).toBeGreaterThan(0);
     await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("account=acc-1"), { scroll: false }));
@@ -142,7 +144,7 @@ describe("GmbWorkspace — connected account + locations", () => {
     mockAccounts([makeAccount({ token_expires_at: "2099-01-01T00:00:00+00:00", google_user_id: "opaque-google-sub-XYZ" })]);
     mockLocations([makeLocation()]);
     const { container } = renderWithClient(<GmbWorkspace />);
-    await screen.findByText("Acme Coffee");
+    await screen.findAllByText("Acme Coffee");
     expect(container.innerHTML).not.toContain("opaque-google-sub-XYZ");
     expect(container.innerHTML).not.toContain("2099");
   });
@@ -171,7 +173,7 @@ describe("GmbWorkspace — connected account + locations", () => {
     expect(calls).toBe(1);
 
     await userEvent.click(within(alert).getByRole("button", { name: /try again/i }));
-    expect(await screen.findByText("Acme Coffee")).toBeInTheDocument();
+    expect((await screen.findAllByText("Acme Coffee")).length).toBeGreaterThan(0);
     expect(calls).toBe(2);
   });
 
@@ -197,12 +199,12 @@ describe("GmbWorkspace — discovery rate safety (component level)", () => {
     mockAccounts([makeAccount()]);
     const counter = mockLocations([makeLocation()]);
     const first = renderWithClient(<GmbWorkspace />);
-    await screen.findByText("Acme Coffee");
+    await screen.findAllByText("Acme Coffee");
     expect(counter.calls).toBe(1);
 
     first.unmount();
     renderWithClient(<GmbWorkspace />, first.client);
-    await screen.findByText("Acme Coffee");
+    await screen.findAllByText("Acme Coffee");
     act(() => {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
@@ -222,7 +224,7 @@ describe("GmbWorkspace — discovery rate safety (component level)", () => {
       }),
     );
     renderWithClient(<GmbWorkspace />);
-    await screen.findByText("Acme Coffee");
+    await screen.findAllByText("Acme Coffee");
     expect(calls).toBe(1);
 
     const refresh = screen.getByRole("button", { name: /refresh locations/i });
@@ -321,7 +323,7 @@ describe("GmbWorkspace — expired locations, verification, business status", ()
     mockLocations([makeExpiredLocation()]);
     renderWithClient(<GmbWorkspace />);
 
-    expect(await screen.findByText("Location profile expired")).toBeInTheDocument();
+    expect((await screen.findAllByText("Location profile expired")).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/profile data needs refreshing/i).length).toBeGreaterThan(0);
     expect(screen.getByText("Enabled")).toBeInTheDocument(); // enabled may still be true
     expect(screen.getByRole("button", { name: /disable location profile expired/i })).toBeEnabled();
@@ -411,13 +413,20 @@ describe("GmbWorkspace — expired locations, verification, business status", ()
     expect(within(sendlo).getByText("Google rate limit reached")).toBeInTheDocument();
   });
 
-  it("an unknown ?location= id resolves to a not-found state with a way back", async () => {
+  it("an unknown ?location= id is never opened: the list is shown, the param is dropped, and the user is told", async () => {
     search = "account=acc-1&location=does-not-exist";
+    // Behave like the router: a replace really changes the URL the hooks read.
+    replace.mockImplementation((url: string) => {
+      search = new URL(url, "http://x").search.slice(1);
+    });
     mockAccounts([makeAccount()]);
     mockLocations([makeLocation()]);
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByText("Location not found")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /all locations/i })).toBeInTheDocument();
+    expect(await screen.findByText(/isn't on this google account/i)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /google profile/i })).not.toBeInTheDocument(); // no detail for a stranger's id
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.not.stringContaining("location="), { scroll: false }));
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/isn't on this google account/i)).not.toBeInTheDocument();
   });
 });
 

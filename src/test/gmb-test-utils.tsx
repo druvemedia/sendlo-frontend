@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode } from "react";
+import { expect } from "vitest";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
@@ -258,4 +259,27 @@ export function makePost(over: Partial<GmbPost> = {}): GmbPost {
     approved_cta_url: null,
     ...over,
   };
+}
+
+/**
+ * The workspace may remember ONE thing in the browser: the last-used location id, per Google account
+ * (`sendlo_gmb_active_location_<accountId>`). Everything else — review, post and reply ids, generated or
+ * typed content — must stay out of storage. `forbidden` lists ids/strings that must appear in no key or value.
+ */
+export function expectOnlyLocationIdsStored(forbidden: string[] = []) {
+  expect(window.sessionStorage.length).toBe(0);
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const key = window.localStorage.key(i) as string;
+    const value = window.localStorage.getItem(key) ?? "";
+    expect(key.startsWith("sendlo_gmb_active_location_")).toBe(true);
+    for (const f of forbidden) {
+      expect(key).not.toContain(f);
+      expect(value).not.toContain(f);
+    }
+  }
+}
+
+/** Every key written through `Storage.prototype.setItem` (a spy's calls) is the location-only key. */
+export function expectOnlyLocationKeysWritten(calls: unknown[][]) {
+  for (const [key] of calls) expect(String(key).startsWith("sendlo_gmb_active_location_")).toBe(true);
 }

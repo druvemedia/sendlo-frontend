@@ -11,19 +11,23 @@ export function accountLabel(account: GmbAccount): string {
   return account.email ?? "Google account";
 }
 
-/** Connected-Google-account picker for the `/gmb` workspace header (mirrors `BusinessSwitcher`). */
+/** Connected-Google-account picker for the `/gmb` workspace header (mirrors `BusinessSwitcher`). A Google
+ * account is an identity that can manage several locations — it is not itself a business or a location. */
 export function AccountSwitcher({
   accounts,
   selectedId,
   hrefForAccount,
   onConnect,
   connecting,
+  compact = false,
 }: {
   accounts: GmbAccount[];
   selectedId: string;
   hrefForAccount: (id: string) => string;
   onConnect: () => void;
   connecting: boolean;
+  /** Small, muted trigger for use on the header's subtitle line (the location is the header's headline). */
+  compact?: boolean;
 }) {
   const selected = accounts.find((a) => a.id === selectedId) ?? accounts[0];
 
@@ -31,10 +35,17 @@ export function AccountSwitcher({
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="sm" className="max-w-[260px] gap-1.5 px-1.5 text-[16.5px] font-semibold" />
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "max-w-[260px] gap-1.5 px-1.5",
+              compact ? "h-6 text-xs font-normal text-muted-foreground" : "text-[16.5px] font-semibold",
+            )}
+          />
         }
       >
-        <span className="truncate">{selected ? accountLabel(selected) : "Select an account"}</span>
+        <span className="truncate">{selected ? accountLabel(selected) : "Select a Google account"}</span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-1">

@@ -140,7 +140,7 @@ describe("Location workspace — settings sections", () => {
     search = "account=acc-1";
     serve();
     renderWithClient(<GmbWorkspace />);
-    await screen.findByText("Acme Coffee");
+    await screen.findAllByText("Acme Coffee");
     await new Promise((r) => setTimeout(r, 100));
     expect(log.some((l) => l.includes("/context") || l.includes("/automation"))).toBe(false);
   });

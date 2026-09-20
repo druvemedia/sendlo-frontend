@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { useGmbLocations } from "@/hooks/gmb/useGmbLocations";
 import { qk } from "@/lib/queryKeys";
@@ -29,7 +29,9 @@ export function useGmbReviews(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     retry: false,
-    placeholderData: keepPreviousData,
+    // Keep the previous PAGE visible while the next loads — but only within the same location. Another
+    // location's rows must never stand in for this one's while it loads.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === locationId ? previous : undefined),
   });
 }
 

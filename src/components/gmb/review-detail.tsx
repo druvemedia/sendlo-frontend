@@ -18,18 +18,26 @@ export const REVIEW_UNAVAILABLE_MESSAGE = "This review is no longer available.";
  * review was hard-deleted when Google's retention window expired (or isn't yours): that's shown as
  * "no longer available", never as a retryable server error, and `onUnavailable` lets the parent close
  * the detail and go back to the list. The review id is only ever in the URL, never in browser storage.
+ *
+ * `locationId` is the location the workspace is working in. A review whose own `gmb_location_id` differs
+ * (e.g. a hand-edited `?location=B&review=<A's review>`) is treated exactly like a missing one: never
+ * rendered under the wrong location, and its reply workflow is never mounted. The backend still decides
+ * access; this only keeps the screen consistent with the selected location.
  */
 export function ReviewDetail({
   reviewId,
+  locationId,
   backHref,
   onUnavailable,
 }: {
   reviewId: string;
+  locationId: string;
   backHref: string;
   onUnavailable: () => void;
 }) {
   const query = useGmbReview(reviewId);
-  const unavailable = isGmbNotFound(query.error);
+  const otherLocation = query.data !== undefined && query.data.gmb_location_id !== locationId;
+  const unavailable = isGmbNotFound(query.error) || otherLocation;
 
   useEffect(() => {
     if (unavailable) onUnavailable();

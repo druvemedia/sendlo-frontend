@@ -17,7 +17,7 @@ function servePost(status: GmbPostWorkflowStatus | null, type: GmbPostType = "UP
 }
 async function open(status: GmbPostWorkflowStatus | null, type: GmbPostType = "UPDATE", over: Partial<GmbPost> = {}) {
   servePost(status, type, over);
-  const utils = renderWithClient(<PostDetail postId="post-1" backHref="/gmb?section=posts" onUnavailable={onUnavailable} />);
+  const utils = renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/gmb?section=posts" onUnavailable={onUnavailable} />);
   await screen.findByRole("heading", { level: 2 });
   return utils;
 }
@@ -178,7 +178,7 @@ describe("PostDetail — PUBLISH_UNKNOWN (correctness-critical)", () => {
         return HttpResponse.json(envelope(state));
       }),
     );
-    renderWithClient(<PostDetail postId="post-1" backHref="/x" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
 
     await screen.findByText(/couldn.t confirm whether this post was created/i);
     expect(btn("Approve post")).not.toBeInTheDocument();
@@ -211,7 +211,7 @@ describe("PostDetail — PUBLISH_UNKNOWN (correctness-critical)", () => {
         return HttpResponse.json(errorEnvelope("Publishing the post failed: outcome could not be confirmed", [{ code: "EXTERNAL_SERVICE_ERROR", message: "x" }]), { status: 502 });
       }),
     );
-    renderWithClient(<PostDetail postId="post-1" backHref="/x" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
     await userEvent.click(await screen.findByRole("button", { name: "Publish to Google" }));
 
     expect(await screen.findByText(/couldn.t confirm whether this post was created on google/i)).toBeInTheDocument();
@@ -236,7 +236,7 @@ describe("PostDetail — PUBLISH_UNKNOWN (correctness-critical)", () => {
         return HttpResponse.json(envelope(state));
       }),
     );
-    renderWithClient(<PostDetail postId="post-1" backHref="/x" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
     await userEvent.click(await screen.findByRole("button", { name: "Publish to Google" }));
     expect(await screen.findByRole("button", { name: "Retry Publish" })).toBeEnabled();
     expect(screen.getByText("Google rejected the post (policy)")).toBeInTheDocument();
@@ -271,7 +271,7 @@ describe("PostDetail — OFFER / EVENT", () => {
 describe("PostDetail — loading, errors, retention", () => {
   it("a 404 is 'no longer available' (not a retryable error) and reports onUnavailable once", async () => {
     server.use(http.get(P, () => HttpResponse.json(errorEnvelope("Post not found", [{ code: "NOT_FOUND", message: "x" }]), { status: 404 })));
-    renderWithClient(<PostDetail postId="post-1" backHref="/back" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/back" onUnavailable={onUnavailable} />);
     expect(await screen.findByText("This post is no longer available.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("PostDetail — loading, errors, retention", () => {
         return calls === 1 ? HttpResponse.json(errorEnvelope("boom", [{ code: "INTERNAL", message: "x" }]), { status: 500 }) : HttpResponse.json(envelope(makePost()));
       }),
     );
-    renderWithClient(<PostDetail postId="post-1" backHref="/x" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
     const alert = await screen.findByRole("alert");
     await new Promise((r) => setTimeout(r, 150));
     expect(calls).toBe(1);
@@ -301,8 +301,33 @@ describe("PostDetail — loading, errors, retention", () => {
 
   it("shows a loading state first", async () => {
     server.use(http.get(P, async () => { await new Promise((r) => setTimeout(r, 80)); return HttpResponse.json(envelope(makePost())); }));
-    renderWithClient(<PostDetail postId="post-1" backHref="/x" onUnavailable={onUnavailable} />);
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
     expect(screen.getByRole("status")).toHaveTextContent(/loading post/i);
     await screen.findByRole("heading", { level: 2 });
   });
 });
+
+describe("PostDetail — belongs to the selected location", () => {
+  it("renders a post whose gmb_location_id matches the selected location", async () => {
+    servePost("GENERATED");
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Original title" })).toBeInTheDocument();
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
+  it("a post of ANOTHER location is never rendered — no content, no actions — and is reported as unavailable", async () => {
+    servePost("APPROVED", "UPDATE", { gmb_location_id: "loc-2", approved_body: "Foreign approved body" });
+    renderWithClient(<PostDetail postId="post-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
+
+    expect(await screen.findByText("This post is no longer available.")).toBeInTheDocument();
+    expect(screen.queryByText("Foreign approved body")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Original title" })).not.toBeInTheDocument();
+    expect(publishLike()).toHaveLength(0);
+    expect(btn("Approve post")).not.toBeInTheDocument();
+    expect(btn(/^edit/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledTimes(1));
+    expect(reqs()).toEqual([]);
+  });
+});
+
+const reqs = () => seen.filter((s) => !s.startsWith("GET"));

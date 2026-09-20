@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { GmbActionBlockedError } from "@/lib/gmbReply";
 import { postBlockedError, postGuards, type PostGuards } from "@/lib/gmbPost";
@@ -30,7 +30,9 @@ export function useGmbPosts(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     retry: false,
-    placeholderData: keepPreviousData,
+    // Keep the previous PAGE visible while the next loads — but only within the same location. Another
+    // location's rows must never stand in for this one's while it loads.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === locationId ? previous : undefined),
   });
 }
 

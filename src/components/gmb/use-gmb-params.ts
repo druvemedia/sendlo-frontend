@@ -9,8 +9,10 @@ export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews",
 /**
  * The `/gmb` workspace state lives entirely in the URL query
  * (`?account=&section=&location=&review=&post=&page=`), the same pattern as `/reviews` (`useReviewParams`).
- * Ids here are only ever routing hints — the server decides what exists (a stale `?location=`,
- * `?review=` or `?post=` simply resolves to "not found / no longer available"). Nothing is persisted to storage.
+ * Ids here are only ever routing hints — the server decides what exists (a `?location=` that isn't on the
+ * account falls back to a valid one, see `useActiveGmbLocation`; a stale `?review=` or `?post=` resolves to
+ * "no longer available"). The only thing ever kept in browser storage is the last-used location id per
+ * Google account — never a review, post or reply.
  */
 export function useGmbParams() {
   const router = useRouter();

@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { http, HttpResponse, delay } from "msw";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../../../test/msw/server";
 import {
   GMB_BASE,
   envelope,
   errorEnvelope,
+  expectOnlyLocationIdsStored,
+  expectOnlyLocationKeysWritten,
   makeAccount,
   makeAutomation,
   makeLocation,
@@ -71,14 +73,15 @@ describe("Reviews section — navigation", () => {
     expect(replace).toHaveBeenCalledWith(expect.stringContaining("section=reviews"), { scroll: false });
   });
 
-  it("with no location chosen, offers a location picker (from the already-discovered list) that links into that location's reviews", async () => {
+  it("with no ?location=, opens the active location's reviews directly — no picker — and canonicalises the URL", async () => {
     search = "account=acc-1&section=reviews";
     serve();
     renderWithClient(<GmbWorkspace />);
-    const link = await screen.findByRole("link", { name: /acme coffee/i });
-    expect(link.getAttribute("href")).toContain("location=loc-1");
-    expect(link.getAttribute("href")).toContain("section=reviews");
-    expect(count("GET /locations/loc-1/reviews")).toBe(0);
+    expect(await screen.findByText("Great service!")).toBeInTheDocument();
+    expect(screen.queryByText(/choose a location/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /all locations/i })).not.toBeInTheDocument();
+    expect(count("GET /locations/loc-1/reviews")).toBe(1);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("location=loc-1"), { scroll: false }));
   });
 
   it("the location detail links to that location's reviews", async () => {
@@ -96,11 +99,14 @@ describe("Reviews section — navigation", () => {
     expect(await screen.findByText("This Google account is disconnected")).toBeInTheDocument();
   });
 
-  it("an unknown ?location= resolves to a not-found state", async () => {
+  it("an unknown ?location= is never trusted: the default location's reviews open, the URL is corrected, and the user is told", async () => {
     search = "account=acc-1&section=reviews&location=nope";
     serve();
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByText("Location not found")).toBeInTheDocument();
+    expect(await screen.findByText("Great service!")).toBeInTheDocument();
+    expect(await screen.findByText(/isn't on this google account/i)).toBeInTheDocument();
+    expect(seen.some((s) => s.includes("/locations/nope"))).toBe(false); // the stranger's id is never requested
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("location=loc-1"), { scroll: false }));
   });
 });
 
@@ -375,9 +381,8 @@ describe("Review detail", () => {
     expect(lastUrl).not.toContain("review=");
     expect(lastUrl).toContain("location=loc-1");
     expect(seen.filter((s) => s.includes("/reply"))).toEqual([]); // never even asked for the reply of a gone review
-    expect(window.localStorage.length).toBe(0);
-    expect(window.sessionStorage.length).toBe(0);
-    expect(setItem).not.toHaveBeenCalled();
+    expectOnlyLocationIdsStored(["rev-gone", "rev-still-here"]); // the location id may be remembered; no review id ever is
+    expectOnlyLocationKeysWritten(setItem.mock.calls);
 
     await userEvent.click(screen.getByRole("button", { name: /dismiss/i }));
     expect(screen.queryByText("This review is no longer available.")).not.toBeInTheDocument();
@@ -407,9 +412,7 @@ describe("Review detail", () => {
     renderWithClient(<GmbWorkspace />);
     await userEvent.click(await screen.findByRole("button", { name: "Generate AI reply" }));
     await screen.findByRole("button", { name: "Approve reply" });
-    for (const store of [window.localStorage, window.sessionStorage]) {
-      expect(store.length).toBe(0);
-    }
+    expectOnlyLocationIdsStored(["rev-1", "reply"]);
   });
 
   it("the back link returns to the review list (review param cleared)", async () => {

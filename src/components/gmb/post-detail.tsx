@@ -61,18 +61,26 @@ function Block({
  * One opened post. A 404 (gone, or not the owner's) is shown as "no longer available" and reported via
  * `onUnavailable` so the parent can return to the list — never as a retryable server error. The post id is
  * only ever in the URL, never in browser storage.
+ *
+ * `locationId` is the location the workspace is working in. A post whose own `gmb_location_id` differs
+ * (e.g. a hand-edited `?location=B&post=<A's post>`) is treated exactly like a missing one: never
+ * rendered — and so never editable, approvable or publishable — under the wrong location. The backend
+ * still decides access; this only keeps the screen consistent with the selected location.
  */
 export function PostDetail({
   postId,
+  locationId,
   backHref,
   onUnavailable,
 }: {
   postId: string;
+  locationId: string;
   backHref: string;
   onUnavailable: () => void;
 }) {
   const query = useGmbPost(postId);
-  const unavailable = isGmbNotFound(query.error);
+  const otherLocation = query.data !== undefined && query.data.gmb_location_id !== locationId;
+  const unavailable = isGmbNotFound(query.error) || otherLocation;
 
   useEffect(() => {
     if (unavailable) onUnavailable();

@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, Plus, Unplug } from "lucide-react";
+import { FileText, Plus, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
 import { Pagination } from "@/components/gmb/pagination";
@@ -13,8 +14,8 @@ import { PostDetail, POST_UNAVAILABLE_MESSAGE } from "@/components/gmb/post-deta
 import { PostGenerateForm } from "@/components/gmb/post-generate-form";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
+import type { ActiveGmbLocationState } from "@/components/gmb/use-active-gmb-location";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
-import { useGmbLocations } from "@/hooks/gmb/useGmbLocations";
 import { GMB_POSTS_PAGE_SIZE, useGmbPosts } from "@/hooks/gmb/useGmbPosts";
 import { ctaLabel, effectiveBody, effectiveTitle, googlePostLine, isPublishSupported, postTypeLabel } from "@/lib/gmbPost";
 import { locationTitle } from "@/lib/gmbLocation";
@@ -22,13 +23,20 @@ import { qk } from "@/lib/queryKeys";
 import type { GmbAccount, GmbLocation, GmbPost } from "@/types/gmb";
 
 /**
- * The Posts section: pick a location → its Local Posts → generate / open one → edit, approve, publish.
- * State lives in the URL (`?location=&post=&page=`); nothing about a post is stored in the browser.
+ * The Posts section: the ACTIVE location's Local Posts → generate / open one → edit, approve, publish.
+ * Which location that is comes from the workspace (`useActiveGmbLocation`, switched from the header) —
+ * there is no picker here. State lives in the URL (`?location=&post=&page=`); nothing about a post is
+ * stored in the browser.
  */
-export function PostsPanel({ account, onReconnect }: { account: GmbAccount; onReconnect: () => void }) {
-  const { location: locationId, buildHref } = useGmbParams();
-  const locations = useGmbLocations(account.id, { enabled: account.connected });
-
+export function PostsPanel({
+  account,
+  activeLocation,
+  onReconnect,
+}: {
+  account: GmbAccount;
+  activeLocation: ActiveGmbLocationState;
+  onReconnect: () => void;
+}) {
   if (!account.connected) {
     return (
       <GmbEmptyState
@@ -44,54 +52,22 @@ export function PostsPanel({ account, onReconnect }: { account: GmbAccount; onRe
     );
   }
 
-  if (locations.isPending) return <GmbLoading rows={3} label="Loading locations" />;
-  if (locations.isError && !locations.data) return <GmbErrorState error={locations.error} onRetry={() => locations.refetch()} />;
-
-  const list = locations.data ?? [];
-
-  if (!locationId) {
-    if (list.length === 0) {
-      return (
+  return (
+    <ActiveLocationGate
+      state={activeLocation}
+      empty={
         <GmbEmptyState
           icon={FileText}
           title="No locations yet"
           message="Discover and enable a location first — its posts will appear here."
         />
-      );
-    }
-    return (
-      <div className="space-y-4">
-        <div>
-          <h2 className="text-[15px] font-semibold tracking-tight">Posts</h2>
-          <p className="text-xs text-muted-foreground">Choose a location to see and create its posts.</p>
-        </div>
-        <ul className="divide-y divide-border rounded-2xl border border-border">
-          {list.map((loc) => (
-            <li key={loc.id}>
-              <Link href={buildHref({ location: loc.id })} className="flex flex-col gap-1.5 px-4 py-3 hover:bg-secondary/60">
-                <span className="truncate text-sm font-medium">{locationTitle(loc)}</span>
-                <LocationBadges location={loc} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-
-  const selected = list.find((l) => l.id === locationId);
-  if (!selected) {
-    return (
-      <div className="space-y-3">
-        <Link href={buildHref({ location: null })} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-3.5" aria-hidden="true" /> All locations
-        </Link>
-        <GmbEmptyState title="Location not found" message="This location isn't in your discovered list. It may have been removed, or the link is out of date." />
-      </div>
-    );
-  }
-
-  return <LocationPosts location={selected} />;
+      }
+    >
+      {/* Keyed by location id: a switch remounts everything below, so a half-written post or an open
+          Generate form for one location can never be submitted against the next. */}
+      {(location) => <LocationPosts key={location.id} location={location} />}
+    </ActiveLocationGate>
+  );
 }
 
 function LocationPosts({ location }: { location: GmbLocation }) {
@@ -111,9 +87,6 @@ function LocationPosts({ location }: { location: GmbLocation }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
-          <Link href={buildHref({ location: null })} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-3.5" aria-hidden="true" /> All locations
-          </Link>
           <h2 className="break-words text-[15px] font-semibold tracking-tight">{locationTitle(location)}</h2>
           <LocationBadges location={location} />
         </div>
@@ -128,6 +101,7 @@ function LocationPosts({ location }: { location: GmbLocation }) {
         <PostDetail
           key={postId}
           postId={postId}
+          locationId={location.id}
           backHref={buildHref({ post: null })}
           onUnavailable={() => {
             setUnavailableId(postId);

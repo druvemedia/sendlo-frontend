@@ -12,18 +12,25 @@ import { GoogleGlyph } from "@/components/shared/google-glyph";
 import { AccountSwitcher, accountLabel } from "@/components/gmb/account-switcher";
 import { ConnectionPanel } from "@/components/gmb/connection-panel";
 import { GmbEmptyState, GmbErrorState } from "@/components/gmb/gmb-states";
+import { GmbLocationSwitcher } from "@/components/gmb/location-switcher";
 import { LocationsPanel } from "@/components/gmb/locations-panel";
 import { PostsPanel } from "@/components/gmb/posts-panel";
 import { ReviewsPanel } from "@/components/gmb/reviews-panel";
+import { useActiveGmbLocation } from "@/components/gmb/use-active-gmb-location";
 import { useGmbParams, type GmbSection } from "@/components/gmb/use-gmb-params";
 import { useConnectGmb } from "@/hooks/gmb/useConnectGmb";
 import { useGmbAccounts } from "@/hooks/gmb/useGmbAccounts";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
+import { locationTitle } from "@/lib/gmbLocation";
 
 /**
  * The `/gmb` workspace: connect Google, pick an account, discover and enable locations. Reuses the
- * console's `ChannelWorkspaceLayout`; all state lives in the URL (`?account=&section=&location=`).
+ * console's `ChannelWorkspaceLayout`; state lives in the URL (`?account=&section=&location=`).
  * Sections: Locations, Reviews, Posts, Connection.
+ *
+ * The mental model is Google account → ONE active location → Reviews / Posts / location settings. The
+ * active location is resolved once (`useActiveGmbLocation`), shown in the header, switched from the
+ * header, and handed to every location-scoped section — no section asks the user to pick one itself.
  */
 export function GmbWorkspace() {
   const { account, section, buildHref, go } = useGmbParams();
@@ -34,10 +41,13 @@ export function GmbWorkspace() {
   const selected =
     accounts.find((a) => a.id === account) ?? accounts.find((a) => a.connected) ?? accounts[0];
 
-  // Keep the URL canonical (?account=…). Nothing is persisted to browser storage.
+  // Keep the URL canonical (?account=…). The active location is resolved and canonicalised next, by
+  // `useActiveGmbLocation`, once the account in the URL is the selected one.
   useEffect(() => {
     if (selected && account !== selected.id) go({ account: selected.id });
   }, [selected, account, go]);
+
+  const activeLocation = useActiveGmbLocation(selected);
 
   if (query.isPending) return <FullScreenSpinner />;
   if (query.isError) {
@@ -69,6 +79,8 @@ export function GmbWorkspace() {
 
   if (!selected) return <FullScreenSpinner />;
 
+  const ready = activeLocation.status === "ready" ? activeLocation : null;
+
   const header = (
     <ChannelHeader
       avatar={
@@ -80,13 +92,11 @@ export function GmbWorkspace() {
         </span>
       }
       title={
-        <AccountSwitcher
-          accounts={accounts}
-          selectedId={selected.id}
-          hrefForAccount={(id) => buildHref({ account: id })}
-          onConnect={connect.start}
-          connecting={connect.isPending}
-        />
+        ready ? (
+          <GmbLocationSwitcher locations={ready.locations} activeId={ready.active.id} onSelect={activeLocation.select} />
+        ) : (
+          "Google Business Profile"
+        )
       }
       statusBadge={
         selected.connected ? (
@@ -99,7 +109,23 @@ export function GmbWorkspace() {
           </Badge>
         )
       }
-      subtitle={`Google Business Profile · ${accountLabel(selected)}`}
+      subtitle={
+        <span className="flex flex-wrap items-center gap-x-1">
+          <span>Google account ·</span>
+          {accounts.length > 1 ? (
+            <AccountSwitcher
+              compact
+              accounts={accounts}
+              selectedId={selected.id}
+              hrefForAccount={(id) => buildHref({ account: id })}
+              onConnect={connect.start}
+              connecting={connect.isPending}
+            />
+          ) : (
+            <span>{accountLabel(selected)}</span>
+          )}
+        </span>
+      }
     />
   );
 
@@ -108,19 +134,25 @@ export function GmbWorkspace() {
       id: "locations",
       label: "Locations",
       icon: MapPin,
-      content: <LocationsPanel account={selected} onReconnect={connect.start} />,
+      content: (
+        <LocationsPanel
+          account={selected}
+          activeLocationId={ready?.active.id}
+          onReconnect={connect.start}
+        />
+      ),
     },
     {
       id: "reviews",
       label: "Reviews",
       icon: Star,
-      content: <ReviewsPanel account={selected} onReconnect={connect.start} />,
+      content: <ReviewsPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
     },
     {
       id: "posts",
       label: "Posts",
       icon: FileText,
-      content: <PostsPanel account={selected} onReconnect={connect.start} />,
+      content: <PostsPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
     },
     {
       id: "connection",
@@ -141,6 +173,22 @@ export function GmbWorkspace() {
     <ChannelWorkspaceLayout
       crumb="Google Business workspace"
       header={header}
+      pills={
+        activeLocation.staleLink && ready ? (
+          <div
+            role="status"
+            className="flex w-full items-start justify-between gap-3 rounded-xl border border-border bg-secondary/50 px-3.5 py-2.5 text-sm"
+          >
+            <span>
+              That link pointed to a location that isn&apos;t on this Google account, so{" "}
+              <span className="font-medium">{locationTitle(ready.active)}</span> was opened instead.
+            </span>
+            <Button variant="ghost" size="xs" onClick={activeLocation.dismissStaleLink}>
+              Dismiss
+            </Button>
+          </div>
+        ) : undefined
+      }
       sections={sections}
       navStyle="tabs"
       navLabel="Google Business sections"

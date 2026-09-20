@@ -65,6 +65,25 @@ describe("useGmbReviews", () => {
     expect(client.getQueryData(qk.gmbReviews("loc-1", 2, 20))).toBeDefined();
   });
 
+  it("the previous page is only a placeholder within the SAME location — another location's rows never stand in", async () => {
+    const client = appLikeClient();
+    server.use(
+      http.get(LIST("loc-1"), () => page([makeReview({ id: "rev-a", gmb_location_id: "loc-1" })], 1, 1)),
+      http.get(LIST("loc-2"), async () => {
+        await new Promise((r) => setTimeout(r, 80));
+        return page([makeReview({ id: "rev-b", gmb_location_id: "loc-2" })], 1, 1);
+      }),
+    );
+    const { result, rerender } = renderHook(({ loc }) => useGmbReviews(loc, 1), { wrapper: wrap(client), initialProps: { loc: "loc-1" } });
+    await waitFor(() => expect(result.current.data?.items[0].id).toBe("rev-a"));
+
+    rerender({ loc: "loc-2" });
+    expect(result.current.data).toBeUndefined(); // not loc-1's rows under loc-2
+    expect(result.current.isPending).toBe(true);
+    await waitFor(() => expect(result.current.data?.items[0].id).toBe("rev-b"));
+    expect(result.current.data?.items.every((r) => r.gmb_location_id === "loc-2")).toBe(true);
+  });
+
   it("is idle (no request) until authenticated", async () => {
     useAuthStore.setState({ status: "unauthenticated", accessToken: null, refreshToken: null });
     const { result } = renderHook(() => useGmbReviews("loc-1", 1), { wrapper: wrap(appLikeClient()) });
