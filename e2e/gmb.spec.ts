@@ -956,11 +956,30 @@ test.describe("navigation and URL state", () => {
   });
 
   test("disconnect (with confirmation) leaves the account listed as disconnected with a Reconnect action", async ({ page }) => {
-    const { mock } = await start(page);
+    const { mock, errors } = await start(page);
+    // The real backend's disconnect is BODYLESS (`data: null`, message only). A route registered after the mock's
+    // wins, so this one test answers exactly like the real service — the mock itself is left untouched.
+    await page.route("**/api/v1/gmb/accounts/acc-1/disconnect", async (route) => {
+      mock.accounts[0].connected = false;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: true,
+          message: "Google account disconnected",
+          data: null,
+          errors: [],
+          metadata: { request_id: "req-e2e", page: null, page_size: null, total: null },
+        }),
+      });
+    });
     await page.goto("/gmb?account=acc-1&section=connection");
     await btn(page, "Disconnect owner@acme.example").click();
     await page.getByRole("alertdialog").getByRole("button", { name: /^disconnect$/i }).click();
     await expect(btn(page, "Reconnect owner@acme.example")).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0); // closed on success, not stuck open on an error
+    await expect(alerts(page)).toHaveCount(0); // no raw error after a successful disconnect
+    expect(errors).toEqual([]); // and no uncaught page error
     expect(mock.accounts[0].connected).toBe(false);
     await btn(page, "Locations", true).click();
     await expect(page.getByText("This Google account is disconnected")).toBeVisible();

@@ -24,6 +24,9 @@ jobs:
       NEXT_PUBLIC_USAGE_API_URL: https://api.sendlo.app/api/v1
       NEXT_PUBLIC_NOTIFICATION_API_URL: https://api.sendlo.app/api/v1
       NEXT_PUBLIC_REVIEW_API_URL: https://api.sendlo.app/api/v1
+      # Public build-time value, not a secret. `.invalid` never resolves, so an unmocked GMB call in E2E fails
+      # loudly instead of reaching a real host (the GMB E2E suite answers every /api/v1/gmb request itself).
+      NEXT_PUBLIC_GMB_API_URL: https://gmb-api.ci.invalid/api/v1
     steps:
       - uses: actions/checkout@v4
 

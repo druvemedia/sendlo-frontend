@@ -426,19 +426,23 @@ describe("GmbWorkspace — Connection section: accounts + disconnect", () => {
     search = "account=acc-1&section=connection";
     const accounts = [makeAccount(), makeAccount({ id: "acc-2", email: "other@business.com", connected: false })];
     let disconnected = false;
+    let accountListReads = 0;
     server.use(
-      http.get(`${GMB_BASE}/gmb/accounts`, () =>
-        HttpResponse.json(envelope(disconnected ? accounts.map((a) => ({ ...a, connected: false })) : accounts)),
-      ),
+      http.get(`${GMB_BASE}/gmb/accounts`, () => {
+        accountListReads++;
+        return HttpResponse.json(envelope(disconnected ? accounts.map((a) => ({ ...a, connected: false })) : accounts));
+      }),
+      // The real backend's disconnect is BODYLESS: `data: null` plus a message only.
       http.post(`${GMB_BASE}/gmb/accounts/acc-1/disconnect`, () => {
         disconnected = true;
-        return HttpResponse.json(envelope({ ...accounts[0], connected: false }));
+        return HttpResponse.json(envelope(null, "Google account disconnected"));
       }),
     );
     mockLocations([]);
     renderWithClient(<GmbWorkspace />);
 
     expect(await screen.findByText("Connected Google accounts")).toBeInTheDocument();
+    const readsBefore = accountListReads;
     expect(screen.getByRole("button", { name: "Reconnect other@business.com" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Disconnect owner@business.com" }));
@@ -449,6 +453,11 @@ describe("GmbWorkspace — Connection section: accounts + disconnect", () => {
     await waitFor(() => expect(disconnected).toBe(true));
     expect(await screen.findByRole("button", { name: "Reconnect owner@business.com" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Disconnect owner@business.com" })).not.toBeInTheDocument();
+    // A successful bodyless disconnect closes the dialog and shows no error of any kind.
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // …and the accounts list was re-read for the server's own answer.
+    await waitFor(() => expect(accountListReads).toBeGreaterThan(readsBefore));
   });
 
   it("cancelling the confirmation sends no request", async () => {
@@ -459,7 +468,7 @@ describe("GmbWorkspace — Connection section: accounts + disconnect", () => {
     server.use(
       http.post(`${GMB_BASE}/gmb/accounts/acc-1/disconnect`, () => {
         calls++;
-        return HttpResponse.json(envelope(makeAccount({ connected: false })));
+        return HttpResponse.json(envelope(null, "Google account disconnected"));
       }),
     );
     renderWithClient(<GmbWorkspace />);

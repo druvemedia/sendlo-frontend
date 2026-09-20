@@ -67,6 +67,22 @@ export function makeQueryClient() {
   });
 }
 
+/**
+ * A client with the defaults `src/providers/QueryProvider.tsx` really ships — `staleTime: 30_000`,
+ * `retry: 1`, focus refetch on, mutations never retried — unlike `makeQueryClient()` above, which
+ * turns query retries off. Use it when a test must prove that an explicit `retry: false` (not a test
+ * default) is what keeps a request from being repeated. `retryDelay` is the only knob: the real
+ * default is a 1s back-off, which a test can shorten so a stray retry shows up quickly.
+ */
+export function makeAppDefaultsQueryClient(opts: { retryDelay?: number } = {}) {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: true, retryDelay: opts.retryDelay },
+      mutations: { retry: false },
+    },
+  });
+}
+
 export function renderWithClient(ui: ReactElement, client = makeQueryClient()) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>

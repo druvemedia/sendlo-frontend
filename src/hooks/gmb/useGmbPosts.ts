@@ -63,7 +63,14 @@ export function patchPost(qc: QueryClient, post: GmbPost) {
  * pre-request state. One request, never repeated. */
 async function resyncPost(qc: QueryClient, postId: string) {
   try {
-    const fresh = await qc.fetchQuery({ queryKey: qk.gmbPost(postId), queryFn: () => gmb.getPost(postId), staleTime: 0 });
+    // `retry: false` is explicit: `fetchQuery` only defaults it to false when the client's own default
+    // is undefined, and the app default (`retry: 1`) would otherwise issue a second GET.
+    const fresh = await qc.fetchQuery({
+      queryKey: qk.gmbPost(postId),
+      queryFn: () => gmb.getPost(postId),
+      staleTime: 0,
+      retry: false,
+    });
     patchPost(qc, fresh);
   } catch {
     /* the original error is what the user sees; a failed re-read changes nothing */

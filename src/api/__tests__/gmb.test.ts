@@ -105,14 +105,15 @@ describe("api/gmb — endpoint layer (Checkpoint 1: accounts + locations only)",
       http.post(`${BASE}/gmb/accounts/acc-1/disconnect`, async ({ request }) => {
         method = request.method;
         hadBody = (await request.text()).length > 0;
-        return HttpResponse.json(envelope({ ...account, connected: false }));
+        // The real backend's disconnect is bodyless: `data: null` plus only a message.
+        return HttpResponse.json({ ...envelope(null), message: "Google account disconnected" });
       }),
     );
 
     const result = await gmb.disconnectAccount("acc-1");
     expect(method).toBe("POST");
     expect(hadBody).toBe(false);
-    expect(result.connected).toBe(false);
+    expect(result).toBeNull();
   });
 
   it("GET /gmb/accounts/{id}/locations returns the discovered location list", async () => {

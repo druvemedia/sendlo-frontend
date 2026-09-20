@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "../../../../test/msw/server";
-import { GMB_BASE, envelope, errorEnvelope, makePost, setAuthenticated } from "@/test/gmb-test-utils";
+import { GMB_BASE, envelope, errorEnvelope, makeAppDefaultsQueryClient, makePost, setAuthenticated } from "@/test/gmb-test-utils";
 import {
   useApproveGmbPost,
   useGenerateGmbPost,
@@ -408,6 +408,33 @@ describe("usePublishGmbPost", () => {
     expect(post.workflow_status).toBe("PUBLISH_FAILED");
     expect(post.publish_error).toBe("Google rejected the post");
     expect(listRow(client, "post-1").workflow_status).toBe("PUBLISH_FAILED");
+  });
+
+  it("a FAILED re-read performs exactly ONE GET under the app's real query defaults (retry: 1) — the re-read is never retried", async () => {
+    // A 1ms back-off (the real one is 1s) so that a stray automatic retry would show up inside the wait below.
+    const client = makeAppDefaultsQueryClient({ retryDelay: 1 });
+    seedCaches(client, "APPROVED");
+    let publishes = 0;
+    let gets = 0;
+    server.use(
+      http.post(`${P()}/publish`, () => {
+        publishes++;
+        return HttpResponse.json(errorEnvelope("Publishing the post failed", [{ code: "EXTERNAL_SERVICE_ERROR", message: "x" }]), { status: 502 });
+      }),
+      http.get(P(), () => {
+        gets++;
+        return HttpResponse.json(errorEnvelope("boom", [{ code: "INTERNAL", message: "x" }]), { status: 500 });
+      }),
+    );
+    const { result } = renderHook(() => usePublishGmbPost("post-1"), { wrapper: wrap(client) });
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(publishes).toBe(1);
+    expect(gets).toBe(1);
+    // The failed re-read changes nothing: the state the user already had stays cached.
+    expect((client.getQueryData(qk.gmbPost("post-1")) as GmbPost).workflow_status).toBe("APPROVED");
   });
 
   it("an ambiguous failure (502 → PUBLISH_UNKNOWN): re-read once, state observed, and nothing is retried or reconciled", async () => {

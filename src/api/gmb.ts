@@ -46,8 +46,10 @@ export const gmb = {
 
   listAccounts: () => apiRequest<GmbAccount[]>(BASE, "/gmb/accounts"),
 
+  /** Bodyless success: the backend answers `data: null` with only a message, so nothing here (or in a
+   * caller) may read an account out of the response. */
   disconnectAccount: (accountId: string) =>
-    apiRequest<GmbAccount>(BASE, `/gmb/accounts/${accountId}/disconnect`, { method: "POST" }),
+    apiRequest<null>(BASE, `/gmb/accounts/${accountId}/disconnect`, { method: "POST" }),
 
   /* ------------------------------------------------------------------------- Locations */
 
