@@ -2,6 +2,113 @@ import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 
 /**
+ * GMB-HARDEN-2B: service-level `ValidationException` messages (`errors[0]` with no `field` — the
+ * `{code:"VALIDATION_ERROR", message}` shape, contract §6) are internal prose, not owner-facing copy.
+ * Most follow one of two exact shapes, transcribed from the gmb-service source (backend
+ * cb7f729/746f7ad, `services/gmb_reply_generation_service.py`, `services/gmb_post_publishing_service.py`,
+ * `services/automation_settings_service.py`, `services/gmb_post_generation_service.py` — every
+ * `raise ValidationException(...)` call site in gmb-service, confirmed by grep, none omitted):
+ *
+ *   1. "<prefix> (<reason>)"  — reason is one of the tokens `_validate_basic_shape` /
+ *      `validate_edited_optional_field` / `validate_structured_cta` (services/ai/{reply,post}_validation.py)
+ *      return: "empty" | "too_short" | "too_long" | "control_chars" for text fields, or the CTA-specific
+ *      "url_without_action_type" | "invalid_action_type" | "url_required_for_action_type" |
+ *      "url_must_be_absent_for_call" | "invalid_url_scheme" | "url_too_long" for the structured CTA.
+ *   2. A handful of standalone full messages with no reason suffix (automation rating bounds, the
+ *      OFFER/EVENT-details-required post-generate checks).
+ *
+ * `mapGmbServiceValidationMessage` below is the ONLY place that reads these; everywhere else in this
+ * file treats a message as opaque. An unrecognized prefix/reason combination — a message this table
+ * doesn't know about — NEVER falls through to the raw string: it gets the same generic copy `422` uses
+ * when there are no error entries at all, so a backend wording change can only ever make copy blander,
+ * never leak an internal token.
+ *
+ * A FastAPI-level 422 entry (has `field`, e.g. a Business Context length violation — contract's own
+ * Pydantic message, "String should have at most 255 characters") is NOT touched here: it is already
+ * plain English, already field-specific, and this function is never called for it — see `gmbErrorMessage`.
+ */
+const AI_OUTPUT_MIN = { reply: 5, post: 10 } as const;
+
+type ReasonCopy = Partial<Record<"empty" | "too_short" | "too_long" | "control_chars", string>>;
+
+const REPLY_TEXT_REASONS: ReasonCopy = {
+  empty: "Write a reply before saving.",
+  too_short: `Write at least ${AI_OUTPUT_MIN.reply} characters.`,
+  too_long: "Reply is too long.",
+  control_chars: "Reply contains unsupported control characters.",
+};
+const POST_BODY_REASONS: ReasonCopy = {
+  empty: "Write some post text before saving.",
+  too_short: `Write at least ${AI_OUTPUT_MIN.post} characters.`,
+  too_long: "Post text is too long.",
+  control_chars: "Post text contains unsupported control characters.",
+};
+/** `validate_edited_optional_field` (post title / CTA text): no `empty`/`too_short` — an empty optional
+ * field is always fine, only a NON-empty one is checked. */
+const POST_TITLE_REASONS: ReasonCopy = {
+  too_long: "Title is too long.",
+  control_chars: "Title contains unsupported control characters.",
+};
+const POST_CTA_TEXT_REASONS: ReasonCopy = {
+  too_long: "Button text is too long.",
+  control_chars: "Button text contains unsupported control characters.",
+};
+/** `validate_structured_cta` — phrasing reused verbatim from `src/lib/gmbPost.ts`'s own client-side
+ * `validateCtaUrl` copy where the rule is the same, so an owner never sees two different wordings for
+ * the identical rule depending on whether the client or the server caught it. */
+const STRUCTURED_CTA_REASONS: Record<string, string> = {
+  url_without_action_type: "Choose a button type before adding a link.",
+  invalid_action_type: "That button type isn't supported.",
+  url_required_for_action_type: "Enter the link this button should open.",
+  url_must_be_absent_for_call: "A Call button can't have a link — remove it and try again.",
+  invalid_url_scheme: "The link must start with http:// or https://.",
+  url_too_long: "The link is too long.",
+  control_chars: "The link can't contain control characters.",
+};
+
+/** Exact `"<prefix> ("` text each `raise ValidationException(f"...")` call site uses, mapped to its
+ * reason-copy table — checked as a literal prefix, not a regex, so a coincidental parenthesis elsewhere
+ * in a future message can never be misread as one of these. */
+const REASON_PREFIXES: ReadonlyArray<readonly [string, Record<string, string>]> = [
+  ["Invalid reply text (", REPLY_TEXT_REASONS],
+  ["Cannot approve an invalid reply (", REPLY_TEXT_REASONS],
+  ["Invalid post body (", POST_BODY_REASONS],
+  // "Cannot approve an invalid structured CTA (" must be checked before this shorter, otherwise-matching
+  // prefix — order matters here, unlike the reason tables above.
+  ["Cannot approve an invalid structured CTA (", STRUCTURED_CTA_REASONS],
+  ["Cannot approve an invalid post (", POST_BODY_REASONS],
+  ["Invalid post title (", POST_TITLE_REASONS],
+  ["Invalid CTA text (", POST_CTA_TEXT_REASONS],
+  ["Invalid structured CTA (", STRUCTURED_CTA_REASONS],
+];
+
+/** The handful of service-level messages with no trailing "(reason)" at all. */
+const STANDALONE_MESSAGES: Record<string, string> = {
+  "auto_reply_min_rating/auto_reply_max_rating must be between 1 and 5": "Ratings must be between 1 and 5.",
+  "auto_reply_min_rating must be <= auto_reply_max_rating": "The minimum rating can't be higher than the maximum rating.",
+  "offer_details is required when post_type is OFFER": "Describe the offer so the AI has something to work with.",
+  "event_details is required when post_type is EVENT": "Describe the event so the AI has something to work with.",
+};
+
+const GENERIC_VALIDATION_MESSAGE = "Some details weren't accepted. Please review and try again.";
+
+/** Maps a service-level `ValidationException` message to owner-facing copy — see this file's own
+ * header comment. Exported for direct table-driven testing; `gmbErrorMessage` is the only real caller. */
+export function mapGmbServiceValidationMessage(raw: string): string {
+  const standalone = STANDALONE_MESSAGES[raw];
+  if (standalone) return standalone;
+
+  for (const [prefix, reasons] of REASON_PREFIXES) {
+    if (raw.startsWith(prefix) && raw.endsWith(")")) {
+      const reason = raw.slice(prefix.length, -1);
+      const copy = reasons[reason];
+      if (copy) return copy;
+    }
+  }
+  return GENERIC_VALIDATION_MESSAGE;
+}
+
+/**
  * Owner-facing copy for a failed `/gmb/*` call (contract §16 "Loading / empty / error UX
  * contract" + §3 "Forbidden responses"). Never renders a raw provider/Google payload.
  *
@@ -26,8 +133,13 @@ export function gmbErrorMessage(error: unknown): string {
       return "We couldn't find that. It may have been removed, or it belongs to a different account.";
     case 409:
       return error.message || "This can't be done right now — the request conflicts with the current state.";
-    case 422:
-      return error.errors[0]?.message ?? "Some details weren't accepted. Please review and try again.";
+    case 422: {
+      const detail = error.errors[0];
+      if (!detail) return GENERIC_VALIDATION_MESSAGE;
+      // FastAPI-level (has `field`, contract §6): already field-specific, readable Pydantic prose —
+      // left exactly as before. Only a service-level entry (no `field`) goes through the reason mapper.
+      return detail.field ? detail.message : mapGmbServiceValidationMessage(detail.message);
+    }
     case 429:
       // No `Retry-After` is ever sent (contract §17) — never compute a retry delay from the
       // response. A caller may show a fixed client-side cooldown, but must never auto-resend.

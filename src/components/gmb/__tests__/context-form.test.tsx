@@ -349,16 +349,17 @@ describe("ContextForm — errors", () => {
     expect(saveBtn()).toBeEnabled();
   });
 
-  it("422 service-level ({code: VALIDATION_ERROR}) → banner with the message", async () => {
+  it("422 service-level ({code: VALIDATION_ERROR}) → banner with safe generic copy (GMB-HARDEN-2B: context has no real service-level validation path — every real Business Context 422 is field-level, BE-1 — so an unrecognized service-level message here is never shown raw)", async () => {
     serveContext(makeContext());
     servePut(() =>
-      HttpResponse.json(errorEnvelope("Invalid context", [{ code: "VALIDATION_ERROR", message: "Escalation contact is invalid" }]), {
+      HttpResponse.json(errorEnvelope("Invalid context", [{ code: "VALIDATION_ERROR", message: "some_new_backend_reason" }]), {
         status: 422,
       }),
     );
     renderWithClient(<ContextForm locationId="loc-1" />);
     await editAndSave();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Escalation contact is invalid");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some details weren't accepted. Please review and try again.");
+    expect(screen.queryByText(/some_new_backend_reason/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^category/i)).toHaveValue("Bakery");
   });
 

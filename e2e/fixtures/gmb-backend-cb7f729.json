@@ -1,0 +1,504 @@
+{
+  "_source": "backend commit cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2 (gmb - harden business context contract; parent 21406ed)",
+  "_provenance": "CODE-DERIVED. These fixtures were written by reading the gmb-service and shared-lib CODE at that commit (files named in each `derivedFrom`). They were NOT captured from a running backend, and nothing here should be described as a live capture. GMB-HARDEN-3 (a real-backend harness) is where live captures belong.",
+  "_placeholders": {
+    "<datetime>": "any ISO-8601 timestamp string",
+    "<request-id>": "any non-empty string (the real value is a per-request UUID)",
+    "<any-string>": "any string"
+  },
+  "_dsl": {
+    "before": "requests answered by the model first, to build state exactly the way a client would",
+    "seed": "state that has no HTTP entry point in the tests (a post already in a given workflow state, a review)",
+    "queue": "test-only publish outcomes (production has no such hook)",
+    "inject": "an injected HTTP failure (429 / 500) for the NEXT matching request",
+    "noAuth": "send the request without a bearer token",
+    "match": "'exact' compares the whole response; 'subset' compares only the listed keys of `data`",
+    "$repeat": "[text, n] expands to text repeated n times"
+  },
+  "fixtures": [
+    {
+      "id": "disconnect-success-data-null",
+      "kind": "success + data:null",
+      "derivedFrom": ["gmb-service/app/api/v1/oauth.py::disconnect", "shared-lib/sendlo_shared/responses::success_response"],
+      "request": { "method": "POST", "path": "/gmb/accounts/acc-1/disconnect" },
+      "status": 200,
+      "response": { "success": true, "message": "Google account disconnected", "data": null, "errors": [], "metadata": null }
+    },
+    {
+      "id": "sync-queued-data-null",
+      "kind": "success + data:null",
+      "derivedFrom": ["gmb-service/app/api/v1/reviews.py::request_sync", "gmb-service/app/repositories/gmb_location_repository.py::mark_due_now"],
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 200,
+      "response": { "success": true, "message": "Review sync queued", "data": null, "errors": [], "metadata": null }
+    },
+    {
+      "id": "context-get-none-is-data-null",
+      "kind": "success + data:null",
+      "derivedFrom": ["gmb-service/app/api/v1/business_context.py::get_context"],
+      "request": { "method": "GET", "path": "/gmb/locations/loc-1/context" },
+      "status": 200,
+      "response": { "success": true, "message": "Success", "data": null, "errors": [], "metadata": null }
+    },
+    {
+      "id": "context-put-language-null-resets-to-en",
+      "kind": "success (Business Context, cb7f729)",
+      "derivedFrom": ["gmb-service/app/repositories/business_context_repository.py::upsert", "gmb-service/app/schemas/business_context.py"],
+      "before": [{ "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "language": "hi", "business_name": "Acme" } }],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "language": null } },
+      "status": 200,
+      "response": {
+        "success": true,
+        "message": "Business context saved",
+        "data": {
+          "gmb_location_id": "loc-1",
+          "business_name": "Acme",
+          "category": null,
+          "description": null,
+          "brand_tone": null,
+          "language": "en",
+          "brand_instructions": null,
+          "forbidden_topics": null,
+          "preferred_phrases": null,
+          "sign_off": null,
+          "escalation_contact": null,
+          "created_by_admin_id": null,
+          "updated_at": "<datetime>"
+        },
+        "errors": [],
+        "metadata": null
+      }
+    },
+    {
+      "id": "context-put-other-null-still-clears",
+      "kind": "success (Business Context, cb7f729)",
+      "derivedFrom": ["gmb-service/app/api/v1/business_context.py::upsert_context (exclude_unset)"],
+      "before": [{ "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "business_name": "Acme", "sign_off": "bye", "forbidden_topics": ["a"] } }],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "business_name": null, "forbidden_topics": null } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Business context saved", "data": { "business_name": null, "forbidden_topics": null, "sign_off": "bye", "language": "en" }, "errors": [], "metadata": null }
+    },
+    {
+      "id": "context-put-max-lengths-accepted",
+      "kind": "success (Business Context, cb7f729)",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py (255 / 16 / 255-per-element)"],
+      "request": {
+        "method": "PUT",
+        "path": "/gmb/locations/loc-1/context",
+        "body": {
+          "business_name": { "$repeat": ["x", 255] },
+          "category": { "$repeat": ["x", 255] },
+          "brand_tone": { "$repeat": ["x", 255] },
+          "sign_off": { "$repeat": ["x", 255] },
+          "escalation_contact": { "$repeat": ["x", 255] },
+          "language": { "$repeat": ["x", 16] },
+          "forbidden_topics": [{ "$repeat": ["y", 255] }],
+          "preferred_phrases": [{ "$repeat": ["z", 255] }],
+          "description": { "$repeat": ["d", 5000] },
+          "brand_instructions": { "$repeat": ["b", 5000] }
+        }
+      },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Business context saved", "data": { "language": { "$repeat": ["x", 16] } }, "errors": [], "metadata": null }
+    },
+    {
+      "id": "context-put-overlong-text-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py", "shared-lib/sendlo_shared/exceptions/handlers.py::handle_validation_error"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "business_name": { "$repeat": ["x", 256] } } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.business_name", "message": "String should have at most 255 characters", "type": "string_too_long" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "context-put-language-17-chars-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py (language max 16)"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "language": { "$repeat": ["x", 17] } } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.language", "message": "String should have at most 16 characters", "type": "string_too_long" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "context-put-overlong-list-element-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py (list[ShortText])"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "forbidden_topics": ["ok", { "$repeat": ["x", 256] }] } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.forbidden_topics.1", "message": "String should have at most 255 characters", "type": "string_too_long" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "context-put-extra-key-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py (extra=forbid)"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/context", "body": { "unknown_key": "x" } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.unknown_key", "message": "Extra inputs are not permitted", "type": "extra_forbidden" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "automation-min-greater-than-max-422-service",
+      "kind": "422 service-level",
+      "derivedFrom": ["gmb-service/app/services/automation_settings_service.py::update", "shared-lib/sendlo_shared/exceptions/handlers.py::handle_app_exception"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/automation", "body": { "status": "AUTOMATION_ENABLED", "auto_reply_min_rating": 5, "auto_reply_max_rating": 3 } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "auto_reply_min_rating must be <= auto_reply_max_rating",
+        "data": null,
+        "errors": [{ "code": "VALIDATION_ERROR", "message": "auto_reply_min_rating must be <= auto_reply_max_rating" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "automation-bad-status-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/automation_settings.py (AutomationStatus enum)"],
+      "request": { "method": "PUT", "path": "/gmb/locations/loc-1/automation", "body": { "status": "PAUSED", "auto_reply_min_rating": 1, "auto_reply_max_rating": 5 } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.status", "message": "Input should be 'AUTOMATION_ENABLED' or 'AUTOMATION_DISABLED'", "type": "enum" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-put-body-too-short-422-service",
+      "kind": "422 service-level",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::edit", "gmb-service/app/services/ai/post_validation.py::_validate_basic_shape"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1" }] },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "title": null, "body": "too short", "cta_text": null, "cta_action_type": null, "cta_url": null } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Invalid post body (too_short)",
+        "data": null,
+        "errors": [{ "code": "VALIDATION_ERROR", "message": "Invalid post body (too_short)" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-put-multiline-body-accepted",
+      "kind": "success (backend validator is LOOSER than the frontend's)",
+      "derivedFrom": ["gmb-service/app/services/ai/post_validation.py::_validate_basic_shape (ord<9 or 13<ord<32)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1" }] },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "title": null, "body": "Line one of the post.\nLine two,\twith a tab.\r\nAnd a CRLF.", "cta_text": null, "cta_action_type": null, "cta_url": null } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "workflow_status": "EDITED", "edited_body": "Line one of the post.\nLine two,\twith a tab.\r\nAnd a CRLF." }, "errors": [], "metadata": null }
+    },
+    {
+      "id": "post-put-control-char-422-service",
+      "kind": "422 service-level",
+      "derivedFrom": ["gmb-service/app/services/ai/post_validation.py::_validate_basic_shape"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1" }] },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "title": null, "body": "Body with a NUL \u0000 in it.", "cta_text": null, "cta_action_type": null, "cta_url": null } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Invalid post body (control_chars)",
+        "data": null,
+        "errors": [{ "code": "VALIDATION_ERROR", "message": "Invalid post body (control_chars)" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-put-omitted-cta-keys-are-accepted-and-clear",
+      "kind": "success (schema defaults omitted keys to null: NO full-replace enforcement)",
+      "derivedFrom": ["gmb-service/app/schemas/post.py::GmbPostEditRequest (title/cta_* default None)", "gmb-service/app/services/gmb_post_publishing_service.py::edit"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1" }] },
+      "before": [{ "method": "PUT", "path": "/gmb/posts/post-1", "body": { "title": "T", "body": "A body that is long enough.", "cta_text": "Order", "cta_action_type": "ORDER", "cta_url": "https://x.example/o" } }],
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "body": "Only the body, everything else omitted." } },
+      "status": 200,
+      "match": "subset",
+      "response": {
+        "success": true,
+        "message": "Success",
+        "data": { "edited_title": null, "edited_cta_text": null, "edited_cta_action_type": null, "edited_cta_url": null, "edited_body": "Only the body, everything else omitted." },
+        "errors": [],
+        "metadata": null
+      }
+    },
+    {
+      "id": "post-put-extra-key-422-fastapi",
+      "kind": "422 FastAPI",
+      "derivedFrom": ["gmb-service/app/schemas/post.py::GmbPostEditRequest (extra=forbid)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1" }] },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "body": "A body that is long enough.", "priority": 1 } },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "Validation failed",
+        "data": null,
+        "errors": [{ "field": "body.priority", "message": "Extra inputs are not permitted", "type": "extra_forbidden" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "reply-edit-extra-key-is-ignored",
+      "kind": "success (GmbReplyEditRequest has NO extra=forbid)",
+      "derivedFrom": ["gmb-service/app/schemas/reply.py::GmbReplyEditRequest"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1 }] },
+      "before": [{ "method": "POST", "path": "/gmb/reviews/rev-1/reply" }],
+      "request": { "method": "PUT", "path": "/gmb/reviews/rev-1/reply", "body": { "reply_text": "Thank you so much!", "ignored": true } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "status": "ready" }, "errors": [], "metadata": null }
+    },
+    {
+      "id": "reply-regenerate-after-approval-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::_reject_if_approved"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1 }] },
+      "before": [
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" }
+      ],
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This reply has already been approved or published. Edit it explicitly before requesting a new AI draft.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This reply has already been approved or published. Edit it explicitly before requesting a new AI draft." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "reply-publish-conflict-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::_mark_conflict"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1 }] },
+      "queue": { "reply": { "rev-1": ["conflict"] } },
+      "before": [
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" }
+      ],
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/publish" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "Google already has a different reply for this review. Edit and re-approve to publish a new one.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "Google already has a different reply for this review. Edit and re-approve to publish a new one." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "reply-publish-from-conflict-is-the-generic-409",
+      "kind": "409 (the doc says otherwise; the code wins)",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::_locked_publishable_draft (CONFLICT is not in _PUBLISHABLE_WORKFLOW_STATES)"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1 }] },
+      "queue": { "reply": { "rev-1": ["conflict"] } },
+      "before": [
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/publish", "expectStatus": 409 }
+      ],
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/publish" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This reply must be approved before it can be published",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This reply must be approved before it can be published" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-publish-unknown-outcome-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::_locked_post"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_UNKNOWN" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/publish" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-approve-from-publish-unknown-is-accepted",
+      "kind": "success (I-3: NO backend state guard on approve)",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_locked_post(allowed_statuses=None))"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_UNKNOWN" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "workflow_status": "APPROVED" }, "errors": [], "metadata": null }
+    },
+    {
+      "id": "review-not-found-404",
+      "kind": "404",
+      "derivedFrom": ["gmb-service/app/services/review_query_service.py::get"],
+      "request": { "method": "GET", "path": "/gmb/reviews/missing" },
+      "status": 404,
+      "response": {
+        "success": false,
+        "message": "Review not found",
+        "data": null,
+        "errors": [{ "code": "NOT_FOUND", "message": "Review not found" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "location-not-found-404",
+      "kind": "404",
+      "derivedFrom": ["gmb-service/app/services/business_context_service.py::get"],
+      "request": { "method": "GET", "path": "/gmb/locations/missing/context" },
+      "status": 404,
+      "response": {
+        "success": false,
+        "message": "Google Business Profile location not found",
+        "data": null,
+        "errors": [{ "code": "NOT_FOUND", "message": "Google Business Profile location not found" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "rate-limited-429",
+      "kind": "429",
+      "derivedFrom": ["shared-lib/sendlo_shared/redis/rate_limit.py (message; no Retry-After)", "gmb-service/app/api/v1/reviews.py::manual_sync_rate_limit (30/60s)"],
+      "inject": { "method": "POST", "path": "/gmb/locations/loc-1/sync", "status": 429 },
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 429,
+      "noRetryAfterHeader": true,
+      "response": {
+        "success": false,
+        "message": "Too many requests. Limit is 30 per 60s.",
+        "data": null,
+        "errors": [{ "code": "RATE_LIMITED", "message": "Too many requests. Limit is 30 per 60s." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "reply-attempt-cap-429",
+      "kind": "429",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::_run_generation (RateLimitException)"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1 }] },
+      "before": [
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" },
+        { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" }
+      ],
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/regenerate" },
+      "status": 429,
+      "response": {
+        "success": false,
+        "message": "You have reached the maximum number of generation attempts for this review",
+        "data": null,
+        "errors": [{ "code": "RATE_LIMITED", "message": "You have reached the maximum number of generation attempts for this review" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "unhandled-500",
+      "kind": "500",
+      "derivedFrom": ["shared-lib/sendlo_shared/exceptions/handlers.py::handle_unhandled_exception"],
+      "inject": { "method": "GET", "path": "/gmb/accounts", "status": 500 },
+      "request": { "method": "GET", "path": "/gmb/accounts" },
+      "status": 500,
+      "response": { "success": false, "message": "An unexpected error occurred", "data": null, "errors": [], "metadata": null }
+    },
+    {
+      "id": "missing-bearer-401",
+      "kind": "401",
+      "derivedFrom": ["shared-lib/sendlo_shared/security/dependencies.py (UnauthorizedException: Missing bearer token)"],
+      "noAuth": true,
+      "request": { "method": "GET", "path": "/gmb/accounts" },
+      "status": 401,
+      "response": {
+        "success": false,
+        "message": "Missing bearer token",
+        "data": null,
+        "errors": [{ "code": "UNAUTHORIZED", "message": "Missing bearer token" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "unknown-route-404-starlette",
+      "kind": "404 (Starlette handler: no errors[])",
+      "derivedFrom": ["shared-lib/sendlo_shared/exceptions/handlers.py::handle_http_exception"],
+      "request": { "method": "GET", "path": "/gmb/no-such-route" },
+      "status": 404,
+      "response": { "success": false, "message": "Not Found", "data": null, "errors": [], "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null } },
+      "recordsViolation": "unknown_gmb_route"
+    },
+    {
+      "id": "review-media-fields-gmb-9a",
+      "kind": "success (GMB-9A additive fields)",
+      "derivedFrom": ["gmb-service/app/schemas/review.py::GmbReviewResponse, GmbReviewMediaItem"],
+      "seed": {
+        "reviews": [
+          {
+            "location": "loc-1",
+            "count": 1,
+            "over": {
+              "reviewer_profile_photo_url": "https://lh3.googleusercontent.com/a/photo=s64",
+              "media": [
+                { "type": "IMAGE", "thumbnail_url": "https://lh3.googleusercontent.com/m/1=w200", "video_url": null, "label": null },
+                { "type": "VIDEO", "thumbnail_url": "https://lh3.googleusercontent.com/m/2=w200", "video_url": "https://lh3.googleusercontent.com/m/2.mp4", "label": "Latte art" }
+              ]
+            }
+          }
+        ]
+      },
+      "request": { "method": "GET", "path": "/gmb/reviews/rev-1" },
+      "status": 200,
+      "match": "subset",
+      "response": {
+        "success": true,
+        "message": "Success",
+        "data": {
+          "reviewer_profile_photo_url": "https://lh3.googleusercontent.com/a/photo=s64",
+          "media": [
+            { "type": "IMAGE", "thumbnail_url": "https://lh3.googleusercontent.com/m/1=w200", "video_url": null, "label": null },
+            { "type": "VIDEO", "thumbnail_url": "https://lh3.googleusercontent.com/m/2=w200", "video_url": "https://lh3.googleusercontent.com/m/2.mp4", "label": "Latte art" }
+          ]
+        },
+        "errors": [],
+        "metadata": null
+      }
+    },
+    {
+      "id": "review-anonymous-reviewer-photo-is-hidden",
+      "kind": "success (GMB-9A: anonymous → photo null)",
+      "derivedFrom": ["gmb-service/app/schemas/review.py::GmbReviewResponse._hide_anonymous_reviewer_photo"],
+      "seed": { "reviews": [{ "location": "loc-1", "count": 1, "over": { "reviewer_anonymous": true, "reviewer_profile_photo_url": "https://lh3.googleusercontent.com/a/should-not-leak=s64" } }] },
+      "request": { "method": "GET", "path": "/gmb/reviews/rev-1" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "reviewer_anonymous": true, "reviewer_profile_photo_url": null, "media": [] }, "errors": [], "metadata": null }
+    }
+  ]
+}

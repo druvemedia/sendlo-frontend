@@ -474,14 +474,18 @@ describe("PostEditor — server errors keep the owner's work", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-  it("422 service-level → banner with the message; work preserved", async () => {
+  it("422 service-level → banner with owner-facing copy, never the raw reason token; work preserved (GMB-HARDEN-2B: the real backend message is the prefixed form, mapped)", async () => {
     servePut(() =>
-      HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "url_must_be_absent_for_call" }]), { status: 422 }),
+      HttpResponse.json(
+        errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "Invalid structured CTA (url_must_be_absent_for_call)" }]),
+        { status: 422 },
+      ),
     );
     renderEditor();
     fireEvent.change(body(), { target: { value: "My careful new body text." } });
     await userEvent.click(save());
-    expect(await screen.findByRole("alert")).toHaveTextContent("url_must_be_absent_for_call");
+    expect(await screen.findByRole("alert")).toHaveTextContent("A Call button can't have a link — remove it and try again.");
+    expect(screen.queryByText(/url_must_be_absent_for_call/i)).not.toBeInTheDocument();
     expect(body()).toHaveValue("My careful new body text.");
   });
 

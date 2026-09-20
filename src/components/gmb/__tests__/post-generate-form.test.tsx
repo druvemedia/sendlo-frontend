@@ -130,12 +130,12 @@ describe("PostGenerateForm", () => {
     expect(seen.calls).toBe(1);
   });
 
-  it("422 (field-level) shows on the field; 422 (service-level) as a banner; 429 as rate-limit copy — none auto-retried", async () => {
+  it("422 (field-level) shows on the field; 422 (service-level) as a banner with owner-facing copy; 429 as rate-limit copy — none auto-retried (GMB-HARDEN-2B: the real backend message, mapped)", async () => {
     let n = 0;
     serve(() => {
       n++;
       if (n === 1) return HttpResponse.json(errorEnvelope("Validation error", [{ field: "body.topic", message: "Topic is not allowed", type: "x" }]), { status: 422 });
-      if (n === 2) return HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "offer_details is required for OFFER posts" }]), { status: 422 });
+      if (n === 2) return HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "offer_details is required when post_type is OFFER" }]), { status: 422 });
       return HttpResponse.json(errorEnvelope("Too many requests", [{ code: "RATE_LIMITED", message: "x" }]), { status: 429 });
     });
     render();
@@ -143,7 +143,7 @@ describe("PostGenerateForm", () => {
     await userEvent.click(submit());
     expect(await screen.findByText("Topic is not allowed")).toBeInTheDocument();
     await userEvent.click(submit());
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("offer_details is required for OFFER posts"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Describe the offer so the AI has something to work with."));
     await userEvent.click(submit());
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/wait a moment/i));
     await new Promise((r) => setTimeout(r, 120));

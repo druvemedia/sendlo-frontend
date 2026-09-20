@@ -379,16 +379,19 @@ describe("AutomationForm — errors", () => {
     expect(await screen.findByText("Unknown status")).toBeInTheDocument();
   });
 
-  it("422 service-level → banner with the message", async () => {
+  it("422 service-level → banner with owner-facing copy (GMB-HARDEN-2B: the real backend message, mapped)", async () => {
     serveSettings(makeAutomation());
     servePut(() =>
-      HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "Rating range is invalid" }]), {
-        status: 422,
-      }),
+      HttpResponse.json(
+        errorEnvelope("Invalid", [
+          { code: "VALIDATION_ERROR", message: "auto_reply_min_rating must be <= auto_reply_max_rating" },
+        ]),
+        { status: 422 },
+      ),
     );
     renderWithClient(<AutomationForm locationId="loc-1" />);
     await editAndSave();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Rating range is invalid");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The minimum rating can't be higher than the maximum rating.");
   });
 
   it("404 on save → not-found copy, never a permission message; not retried", async () => {

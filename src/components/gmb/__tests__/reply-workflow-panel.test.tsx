@@ -311,7 +311,7 @@ describe("Edit", () => {
     expect(screen.getByLabelText(/reply text/i)).toHaveValue("Precious words");
   });
 
-  it("422 field-level → inline on the text box; 422 service-level → banner; text preserved either way", async () => {
+  it("422 field-level → inline on the text box; 422 service-level → banner with owner-facing copy, never the raw reason; text preserved either way (GMB-HARDEN-2B: the real backend service-level message is 'Invalid reply text (too_short)', mapped)", async () => {
     serveReply(replyStatus(reply("GENERATED")));
     let n = 0;
     server.use(
@@ -319,7 +319,7 @@ describe("Edit", () => {
         n++;
         return n === 1
           ? HttpResponse.json(errorEnvelope("Validation error", [{ field: "body.reply_text", message: "Reply contains invalid characters", type: "value_error" }]), { status: 422 })
-          : HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "Reply must be at least 5 characters" }]), { status: 422 });
+          : HttpResponse.json(errorEnvelope("Invalid", [{ code: "VALIDATION_ERROR", message: "Invalid reply text (too_short)" }]), { status: 422 });
       }),
     );
     renderWithClient(<ReplyWorkflowPanel review={makeReview()} />);
@@ -331,7 +331,8 @@ describe("Edit", () => {
     expect(await screen.findByText("Reply contains invalid characters")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Save edit" }));
-    await waitFor(() => expect(screen.getByText("Reply must be at least 5 characters")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Write at least 5 characters.")).toBeInTheDocument());
+    expect(screen.queryByText(/too_short/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/reply text/i)).toHaveValue("Hi!!");
   });
 
