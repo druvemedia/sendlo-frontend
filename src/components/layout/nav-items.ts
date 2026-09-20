@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { Home, Camera, CreditCard, Settings, BarChart3, Star } from "lucide-react";
+import { Home, Camera, CreditCard, Settings, BarChart3, Star, MapPin } from "lucide-react";
 // Planned nav items are commented out below (not built yet) — uncomment the icon(s) you need here
 // alongside their entry in NAV_GROUPS when ready to build:
 // import { Inbox, Users, MessageCircle, Zap, Megaphone, UsersRound, LayoutGrid, HelpCircle } from "lucide-react";
@@ -34,6 +34,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // { label: "Inbox", href: "/inbox", icon: Inbox, enabled: false },
       // { label: "WhatsApp", href: "/whatsapp", icon: MessageCircle, enabled: false },
       { label: "Reviews", href: "/reviews", icon: Star, enabled: true },
+      { label: "Google Business", href: "/gmb", icon: MapPin, enabled: true },
     ],
   },
   // {
@@ -57,7 +58,7 @@ export const NAV_GROUPS: NavGroup[] = [
 
 /** Routes that render their own full-height left workspace nav (ChannelWorkspaceLayout) — the app
  * sidebar collapses to an icon rail on these so the two navs don't compete for width. */
-const WORKSPACE_ROUTE_PREFIXES = ["/instagram", "/whatsapp", "/reviews"];
+const WORKSPACE_ROUTE_PREFIXES = ["/instagram", "/whatsapp", "/reviews", "/gmb"];
 
 export function isWorkspaceRoute(pathname: string | null): boolean {
   if (!pathname) return false;

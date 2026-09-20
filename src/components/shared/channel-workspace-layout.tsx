@@ -29,13 +29,16 @@ interface ChannelWorkspaceLayoutProps {
    * the nav horizontal at every breakpoint and drops the side rail — a better fit for a channel with
    * few, flat sections than a 172px rail built for six-plus items. */
   navStyle?: "sidebar" | "tabs";
+  /** Optional accessible name for the section nav, so it is distinguishable from the app sidebar's own
+   * `<nav>` landmark. Omitted by callers that haven't opted in — their markup is unchanged. */
+  navLabel?: string;
 }
 
 /**
  * Generic workspace shell reused by every connected channel (Instagram today, WhatsApp/Google
  * Reviews later): a persistent header + pills row, a section nav, and a fade+slide section switcher.
  */
-export function ChannelWorkspaceLayout({ crumb, header, pills, sections, defaultSectionId, onSectionChange, navStyle = "sidebar" }: ChannelWorkspaceLayoutProps) {
+export function ChannelWorkspaceLayout({ crumb, header, pills, sections, defaultSectionId, onSectionChange, navStyle = "sidebar", navLabel }: ChannelWorkspaceLayoutProps) {
   const [activeId, setActiveId] = useState(defaultSectionId ?? sections[0]?.id);
   const active = sections.find((s) => s.id === activeId) ?? sections[0];
 
@@ -56,6 +59,7 @@ export function ChannelWorkspaceLayout({ crumb, header, pills, sections, default
 
       <div className={cn("mt-4", tabs ? "flex flex-col gap-5" : "grid gap-5 lg:grid-cols-[172px_1fr]")}>
         <nav
+          aria-label={navLabel}
           className={cn(
             "flex gap-1.5 overflow-x-auto pb-1",
             tabs

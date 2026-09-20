@@ -1,0 +1,1164 @@
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { GmbOwnerMock, type GmbMockOptions } from "./gmbOwnerMock";
+
+/**
+ * GMB owner E2E. Every test runs against the deterministic in-memory `GmbOwnerMock` (page.route) — there is
+ * no real Google, no real backend, and no network beyond the built Next app itself.
+ */
+
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+// Same allow-list the reviews suite uses: the #0092FE primary fails AA for small text (pre-existing design-
+// token debt). Everything else must be clean, so a NEW accessibility regression still fails the gate.
+const PRE_EXISTING_RULE_IDS = new Set(["color-contrast"]);
+
+async function axeClean(page: Page, context: string) {
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const unexpected = results.violations.filter((v) => !PRE_EXISTING_RULE_IDS.has(v.id));
+  expect(unexpected, `${context}: ${unexpected.map((v) => `${v.id} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")})`).join(", ")}`).toEqual([]);
+}
+
+interface Session {
+  mock: GmbOwnerMock;
+  errors: string[];
+}
+
+/** Installs the mock, records uncaught page errors, and flags any browser request to the backend's oauth callback. */
+async function start(page: Page, opts: GmbMockOptions = {}): Promise<Session> {
+  const mock = new GmbOwnerMock(opts);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("request", (r) => {
+    if (/\/api\/v1\/gmb\/oauth\/callback/.test(r.url())) errors.push(`frontend requested the oauth callback: ${r.url()}`);
+  });
+  await mock.install(page);
+  return { mock, errors };
+}
+
+const WS = "/gmb?account=acc-1";
+const LOC = (loc: string, section = "locations") => `/gmb?account=acc-1&section=${section}&location=${loc}`;
+const REVIEW = (loc: string, review: string) => `${LOC(loc, "reviews")}&review=${review}`;
+const POST = (loc: string, post: string) => `${LOC(loc, "posts")}&post=${post}`;
+
+const btn = (page: Page, name: string | RegExp, exact = false) => page.getByRole("button", { name, exact });
+/** Alerts that actually say something — Next's own (empty) route announcer is also `role="alert"`. */
+const alerts = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
+
+/* ==================================================================== A. route guard */
+
+test.describe("GMB routes — protected", () => {
+  for (const path of ["/gmb", "/gmb?account=acc-1&section=reviews", "/gmb/accounts/acc-1/locations/loc-1", "/gmb/accounts/acc-1/locations/loc-1/reviews/rev-1", "/gmb/accounts/acc-1/locations/loc-1/posts/post-1"]) {
+    test(`unauthenticated ${path} follows the existing auth behaviour → /login`, async ({ page }) => {
+      const res = await page.goto(path);
+      expect(res?.status()).toBeLessThan(400);
+      await page.waitForURL(/\/login/);
+    });
+  }
+
+  test("the OAuth callback landing page is public (no login redirect)", async ({ page }) => {
+    await page.goto("/gmb/callback?gmb=failed&reason=denied");
+    await expect(page.getByRole("heading", { name: /connection failed/i })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/gmb/callback");
+  });
+});
+
+/* ========================================================================= B. OAuth */
+
+test.describe("OAuth connect + callback", () => {
+  test.slow();
+
+  test("empty state → Connect Google → mocked authorization URL → callback success → dashboard; the backend callback is never fetched", async ({ page }) => {
+    const { mock, errors } = await start(page, { noAccounts: true });
+    await page.goto("/gmb");
+    await expect(page.getByText("Connect your Google Business Profile")).toBeVisible();
+
+    await btn(page, /connect google/i).click();
+    await page.waitForURL(/\/gmb\/callback\?gmb=connected/);
+    await expect(page.getByRole("heading", { name: /google account connected/i })).toBeVisible();
+    await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
+
+    expect(mock.count(/^POST \/gmb\/oauth\/connect$/)).toBe(1);
+    expect(JSON.parse(mock.requests(/oauth\/connect/)[0].raw)).toEqual({ platform: "web" });
+    expect(mock.callbackHits).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("a connected account then appears in the workspace", async ({ page }) => {
+    const { mock } = await start(page, { noAccounts: true });
+    await page.goto("/gmb");
+    await btn(page, /connect google/i).click();
+    await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
+    await page.goto("/gmb");
+    await expect(page.getByText("second@acme.example").first()).toBeVisible();
+    expect(mock.callbackHits).toBe(0);
+  });
+
+  const REASONS: Array<[string, RegExp]> = [
+    ["denied", /cancelled the google connection/i],
+    ["oauth_error", /unexpected error/i],
+    ["invalid_state", /expired or was already used/i],
+    ["gmb_already_connected", /already connected to another sendlo account/i],
+    ["token_exchange_failed", /couldn.t be reached to finish connecting/i],
+  ];
+  for (const [reason, copy] of REASONS) {
+    test(`callback failure: ${reason}`, async ({ page }) => {
+      const { mock } = await start(page);
+      await page.goto(`/gmb/callback?gmb=failed&reason=${reason}`);
+      await expect(page.getByRole("heading", { name: /connection failed/i })).toBeVisible();
+      await expect(page.getByText(copy)).toBeVisible();
+      expect(mock.log).toEqual([]); // the page interprets the URL itself — no GMB request at all
+    });
+  }
+
+  test("an unknown reason gets safe fallback copy and is never echoed", async ({ page }) => {
+    await start(page);
+    await page.goto("/gmb/callback?gmb=failed&reason=%3Cimg%20src%3Dx%3E&code=SECRET&access_token=SECRET");
+    await expect(page.getByText(/we couldn.t complete the connection/i)).toBeVisible();
+    const html = await page.content();
+    expect(html).not.toContain("SECRET");
+    expect(html).not.toContain("<img src=x>");
+  });
+
+  test("Try again restarts the flow through POST /gmb/oauth/connect (and lands on the mocked failure again)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.connectOutcome = { gmb: "failed", reason: "denied" };
+    await page.goto("/gmb/callback?gmb=failed&reason=invalid_state");
+    await btn(page, /try connecting again/i).click();
+    await page.waitForURL(/reason=denied/);
+    await expect(page.getByText(/cancelled the google connection/i)).toBeVisible();
+    expect(mock.count(/^POST \/gmb\/oauth\/connect$/)).toBe(1);
+    expect(mock.callbackHits).toBe(0);
+  });
+});
+
+/* ====================================================================== C. locations */
+
+test.describe("locations", () => {
+  test.slow();
+
+  test("account + discovered locations, tri-state verification, unknown business status, expired location", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    await page.goto(WS);
+    await expect(page.getByText("owner@acme.example").first()).toBeVisible();
+    await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible();
+
+    const row = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+    await expect(row("Acme Coffee").getByText("Verified", { exact: true })).toBeVisible();
+    // is_verified null and false both read "Not verified" — null is never shown as verified or pending
+    await expect(row("Acme Bakery").getByText("Not verified")).toBeVisible();
+    await expect(row("Acme Bakery").getByText("Verified", { exact: true })).toHaveCount(0);
+    await expect(row("Acme Roasters").getByText("Not verified")).toBeVisible();
+    // an open Google enum value the app has never seen is shown as-is
+    await expect(row("Acme Bakery")).toContainText("TEMPORARILY_RELOCATED");
+    // an EXPIRED location is not a blank card
+    await expect(row("Location profile expired")).toContainText(/profile data needs refreshing/i);
+    await expect(row("Location profile expired").getByText("Enabled", { exact: true })).toBeVisible();
+
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("discovery runs once and thereafter ONLY on an explicit Refresh — never on focus, remount or a timer", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(WS);
+    await expect(page.getByText("Acme Coffee").first()).toBeVisible();
+    const discovery = () => mock.count(/GET \/gmb\/accounts\/acc-1\/locations/);
+    expect(discovery()).toBe(1);
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await btn(page, "Connection", true).click();
+    await btn(page, "Locations", true).click();
+    await page.waitForTimeout(2500);
+    expect(discovery()).toBe(1);
+
+    await btn(page, /refresh locations/i).click();
+    await expect.poll(discovery).toBe(2);
+    await page.waitForTimeout(1500);
+    expect(discovery()).toBe(2);
+  });
+
+  test("enable and disable go through the API and never re-run discovery", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(WS);
+    await btn(page, "Enable Acme Coffee").click();
+    await expect(btn(page, "Disable Acme Coffee")).toBeVisible();
+    expect(mock.locations.find((l) => l.id === "loc-1")?.enabled).toBe(true);
+
+    await btn(page, "Disable Acme Coffee").click();
+    await expect(btn(page, "Enable Acme Coffee")).toBeVisible();
+    expect(mock.locations.find((l) => l.id === "loc-1")?.enabled).toBe(false);
+
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/(enable|disable)/)).toBe(2);
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+  });
+
+  test("a rate-limited discovery shows friendly copy, is not retried, and works after a manual Try again", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.failNext("GET", /\/gmb\/accounts\/acc-1\/locations$/, 429, { message: "Too many requests. Limit is 10 per 60s." });
+    await page.goto(WS);
+    const alert = page.getByRole("alert").filter({ hasText: /wait a moment/i });
+    await expect(alert).toBeVisible();
+    await page.waitForTimeout(2000);
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+    await alert.getByRole("button", { name: /try again/i }).click();
+    await expect(page.getByText("Acme Coffee").first()).toBeVisible();
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(2);
+  });
+
+  test("expired location detail: refresh notice, every Google field 'Not available', enabled state kept, Sendlo settings still there", async ({ page }) => {
+    await start(page);
+    await page.goto(LOC("loc-4"));
+    await expect(page.getByText("Profile data needs refreshing").first()).toBeVisible();
+    const google = page.getByRole("region", { name: /google profile/i });
+    await expect(google.getByText("Not available").first()).toBeVisible();
+    await expect(google.getByText("Not verified")).toBeVisible();
+    await expect(page.getByRole("region", { name: /in sendlo/i })).toContainText("Expired");
+    await expect(btn(page, "Disable Location profile expired")).toBeVisible(); // enabled stays true
+    await expect(page.getByRole("region", { name: /business context/i })).toBeVisible();
+    await expect(alerts(page)).toHaveCount(0); // never a generic server error
+  });
+
+  test("a stale ?location= resolves to a not-found state, not a crash", async ({ page }) => {
+    const { errors } = await start(page);
+    await page.goto(LOC("loc-gone"));
+    await expect(page.getByText("Location not found")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+/* =============================================================== D. business settings */
+
+test.describe("business context + automation", () => {
+  test.slow();
+
+  test("context: empty load → save → reload shows it; later edits send ONLY changed fields; clearing sends explicit null", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const ctx = page.getByRole("region", { name: /business context/i });
+    await expect(ctx.getByText(/nothing saved for this location yet/i)).toBeVisible();
+    await expect(ctx.getByLabel(/^language/i)).toHaveValue("");
+
+    await ctx.getByLabel(/^business name/i).fill("Acme Coffee Co");
+    await ctx.getByLabel(/^brand tone/i).fill("warm, concise");
+    await ctx.getByLabel(/^forbidden topics/i).fill("politics\npricing");
+    await ctx.getByRole("button", { name: /save business context/i }).click();
+    await expect(ctx.getByText(/business context saved/i)).toBeVisible();
+    const first = JSON.parse(mock.requests(/PUT \/gmb\/locations\/loc-1\/context/)[0].raw);
+    expect(first).toEqual({ business_name: "Acme Coffee Co", brand_tone: "warm, concise", forbidden_topics: ["politics", "pricing"] });
+
+    await page.reload();
+    await expect(page.getByRole("region", { name: /business context/i }).getByLabel(/^business name/i)).toHaveValue("Acme Coffee Co");
+    await expect(page.getByRole("region", { name: /business context/i }).getByLabel(/^language/i)).toHaveValue("en"); // server default is authoritative
+
+    const ctx2 = page.getByRole("region", { name: /business context/i });
+    await ctx2.getByLabel(/^category/i).fill("Coffee shop");
+    await ctx2.getByLabel(/^brand tone/i).fill("");
+    await ctx2.getByRole("button", { name: /save business context/i }).click();
+    await expect(ctx2.getByText(/business context saved/i)).toBeVisible();
+    const second = JSON.parse(mock.requests(/PUT \/gmb\/locations\/loc-1\/context/)[1].raw);
+    expect(second).toEqual({ category: "Coffee shop", brand_tone: null }); // changed only; the clear is an explicit null
+  });
+
+  test("context: a save with nothing changed cannot be sent", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const ctx = page.getByRole("region", { name: /business context/i });
+    await expect(ctx.getByRole("button", { name: /save business context/i })).toBeDisabled();
+    expect(mock.count(/PUT \/gmb\/locations\/loc-1\/context/)).toBe(0);
+  });
+
+  test("automation: defaults load, an edit sends the COMPLETE object, and saving the defaults asks for confirmation first", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const auto = page.getByRole("region", { name: /review reply automation/i });
+    await expect(auto.getByLabel(/^minimum rating/i)).toHaveValue("3");
+    await expect(auto.getByLabel(/^maximum rating/i)).toHaveValue("5");
+    await expect(auto.getByRole("checkbox", { name: /automation enabled/i })).toBeChecked();
+
+    await auto.getByLabel(/^minimum rating/i).fill("2");
+    await auto.getByRole("checkbox", { name: /automation enabled/i }).click();
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    await expect(auto.getByText(/automation settings saved/i)).toBeVisible();
+    expect(JSON.parse(mock.requests(/PUT \/gmb\/locations\/loc-1\/automation/)[0].raw)).toEqual({
+      status: "AUTOMATION_DISABLED",
+      auto_reply_min_rating: 2,
+      auto_reply_max_rating: 5,
+    });
+
+    // back to exactly the defaults → confirmation, Cancel sends nothing
+    await auto.getByRole("checkbox", { name: /automation enabled/i }).click();
+    await auto.getByLabel(/^minimum rating/i).fill("3");
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText(/reset to default settings/i);
+    await dialog.getByRole("button", { name: /cancel/i }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(mock.count(/PUT \/gmb\/locations\/loc-1\/automation/)).toBe(1);
+
+    // Confirm sends the complete default object
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: /reset to defaults/i }).click();
+    await expect(auto.getByText(/automation settings saved/i)).toBeVisible();
+    expect(JSON.parse(mock.requests(/PUT \/gmb\/locations\/loc-1\/automation/)[1].raw)).toEqual({
+      status: "AUTOMATION_ENABLED",
+      auto_reply_min_rating: 3,
+      auto_reply_max_rating: 5,
+    });
+  });
+
+  test("automation: an impossible range is stopped client-side; nothing is sent", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const auto = page.getByRole("region", { name: /review reply automation/i });
+    await auto.getByLabel(/^minimum rating/i).fill("5");
+    await auto.getByLabel(/^maximum rating/i).fill("3");
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    await expect(auto.getByText(/maximum rating can.t be lower than the minimum/i)).toBeVisible();
+    expect(mock.count(/PUT \/gmb\/locations\/loc-1\/automation/)).toBe(0);
+  });
+
+  test("the two settings save independently: a failing context save leaves the automation form working", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.failNext("PUT", /\/context$/, 500);
+    await page.goto(LOC("loc-1"));
+    const ctx = page.getByRole("region", { name: /business context/i });
+    const auto = page.getByRole("region", { name: /review reply automation/i });
+    await ctx.getByLabel(/^category/i).fill("Cafe");
+    await ctx.getByRole("button", { name: /save business context/i }).click();
+    await expect(ctx.getByRole("alert")).toContainText(/server had a problem/i);
+    await expect(auto.getByRole("alert")).toHaveCount(0);
+    await auto.getByLabel(/^minimum rating/i).fill("1");
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    await expect(auto.getByText(/automation settings saved/i)).toBeVisible();
+    expect(mock.count(/PUT \/gmb\/locations\/loc-1\/context/)).toBe(1); // the failed save was never retried
+  });
+});
+
+/* ========================================================================== E. reviews */
+
+test.describe("reviews", () => {
+  test.slow();
+
+  test("list, pagination (from metadata.total) and browser back/forward across pages", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 25);
+    await page.goto(LOC("loc-1", "reviews"));
+    const nav = page.getByRole("navigation", { name: /reviews pagination/i });
+    await expect(nav).toContainText("Page 1 of 2 · 25 reviews");
+    await expect(page.getByRole("listitem").filter({ hasText: /Reviewer \d+/ })).toHaveCount(20);
+
+    await nav.getByRole("link", { name: /next/i }).click();
+    await page.waitForURL(/page=2/);
+    await expect(nav).toContainText("Page 2 of 2");
+    await expect(page.getByRole("listitem").filter({ hasText: /Reviewer \d+/ })).toHaveCount(5);
+
+    await page.goBack();
+    await expect(nav).toContainText("Page 1 of 2");
+    await page.goForward();
+    await expect(nav).toContainText("Page 2 of 2");
+    // the list never asks for reply state
+    expect(mock.count(/GET \/gmb\/reviews\/[^/]+\/reply/)).toBe(0);
+  });
+
+  test("empty location → 'No reviews yet'", async ({ page }) => {
+    await start(page);
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("No reviews yet")).toBeVisible();
+  });
+
+  test("sync: 'Sync queued' never claims the reviews are updated; a manual check + finished sync refreshes the list", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 2);
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+    const listGets = () => mock.count(/GET \/gmb\/locations\/loc-1\/reviews/);
+    const discovery = () => mock.count(/GET \/gmb\/accounts\/acc-1\/locations/);
+    expect(listGets()).toBe(1);
+
+    await btn(page, "Sync reviews").click();
+    await expect(page.getByText(/sync queued/i)).toBeVisible();
+    await expect(page.getByText(/aren.t updated yet/i)).toBeVisible();
+    await page.waitForTimeout(2000); // no timers: nothing else happens on its own
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/sync/)).toBe(1);
+    expect(listGets()).toBe(1);
+    expect(discovery()).toBe(1);
+
+    // the sync is still queued: a manual check reports it, and does NOT refetch the list
+    await btn(page, /check sync status/i).click();
+    await expect(page.getByText(/still syncing/i)).toBeVisible();
+    expect(discovery()).toBe(2);
+    expect(listGets()).toBe(1);
+
+    // it completes on the (fake) backend; the next manual check picks it up and refreshes the list
+    mock.finishSync("loc-1", "OK", 3);
+    await btn(page, /check sync status/i).click();
+    await expect(page.getByText("Newly Synced").first()).toBeVisible();
+    await expect(page.getByRole("navigation", { name: /reviews pagination/i })).toContainText("5 reviews");
+    expect(listGets()).toBe(2);
+    expect(discovery()).toBe(3);
+  });
+
+  test("a rate-limited sync shows friendly copy and is not resent", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.failNext("POST", /\/sync$/, 429);
+    await page.goto(LOC("loc-1", "reviews"));
+    await btn(page, "Sync reviews").click();
+    await expect(page.getByRole("alert").filter({ hasText: /wait a moment/i })).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/sync/)).toBe(1);
+    await expect(page.getByText(/sync queued/i)).toHaveCount(0);
+  });
+
+  test("open a review: its text, Google's current reply, and a lazily loaded reply workflow (one reply GET)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1, { comment: "Great service!", google_reply_comment: "Thanks from Google", google_reply_state: "PENDING" });
+    await page.goto(LOC("loc-1", "reviews"));
+    await page.getByRole("link", { name: /reviewer 1/i }).click();
+    await expect(page.getByText("Great service!")).toBeVisible();
+    await expect(page.getByRole("region", { name: /reply currently on google/i })).toContainText("Thanks from Google");
+    await expect(page.getByRole("heading", { name: /your reply/i })).toBeVisible();
+    expect(mock.count(/GET \/gmb\/reviews\/rev-1\/reply/)).toBe(1);
+  });
+
+  test("stale review (deep link): 'no longer available', detail closed, list shown, nothing stored", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 2);
+    await page.goto(REVIEW("loc-1", "rev-gone"));
+    await expect(page.getByRole("status").filter({ hasText: "This review is no longer available." })).toBeVisible();
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+    expect(page.url()).not.toContain("review=");
+    await expect(alerts(page)).toHaveCount(0);
+    expect(mock.count(/GET \/gmb\/reviews\/rev-gone\/reply/)).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("review:lastReviewId") ?? JSON.stringify(Object.keys(localStorage)))).not.toContain("rev-gone");
+  });
+
+  test("a review that expires after the list loaded resolves to 'no longer available' when opened", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 2);
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+    mock.expireReview("rev-1");
+    await page.getByRole("link", { name: /reviewer 1/i }).click();
+    await expect(page.getByRole("status").filter({ hasText: "This review is no longer available." })).toBeVisible();
+    await expect(page.getByText("Reviewer 2")).toBeVisible();
+    await expect(page.getByText("Reviewer 1")).toHaveCount(0); // the refreshed list no longer has it
+  });
+});
+
+/* ========================================================================== F. replies */
+
+test.describe("reply workflow", () => {
+  test.slow();
+
+  async function openReview(page: Page, session: Session, over = {}) {
+    session.mock.seedReviews("loc-1", 1, { reviewer_display_name: "Jane D.", star_rating: 4, comment: "Lovely coffee.", ...over });
+    await page.goto(REVIEW("loc-1", "rev-1"));
+    await expect(page.getByRole("heading", { name: /your reply/i })).toBeVisible();
+  }
+  const publishLike = (page: Page) => page.getByRole("button", { name: /publish|retry|force|overwrite/i });
+
+  test("generate → edit → approve → publish; approve/publish carry no body; Regenerate disappears once approved", async ({ page }) => {
+    const s = await start(page);
+    await openReview(page, s);
+    await expect(page.getByText(/no reply drafted yet/i)).toBeVisible();
+
+    await btn(page, "Generate AI reply").click();
+    await expect(page.getByText("AI draft", { exact: true }).first()).toBeVisible();
+    await expect(btn(page, "Regenerate")).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0); // no Publish for a GENERATED draft
+
+    await btn(page, "Edit reply").click();
+    await page.getByLabel(/reply text/i).fill("Thanks so much, Jane! See you soon.");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText("Thanks so much, Jane! See you soon.")).toBeVisible();
+    await expect(page.getByText("Edited", { exact: true }).first()).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+
+    await btn(page, "Approve reply").click();
+    await expect(page.getByText(/approved — ready to publish/i)).toBeVisible();
+    await expect(btn(page, "Regenerate")).toHaveCount(0);
+    await expect(btn(page, "Approve reply")).toHaveCount(0);
+    await expect(page.getByText(/published to google/i)).toHaveCount(0); // never claims published early
+
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+    await expect(btn(page, "Regenerate")).toHaveCount(0);
+
+    expect(s.mock.requests(/POST \/gmb\/reviews\/rev-1\/reply\/approve/)[0].raw).toBe("");
+    expect(s.mock.requests(/POST \/gmb\/reviews\/rev-1\/reply\/publish/)[0].raw).toBe("");
+    expect(JSON.parse(s.mock.requests(/PUT \/gmb\/reviews\/rev-1\/reply/)[0].raw)).toEqual({ reply_text: "Thanks so much, Jane! See you soon." });
+    expect(s.mock.count(/GET \/gmb\/locations\/loc-1\/reviews/)).toBe(0); // the list is not touched by reply actions
+    expect(s.errors).toEqual([]);
+  });
+
+  test("regenerate is available only before approval", async ({ page }) => {
+    const s = await start(page);
+    await openReview(page, s);
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Regenerate").click();
+    await expect(page.getByText(/draft 2/)).toBeVisible();
+    await btn(page, "Approve reply").click();
+    await expect(page.getByText(/approved — ready to publish/i)).toBeVisible();
+    await expect(btn(page, "Regenerate")).toHaveCount(0);
+    expect(s.mock.count(/POST \/gmb\/reviews\/rev-1\/reply\/regenerate/)).toBe(1);
+  });
+
+  test("PUBLISH_FAILED: neutral message + user-initiated Retry Publish (never automatic), no Regenerate", async ({ page }) => {
+    const s = await start(page);
+    s.mock.queueReplyOutcome("rev-1", "fail", "success");
+    await openReview(page, s);
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Approve reply").click();
+    await btn(page, "Publish to Google").click();
+
+    await expect(btn(page, "Retry Publish")).toBeVisible();
+    await expect(page.getByText(/google did not confirm the reply as submitted/i)).toBeVisible();
+    await expect(page.getByText(/nothing was published|not published/i)).toHaveCount(0);
+    await expect(btn(page, "Regenerate")).toHaveCount(0);
+    await expect(btn(page, "Edit reply")).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(s.mock.count(/POST \/gmb\/reviews\/rev-1\/reply\/publish/)).toBe(1);
+
+    await btn(page, "Retry Publish").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    expect(s.mock.count(/POST \/gmb\/reviews\/rev-1\/reply\/publish/)).toBe(2);
+  });
+
+  test("CONFLICT: explained, Google's reply shown, Edit only; recovery is explicit Edit → Approve → Publish", async ({ page }) => {
+    const s = await start(page);
+    s.mock.queueReplyOutcome("rev-1", "conflict");
+    await openReview(page, s);
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Approve reply").click();
+    await btn(page, "Publish to Google").click();
+
+    await expect(page.getByText(/google already has a different reply for this review/i).first()).toBeVisible();
+    await expect(page.getByText(/won.t overwrite it/i)).toBeVisible();
+    await expect(page.getByText(/edit it, approve it again, then publish/i)).toBeVisible();
+    await expect(page.getByText(/posted directly on Google/).first()).toBeVisible(); // Google's current reply, from the review
+    await expect(publishLike(page)).toHaveCount(0); // no Publish, no Retry, no Force
+    await expect(btn(page, "Approve reply")).toHaveCount(0);
+    await expect(btn(page, "Regenerate")).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    expect(s.mock.count(/POST \/gmb\/reviews\/rev-1\/reply\/publish/)).toBe(1); // nothing retried on its own
+
+    // explicit recovery
+    await btn(page, "Edit reply").click();
+    await btn(page, "Save edit").click(); // even unchanged text is a valid save
+    await expect(btn(page, "Approve reply")).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+    await btn(page, "Approve reply").click();
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    const order = s.mock.log.filter((r) => /\/reply/.test(r.path) && r.method !== "GET").map((r) => `${r.method} ${r.path.split("/reply")[1] || "/"}`);
+    expect(order).toEqual(["POST /", "POST /approve", "POST /publish", "PUT /", "POST /approve", "POST /publish"]);
+  });
+
+  test("a rate-limited publish shows friendly copy, stays publishable, and is not resent", async ({ page }) => {
+    const s = await start(page);
+    s.mock.queueReplyOutcome("rev-1", "ratelimit");
+    await openReview(page, s);
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Approve reply").click();
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByRole("alert").filter({ hasText: /wait a moment/i })).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(s.mock.count(/POST \/gmb\/reviews\/rev-1\/reply\/publish/)).toBe(1);
+    await expect(btn(page, "Publish to Google")).toBeEnabled();
+  });
+
+  test("an invalid edit is explained and the typed text survives", async ({ page }) => {
+    const s = await start(page);
+    await openReview(page, s);
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Edit reply").click();
+    await page.getByLabel(/reply text/i).fill("Hi!!");
+    await btn(page, "Save edit").click();
+    await expect(page.getByRole("alert").filter({ hasText: /at least 5 characters/i })).toBeVisible();
+    await expect(page.getByLabel(/reply text/i)).toHaveValue("Hi!!");
+  });
+});
+
+/* ============================================================================ G. posts */
+
+test.describe("local posts", () => {
+  test.slow();
+
+  const publishLike = (page: Page) => page.getByRole("button", { name: /publish|retry|force|overwrite/i });
+
+  async function generate(page: Page, type: "UPDATE" | "OFFER" | "EVENT", fields: Record<string, string> = {}) {
+    await page.goto(LOC("loc-1", "posts"));
+    await btn(page, /generate post/i).click();
+    await page.getByLabel(/^post type/i).selectOption(type);
+    for (const [label, value] of Object.entries(fields)) await page.getByLabel(new RegExp(`^${label}`, "i")).fill(value);
+    await btn(page, "Generate post").click();
+  }
+
+  test("generate UPDATE → the draft opens; it can be edited, approved and published (no body on approve/publish)", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    await generate(page, "UPDATE", { topic: "New autumn menu", "cta text": "Try it today" });
+    await expect(page.getByText("AI draft", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/New autumn menu — draft/).first()).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+    expect(JSON.parse(mock.requests(/posts\/generate/)[0].raw)).toEqual({ post_type: "UPDATE", topic: "New autumn menu", cta_text: "Try it today" });
+    expect(mock.count(/GET \/gmb\/posts\//)).toBe(0); // the generated draft is opened from cache, not re-fetched
+
+    await btn(page, "Approve post").click();
+    await expect(page.getByText(/approved — ready to publish/i)).toBeVisible();
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+    expect(mock.requests(/POST \/gmb\/posts\/[^/]+\/approve/)[0].raw).toBe("");
+    expect(mock.requests(/POST \/gmb\/posts\/[^/]+\/publish/)[0].raw).toBe("");
+    expect(errors).toEqual([]);
+  });
+
+  test("OFFER needs offer details; EVENT needs event details; neither can ever be published", async ({ page }) => {
+    const { mock } = await start(page);
+    for (const [type, label, detail] of [["OFFER", "offer details", "20% off all pastries"], ["EVENT", "event details", "Latte art night, Friday 7pm"]] as const) {
+      await page.goto(LOC("loc-1", "posts"));
+      await btn(page, /generate post/i).click();
+      await page.getByLabel(/^post type/i).selectOption(type);
+      await expect(page.getByRole("note")).toContainText(/can.t publish them to google yet/i);
+      await btn(page, "Generate post").click(); // empty details → client-side validation, nothing sent
+      await expect(page.getByText(new RegExp(`describe the ${type.toLowerCase()}`, "i"))).toBeVisible();
+      expect(mock.count(/posts\/generate/)).toBe(type === "OFFER" ? 0 : 1);
+      await page.getByLabel(new RegExp(`^${label}`, "i")).fill(detail);
+      await btn(page, "Generate post").click();
+
+      await expect(page.getByRole("note").filter({ hasText: /can.t publish (offer|event) posts to google yet/i })).toBeVisible();
+      await btn(page, "Approve post").click();
+      await expect(page.getByText(/^approved/i).first()).toBeVisible();
+      await expect(publishLike(page)).toHaveCount(0); // not disabled — absent
+      await expect(page.getByText(/ready to publish/i)).toHaveCount(0);
+      await expect(btn(page, "Edit post")).toBeVisible();
+    }
+    expect(mock.count(/POST \/gmb\/posts\/[^/]+\/publish/)).toBe(0);
+  });
+
+  test("OFFER / EVENT posts in every state never show a publish control and never send a publish request", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p-offer", gmb_location_id: "loc-1", post_type: "OFFER", workflow_status: "APPROVED", approved_body: "Offer body text here." });
+    mock.seedPost({ id: "p-event", gmb_location_id: "loc-1", post_type: "EVENT", workflow_status: "PUBLISH_FAILED", publish_error: "Publishing EVENT posts is not currently supported" });
+    for (const id of ["p-offer", "p-event"]) {
+      await page.goto(POST("loc-1", id));
+      await expect(page.getByRole("note")).toContainText(/can.t publish/i);
+      await expect(publishLike(page)).toHaveCount(0);
+      await expect(page.getByText(/retry publish/i)).toHaveCount(0);
+      await expect(btn(page, "Edit post")).toBeVisible();
+    }
+    expect(mock.count(/publish/)).toBe(0);
+  });
+
+  test("list rows come from the list response alone: statuses inline, Google's side separate, no per-post requests", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", title: "Live one", workflow_status: "PUBLISHED", published_at: "2026-09-15T10:00:00+00:00" });
+    mock.seedPost({ id: "p2", gmb_location_id: "loc-1", title: "Unsure one", workflow_status: "PUBLISH_UNKNOWN" });
+    mock.seedPost({ id: "p3", gmb_location_id: "loc-1", title: "Weekend sale", post_type: "OFFER" });
+    await page.goto(LOC("loc-1", "posts"));
+    const row = (t: string) => page.getByRole("listitem").filter({ hasText: t });
+    await expect(row("Live one")).toContainText("On Google: Published on Google");
+    await expect(row("Unsure one")).toContainText("Publish outcome unknown");
+    await expect(row("Unsure one")).toContainText("On Google: Google outcome not confirmed");
+    await expect(row("Weekend sale")).toContainText(/can.t be published from sendlo yet/i);
+    await page.waitForTimeout(800);
+    expect(mock.count(/GET \/gmb\/posts\//)).toBe(0);
+    expect(mock.count(/GET \/gmb\/locations\/loc-1\/posts/)).toBe(1);
+  });
+
+  test("a body-only edit still carries the title, CTA text and structured CTA (full replacement)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p-cta", gmb_location_id: "loc-1", title: "Original title", body: "Original body text for the post.", cta_text: "Order now", workflow_status: "EDITED", edited_title: "Original title", edited_body: "Original body text for the post.", edited_cta_text: "Order now", edited_cta_action_type: "ORDER", edited_cta_url: "https://example.com/order" });
+    await page.goto(POST("loc-1", "p-cta"));
+    await btn(page, "Edit post").click();
+    await expect(page.getByLabel(/^button type/i)).toHaveValue("ORDER");
+    await expect(page.getByLabel(/^button link/i)).toHaveValue("https://example.com/order");
+    await page.getByLabel(/^post text/i).fill("A brand new body, long enough to save.");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText("A brand new body, long enough to save.")).toBeVisible();
+
+    const put = JSON.parse(mock.requests(/PUT \/gmb\/posts\/p-cta/)[0].raw);
+    expect(put).toEqual({
+      title: "Original title",
+      body: "A brand new body, long enough to save.",
+      cta_text: "Order now",
+      cta_action_type: "ORDER",
+      cta_url: "https://example.com/order",
+    });
+    expect(mock.posts.find((p) => p.id === "p-cta")?.edited_cta_action_type).toBe("ORDER"); // the backend still has the CTA
+  });
+
+  test("structured CTA: validation, every link type, CALL/NONE carry no link, and switching clears the stale link", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1" });
+    await page.goto(POST("loc-1", "p1"));
+    await btn(page, "Edit post").click();
+    const type = page.getByLabel(/^button type/i);
+    const link = page.getByLabel(/^button link/i);
+
+    // exactly the six types (+ none) — no GET_OFFER
+    expect(await type.locator("option").evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value))).toEqual(["NONE", "BOOK", "ORDER", "SHOP", "LEARN_MORE", "SIGN_UP", "CALL"]);
+
+    await type.selectOption("BOOK");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText(/enter the link this button should open/i)).toBeVisible();
+    await link.fill("ftp://example.com/book");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText(/must start with http:\/\/ or https:\/\//i)).toBeVisible();
+    expect(mock.count(/PUT \/gmb\/posts\/p1/)).toBe(0);
+
+    // the stale link is cleared in state when moving to a type that carries none
+    await link.fill("https://example.com/book");
+    await type.selectOption("CALL");
+    await expect(link).toHaveCount(0);
+    await type.selectOption("ORDER");
+    await expect(page.getByLabel(/^button link/i)).toHaveValue("");
+    await type.selectOption("CALL");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText(/dials this location.s phone number|uses this location.s phone number/i).first()).toBeVisible();
+    expect(JSON.parse(mock.requests(/PUT \/gmb\/posts\/p1/)[0].raw)).toMatchObject({ cta_action_type: "CALL", cta_url: null });
+
+    // each link type saves with a valid link; NONE clears the CTA with explicit nulls
+    for (const t of ["BOOK", "ORDER", "SHOP", "LEARN_MORE", "SIGN_UP"]) {
+      await btn(page, "Edit post").click();
+      await page.getByLabel(/^button type/i).selectOption(t);
+      await page.getByLabel(/^button link/i).fill(`https://example.com/${t.toLowerCase()}`);
+      await btn(page, "Save edit").click();
+      await expect(page.getByText(new RegExp(`https://example.com/${t.toLowerCase()}`))).toBeVisible();
+    }
+    await btn(page, "Edit post").click();
+    await page.getByLabel(/^button type/i).selectOption("NONE");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText("No button")).toBeVisible();
+    const puts = mock.requests(/PUT \/gmb\/posts\/p1/).map((r) => JSON.parse(r.raw));
+    expect(puts.at(-1)).toMatchObject({ cta_action_type: null, cta_url: null });
+    for (const body of puts) expect(Object.keys(body).sort()).toEqual(["body", "cta_action_type", "cta_text", "cta_url", "title"]);
+  });
+
+  test("PUBLISH_FAILED: neutral wording and a user-initiated Retry (UPDATE only)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.queuePostOutcome("p1", "fail", "success");
+    await page.goto(POST("loc-1", "p1"));
+    await btn(page, "Publish to Google").click();
+    await expect(btn(page, "Retry Publish")).toBeVisible();
+    await expect(page.getByText(/google did not confirm the post as submitted/i)).toBeVisible();
+    await expect(page.getByText(/nothing was published|no post was created|not published/i)).toHaveCount(0);
+    await expect(page.getByText(/couldn.t confirm whether this post was created/i)).toHaveCount(0); // not UNKNOWN
+    await page.waitForTimeout(1500);
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(1);
+    await btn(page, "Retry Publish").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(2);
+  });
+
+  test("PUBLISH_UNKNOWN: strong warning, Edit only, nothing automatic; recovery is explicit Edit → Save → Approve → Publish", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.queuePostOutcome("p1", "unknown", "success");
+    await page.goto(POST("loc-1", "p1"));
+    await btn(page, "Publish to Google").click();
+
+    const warning = page.getByRole("alert").filter({ hasText: /couldn.t confirm whether this post was created on google/i });
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText(/google may already have created this post/i);
+    await expect(warning).toContainText(/check google business profile directly before editing and republishing/i);
+    await expect(warning).toContainText(/does not fix or remove any post that may already exist/i);
+    await expect(publishLike(page)).toHaveCount(0);
+    await expect(btn(page, "Approve post")).toHaveCount(0);
+    // Edit is the ONLY workflow control on the page
+    await expect(page.getByRole("button", { name: /^(edit post|approve post|publish to google|retry publish)$/i })).toHaveCount(1);
+    await expect(btn(page, "Edit post")).toBeVisible();
+
+    await page.waitForTimeout(2000); // no reconciliation, no retry — however long it sits
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(1);
+    expect(mock.requests(/(PUT|POST) \/gmb\/posts\/p1(\/approve)?$/).length).toBe(0);
+    expect(mock.count(/GET \/gmb\/posts\/p1$/)).toBeLessThanOrEqual(2); // the initial load + the single post-failure re-read
+
+    await btn(page, "Edit post").click();
+    await btn(page, "Save edit").click();
+    await expect(warning).toHaveCount(0);
+    await expect(btn(page, "Approve post")).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0); // still nothing to publish until approved
+    await btn(page, "Approve post").click();
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    const order = mock.log.filter((r) => /posts\/p1/.test(r.path) && r.method !== "GET").map((r) => `${r.method} ${r.path.split("/p1")[1] || "/"}`);
+    expect(order).toEqual(["POST /publish", "PUT /", "POST /approve", "POST /publish"]);
+  });
+
+  test("a stale publish (server already in PUBLISH_UNKNOWN) shows the workflow message and flips the UI — no retry", async ({ page }) => {
+    const { mock } = await start(page);
+    const post = mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    await page.goto(POST("loc-1", "p1"));
+    await expect(btn(page, "Publish to Google")).toBeVisible();
+    post.workflow_status = "PUBLISH_UNKNOWN"; // the backend moved on while the page was open
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByRole("alert").filter({ hasText: /couldn.t confirm whether this post was created/i })).toBeVisible();
+    await expect(publishLike(page)).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(1);
+  });
+
+  test("a rate-limited post publish shows friendly copy, stays publishable and is not resent", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.queuePostOutcome("p1", "ratelimit");
+    await page.goto(POST("loc-1", "p1"));
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByRole("alert").filter({ hasText: /wait a moment/i })).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(1);
+    await expect(btn(page, "Publish to Google")).toBeEnabled();
+  });
+
+  test("stale post (deep link): 'no longer available', detail closed, list shown, nothing stored", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p-here", gmb_location_id: "loc-1", title: "Still here" });
+    await page.goto(POST("loc-1", "p-gone"));
+    await expect(page.getByRole("status").filter({ hasText: "This post is no longer available." })).toBeVisible();
+    await expect(page.getByText("Still here").first()).toBeVisible();
+    expect(page.url()).not.toContain("post=");
+    await expect(alerts(page)).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.stringify(Object.keys(localStorage)))).not.toContain("p-gone");
+  });
+
+  test("a post that disappears after the list loaded resolves to 'no longer available' when opened", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", title: "Going away" });
+    mock.seedPost({ id: "p2", gmb_location_id: "loc-1", title: "Staying" });
+    await page.goto(LOC("loc-1", "posts"));
+    await expect(page.getByText("Going away").first()).toBeVisible();
+    mock.expirePost("p1");
+    await page.getByRole("link", { name: /going away/i }).click();
+    await expect(page.getByRole("status").filter({ hasText: "This post is no longer available." })).toBeVisible();
+    await expect(page.getByText("Staying").first()).toBeVisible();
+  });
+
+  test("post list pagination from metadata.total", async ({ page }) => {
+    const { mock } = await start(page);
+    for (let i = 0; i < 23; i++) mock.seedPost({ id: `p${i}`, gmb_location_id: "loc-1", title: `Post ${i}` });
+    await page.goto(LOC("loc-1", "posts"));
+    const nav = page.getByRole("navigation", { name: /posts pagination/i });
+    await expect(nav).toContainText("Page 1 of 2 · 23 posts");
+    await nav.getByRole("link", { name: /next/i }).click();
+    await expect(nav).toContainText("Page 2 of 2");
+  });
+});
+
+/* ====================================================== H. deep links (bookmarkable) */
+
+test.describe("deep links", () => {
+  test.slow();
+
+  test("…/locations/{l}/reviews/{r} opens that review with ONE discovery call, and nothing is stored", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1, { comment: "Deep-linked review" });
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/reviews/rev-1");
+    await expect(page.getByText("Deep-linked review")).toBeVisible();
+    await expect(page).toHaveURL(/\/gmb\?account=acc-1&section=reviews&location=loc-1&review=rev-1/);
+    await page.waitForTimeout(1500);
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1); // no repeated live discovery, no polling
+    expect(await page.evaluate(() => JSON.stringify(Object.keys(localStorage)))).not.toContain("rev-1");
+  });
+
+  test("…/locations/{l}/posts/{p} opens that post; …/posts and …/reviews open the lists; …/locations/{l} opens the detail", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", title: "Deep-linked post", body: "Deep-linked post body text." });
+    mock.seedReviews("loc-1", 1);
+
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/posts/p1");
+    await expect(page.getByText("Deep-linked post body text.")).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/posts");
+    await expect(page.getByRole("link", { name: /deep-linked post/i })).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/reviews");
+    await expect(page.getByRole("link", { name: /reviewer 1/i })).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1");
+    await expect(page.getByRole("region", { name: /google profile/i })).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1");
+    await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
+  });
+
+  test("a crafted id cannot smuggle a different section into the redirect", async ({ page }) => {
+    await start(page);
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/reviews/x%26section%3Dposts");
+    await expect(page).toHaveURL(/section=reviews/);
+    expect(page.url()).not.toMatch(/section=posts/);
+  });
+
+  test("a stale deep link (review or post) falls back to the list instead of an error", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", title: "Real post" });
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/reviews/gone");
+    await expect(page.getByText("This review is no longer available.")).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/posts/gone");
+    await expect(page.getByText("This post is no longer available.")).toBeVisible();
+  });
+});
+
+/* =========================================================== I. refresh / navigation */
+
+test.describe("navigation and URL state", () => {
+  test.slow();
+
+  test("section switching, reload keeps the state, and no section change re-runs live discovery", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(WS);
+    await btn(page, "Reviews", true).click();
+    await page.waitForURL(/section=reviews/);
+    await btn(page, "Posts", true).click();
+    await page.waitForURL(/section=posts/);
+    await btn(page, "Connection", true).click();
+    await page.waitForURL(/section=connection/);
+    await expect(page.getByText("Connected Google accounts")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Connected Google accounts")).toBeVisible();
+    await btn(page, "Locations", true).click();
+    await expect(page.getByText("Acme Coffee").first()).toBeVisible();
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(2); // one per page load — never per tab switch
+  });
+
+  test("location switching through the reviews and posts pickers, and back/forward through location links", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1, { reviewer_display_name: "Coffee Reviewer" });
+    mock.seedReviews("loc-2", 1, { reviewer_display_name: "Bakery Reviewer" });
+    await page.goto("/gmb?account=acc-1&section=reviews");
+    await page.getByRole("link", { name: /acme coffee/i }).click();
+    await expect(page.getByText("Coffee Reviewer")).toBeVisible();
+    await page.getByRole("link", { name: /all locations/i }).click();
+    await page.getByRole("link", { name: /acme bakery/i }).click();
+    await expect(page.getByText("Bakery Reviewer")).toBeVisible();
+    await page.goBack();
+    await page.goBack();
+    await expect(page.getByText("Coffee Reviewer")).toBeVisible();
+    await page.goForward();
+    await page.goForward();
+    await expect(page.getByText("Bakery Reviewer")).toBeVisible();
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(1);
+  });
+
+  test("account switching: a second connected account has its own locations", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.accounts.push({ id: "acc-2", google_user_id: "g2", email: "other@acme.example", connected: true, token_expires_at: null, created_at: "2026-09-02T00:00:00+00:00" });
+    mock.addLocation({ id: "loc-x", gmb_account_id: "acc-2", display_name: "Other Account Cafe", is_verified: true });
+    await page.goto(WS);
+    await expect(page.getByText("Acme Coffee").first()).toBeVisible();
+    await page.getByRole("button", { name: /owner@acme\.example/ }).first().click();
+    await page.getByRole("link", { name: /other@acme\.example/ }).click();
+    await expect(page.getByText("Other Account Cafe").first()).toBeVisible();
+    await expect(page.getByText("Acme Coffee")).toHaveCount(0);
+    await expect(page).toHaveURL(/account=acc-2/);
+  });
+
+  test("disconnect (with confirmation) leaves the account listed as disconnected with a Reconnect action", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto("/gmb?account=acc-1&section=connection");
+    await btn(page, "Disconnect owner@acme.example").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: /^disconnect$/i }).click();
+    await expect(btn(page, "Reconnect owner@acme.example")).toBeVisible();
+    expect(mock.accounts[0].connected).toBe(false);
+    await btn(page, "Locations", true).click();
+    await expect(page.getByText("This Google account is disconnected")).toBeVisible();
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBe(0); // a disconnected account is never discovered at all
+  });
+});
+
+/* ===================================== responsive: no horizontal overflow on GMB pages */
+
+test.describe("responsive", () => {
+  test("no horizontal page scroll on the main GMB screens (desktop and mobile projects)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 3, { comment: "A fairly long review comment that should wrap nicely on narrow screens without pushing the page wider than the viewport." });
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "PUBLISH_UNKNOWN", approved_body: "Approved body text here.", title: "A rather long post title that has to wrap on a phone" });
+    const urls = [WS, LOC("loc-1"), LOC("loc-4"), LOC("loc-1", "reviews"), REVIEW("loc-1", "rev-1"), LOC("loc-1", "posts"), POST("loc-1", "p1"), "/gmb?account=acc-1&section=connection"];
+    for (const url of urls) {
+      await page.goto(url);
+      await expect(page.getByRole("heading").first()).toBeVisible();
+      await page.waitForTimeout(400);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `horizontal overflow on ${url}`).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+/* ============================================================ keyboard + focus behaviour */
+
+test.describe("keyboard and focus", () => {
+  test.slow();
+
+  test("the reset-to-defaults dialog traps focus, closes on Escape, and returns focus to the trigger", async ({ page }) => {
+    await start(page);
+    await page.goto(LOC("loc-1"));
+    const auto = page.getByRole("region", { name: /review reply automation/i });
+    await auto.getByLabel(/^minimum rating/i).fill("2");
+    await auto.getByRole("button", { name: /save automation settings/i }).click();
+    await expect(auto.getByText(/automation settings saved/i)).toBeVisible();
+    await auto.getByLabel(/^minimum rating/i).fill("3");
+    const save = auto.getByRole("button", { name: /save automation settings/i });
+    await save.focus();
+    await page.keyboard.press("Enter");
+
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    // focus moves into the dialog, and Tab / Shift+Tab can never leave it (the primitive briefly parks focus
+    // on an internal sentinel before redirecting, so assert the SETTLED state rather than a single instant)
+    await expect(dialog.getByRole("button", { name: /cancel/i })).toBeFocused();
+    const insideDialog = () => dialog.evaluate((d) => d.contains(document.activeElement));
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("Tab");
+      await expect.poll(insideDialog).toBe(true);
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect.poll(insideDialog).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(save).toBeFocused();
+  });
+
+  test("the reply workflow is fully operable from the keyboard, with a visible focus indicator", async ({ page }) => {
+    const s = await start(page);
+    s.mock.seedReviews("loc-1", 1);
+    await page.goto(REVIEW("loc-1", "rev-1"));
+    const generate = btn(page, "Generate AI reply");
+    await generate.focus();
+    // the focused control shows a focus ring (box-shadow) or outline — not just a colour change
+    const indicator = await generate.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { shadow: cs.boxShadow, outline: cs.outlineStyle, width: cs.outlineWidth };
+    });
+    expect(indicator.shadow !== "none" || (indicator.outline !== "none" && indicator.width !== "0px")).toBe(true);
+    await page.keyboard.press("Enter");
+    const approve = btn(page, "Approve reply");
+    await expect(approve).toBeVisible();
+    await approve.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/approved — ready to publish/i)).toBeVisible();
+    await btn(page, "Publish to Google").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+  });
+
+  test("the editor moves focus into the reply text box and validation errors are announced", async ({ page }) => {
+    const s = await start(page);
+    s.mock.seedReviews("loc-1", 1);
+    await page.goto(REVIEW("loc-1", "rev-1"));
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Edit reply").click();
+    await expect(page.getByLabel(/reply text/i)).toBeFocused();
+    await page.getByLabel(/reply text/i).fill("");
+    await btn(page, "Save edit").click();
+    await expect(page.getByRole("alert").filter({ hasText: /write a reply before saving/i })).toBeVisible();
+  });
+});
+
+/* =================================================================== J. accessibility */
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`a11y — ${colorScheme} @a11y`, () => {
+    test.use({ colorScheme });
+    test.slow();
+
+    test("connection empty state, callback failure, workspace, locations, expired location", async ({ page }) => {
+      const empty = await start(page, { noAccounts: true });
+      await page.goto("/gmb");
+      await expect(page.getByText("Connect your Google Business Profile")).toBeVisible();
+      await axeClean(page, "connection empty state");
+      void empty;
+
+      await page.goto("/gmb/callback?gmb=failed&reason=invalid_state");
+      await expect(page.getByRole("heading", { name: /connection failed/i })).toBeVisible();
+      await axeClean(page, "callback failure");
+    });
+
+    test("connected workspace: locations, expired location, connection", async ({ page }) => {
+      await start(page);
+      await page.goto(WS);
+      await expect(page.getByText("Acme Coffee").first()).toBeVisible();
+      await axeClean(page, "connected workspace / locations");
+      await page.goto(LOC("loc-4"));
+      await expect(page.getByText("Profile data needs refreshing").first()).toBeVisible();
+      await axeClean(page, "expired location");
+      await page.goto("/gmb?account=acc-1&section=connection");
+      await expect(page.getByText("Connected Google accounts")).toBeVisible();
+      await axeClean(page, "connection panel");
+    });
+
+    test("settings forms: context, automation, and the reset dialog", async ({ page }) => {
+      await start(page);
+      await page.goto(LOC("loc-2"));
+      await expect(page.getByRole("region", { name: /business context/i }).getByLabel(/^business name/i)).toBeVisible();
+      await axeClean(page, "context + automation forms");
+      const auto = page.getByRole("region", { name: /review reply automation/i });
+      await auto.getByLabel(/^minimum rating/i).fill("2");
+      await auto.getByRole("button", { name: /save automation settings/i }).click();
+      await expect(auto.getByText(/automation settings saved/i)).toBeVisible();
+      await auto.getByLabel(/^minimum rating/i).fill("3");
+      await auto.getByRole("button", { name: /save automation settings/i }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await axeClean(page, "reset confirmation dialog");
+    });
+
+    test("reviews list, reply editor, PUBLISH_FAILED and CONFLICT", async ({ page }) => {
+      const s = await start(page);
+      s.mock.seedReviews("loc-1", 2, { google_reply_comment: null });
+      s.mock.queueReplyOutcome("rev-1", "fail", "conflict");
+      await page.goto(LOC("loc-1", "reviews"));
+      await expect(page.getByText("Reviewer 1")).toBeVisible();
+      await axeClean(page, "reviews list");
+
+      await page.goto(REVIEW("loc-1", "rev-1"));
+      await btn(page, "Generate AI reply").click();
+      await btn(page, "Edit reply").click();
+      await expect(page.getByLabel(/reply text/i)).toBeVisible();
+      await axeClean(page, "reply editor");
+      await page.getByLabel(/reply text/i).fill("Hi!!");
+      await btn(page, "Save edit").click();
+      await expect(page.getByRole("alert").filter({ hasText: /at least 5 characters/i })).toBeVisible();
+      await axeClean(page, "reply editor validation error");
+      await page.getByLabel(/reply text/i).fill("Thanks so much for visiting us!");
+      await btn(page, "Save edit").click();
+      await btn(page, "Approve reply").click();
+      await btn(page, "Publish to Google").click();
+      await expect(btn(page, "Retry Publish")).toBeVisible();
+      await axeClean(page, "reply PUBLISH_FAILED");
+      await btn(page, "Retry Publish").click();
+      await expect(page.getByText(/google already has a different reply for this review/i).first()).toBeVisible();
+      await axeClean(page, "reply CONFLICT");
+    });
+
+    test("posts list, CTA editor, and PUBLISH_UNKNOWN", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here.", title: "Autumn" });
+      mock.seedPost({ id: "p2", gmb_location_id: "loc-1", title: "Offer", post_type: "OFFER" });
+      mock.queuePostOutcome("p1", "unknown");
+      await page.goto(LOC("loc-1", "posts"));
+      await expect(page.getByText("Autumn").first()).toBeVisible();
+      await axeClean(page, "posts list");
+
+      await btn(page, /generate post/i).click();
+      await page.getByLabel(/^post type/i).selectOption("OFFER");
+      await axeClean(page, "post generation form (OFFER)");
+
+      await page.goto(POST("loc-1", "p1"));
+      await btn(page, "Edit post").click();
+      await page.getByLabel(/^button type/i).selectOption("BOOK");
+      await btn(page, "Save edit").click();
+      await expect(page.getByText(/enter the link this button should open/i)).toBeVisible();
+      await axeClean(page, "CTA editor with a validation error");
+      await btn(page, "Cancel").click();
+
+      await btn(page, "Publish to Google").click();
+      await expect(page.getByRole("alert").filter({ hasText: /couldn.t confirm whether this post was created/i })).toBeVisible();
+      await axeClean(page, "PUBLISH_UNKNOWN");
+
+      await page.goto(POST("loc-1", "p2"));
+      await expect(page.getByRole("note")).toBeVisible();
+      await axeClean(page, "OFFER post (no publish)");
+    });
+  });
+}

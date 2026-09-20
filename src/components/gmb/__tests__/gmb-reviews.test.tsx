@@ -1,0 +1,427 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { http, HttpResponse, delay } from "msw";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { server } from "../../../../test/msw/server";
+import {
+  GMB_BASE,
+  envelope,
+  errorEnvelope,
+  makeAccount,
+  makeAutomation,
+  makeLocation,
+  makeReply,
+  makeReview,
+  renderWithClient,
+  replyStatus,
+  setAuthenticated,
+} from "@/test/gmb-test-utils";
+import type { GmbLocation, GmbReview } from "@/types/gmb";
+
+let search = "";
+const replace = vi.fn((url: string) => {
+  search = new URL(url, "http://x").search.slice(1);
+});
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace, refresh: vi.fn() }),
+  usePathname: () => "/gmb",
+  useSearchParams: () => new URLSearchParams(search),
+}));
+
+import { GmbWorkspace } from "@/components/gmb/gmb-workspace";
+
+const BASE_SEARCH = "account=acc-1&section=reviews&location=loc-1";
+const seen: string[] = [];
+const count = (prefix: string) => seen.filter((s) => s.startsWith(prefix)).length;
+
+function pageResponse(items: GmbReview[], p: number, total: number) {
+  return HttpResponse.json({ success: true, message: "ok", data: items, errors: [], metadata: { request_id: "r", page: p, page_size: 20, total } });
+}
+
+function serve(over: { location?: GmbLocation; reviews?: GmbReview[]; total?: number } = {}) {
+  const reviews = over.reviews ?? [makeReview()];
+  server.use(
+    http.get(`${GMB_BASE}/gmb/accounts`, () => HttpResponse.json(envelope([makeAccount()]))),
+    http.get(`${GMB_BASE}/gmb/accounts/acc-1/locations`, () => HttpResponse.json(envelope([over.location ?? makeLocation({ enabled: true })]))),
+    http.get(`${GMB_BASE}/gmb/locations/loc-1/reviews`, ({ request }) =>
+      pageResponse(reviews, Number(new URL(request.url).searchParams.get("page")), over.total ?? reviews.length),
+    ),
+    http.get(`${GMB_BASE}/gmb/locations/:id/context`, () => HttpResponse.json(envelope(null))),
+    http.get(`${GMB_BASE}/gmb/locations/:id/automation`, () => HttpResponse.json(envelope(makeAutomation()))),
+  );
+}
+
+beforeEach(() => {
+  replace.mockClear();
+  seen.length = 0;
+  search = BASE_SEARCH;
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  setAuthenticated();
+  server.events.on("request:start", ({ request }) => seen.push(`${request.method} ${new URL(request.url).pathname.replace("/api/v1/gmb", "")}`));
+});
+afterEach(() => server.events.removeAllListeners());
+
+describe("Reviews section — navigation", () => {
+  it("Reviews is a real workspace tab; choosing it updates ?section=reviews", async () => {
+    search = "account=acc-1";
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reviews" }));
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("section=reviews"), { scroll: false });
+  });
+
+  it("with no location chosen, offers a location picker (from the already-discovered list) that links into that location's reviews", async () => {
+    search = "account=acc-1&section=reviews";
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    const link = await screen.findByRole("link", { name: /acme coffee/i });
+    expect(link.getAttribute("href")).toContain("location=loc-1");
+    expect(link.getAttribute("href")).toContain("section=reviews");
+    expect(count("GET /locations/loc-1/reviews")).toBe(0);
+  });
+
+  it("the location detail links to that location's reviews", async () => {
+    search = "account=acc-1&section=locations&location=loc-1";
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    const link = await screen.findByRole("link", { name: /view reviews/i });
+    expect(link.getAttribute("href")).toContain("section=reviews");
+    expect(link.getAttribute("href")).toContain("location=loc-1");
+  });
+
+  it("a disconnected account shows the reconnect state, not reviews", async () => {
+    server.use(http.get(`${GMB_BASE}/gmb/accounts`, () => HttpResponse.json(envelope([makeAccount({ connected: false })]))));
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText("This Google account is disconnected")).toBeInTheDocument();
+  });
+
+  it("an unknown ?location= resolves to a not-found state", async () => {
+    search = "account=acc-1&section=reviews&location=nope";
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText("Location not found")).toBeInTheDocument();
+  });
+});
+
+describe("Review list", () => {
+  it("shows a loading state, then the rows", async () => {
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/locations/loc-1/reviews`, async () => {
+        await delay(100);
+        return pageResponse([makeReview()], 1, 1);
+      }),
+    );
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText(/loading reviews/i)).toBeInTheDocument();
+    expect(await screen.findByText("Jane D.")).toBeInTheDocument();
+  });
+
+  it("renders reviewer, star rating (as text too), comment; anonymous reviewers are not named; Google-replied rows are marked", async () => {
+    serve({
+      reviews: [
+        makeReview({ id: "a", reviewer_display_name: "Jane D.", star_rating: 4, comment: "Lovely place" }),
+        makeReview({ id: "b", reviewer_anonymous: true, reviewer_display_name: "Secret Name", star_rating: null, comment: null, google_reply_comment: "Thanks!" }),
+      ],
+    });
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText("Jane D.")).toBeInTheDocument();
+    expect(screen.getByText("4 out of 5 stars")).toBeInTheDocument();
+    expect(screen.getByText("Lovely place")).toBeInTheDocument();
+    expect(screen.getByText("Anonymous reviewer")).toBeInTheDocument();
+    expect(screen.queryByText("Secret Name")).not.toBeInTheDocument();
+    expect(screen.getByText("No star rating")).toBeInTheDocument();
+    expect(screen.getByText("No written comment.")).toBeInTheDocument();
+    expect(screen.getAllByText("Replied on Google")).toHaveLength(1);
+  });
+
+  it("rows link to ?review=<id>, and the list never fetches any reply state", async () => {
+    serve({ reviews: [makeReview({ id: "a" }), makeReview({ id: "b", reviewer_display_name: "Bob" })] });
+    renderWithClient(<GmbWorkspace />);
+    const links = await screen.findAllByRole("link", { name: /jane d\.|bob/i });
+    expect(links.map((l) => l.getAttribute("href")).join(" ")).toContain("review=a");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(seen.filter((s) => s.includes("/reply"))).toEqual([]);
+  });
+
+  it("empty → 'No reviews yet'", async () => {
+    serve({ reviews: [], total: 0 });
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText("No reviews yet")).toBeInTheDocument();
+  });
+
+  it("an error shows a manual retry and is not retried automatically", async () => {
+    serve();
+    let calls = 0;
+    server.use(
+      http.get(`${GMB_BASE}/gmb/locations/loc-1/reviews`, () => {
+        calls++;
+        return calls === 1 ? HttpResponse.json(errorEnvelope("boom", [{ code: "INTERNAL", message: "x" }]), { status: 500 }) : pageResponse([makeReview()], 1, 1);
+      }),
+    );
+    renderWithClient(<GmbWorkspace />);
+    const alert = await screen.findByRole("alert");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(calls).toBe(1);
+    await userEvent.click(within(alert).getByRole("button", { name: /try again/i }));
+    expect(await screen.findByText("Jane D.")).toBeInTheDocument();
+    expect(calls).toBe(2);
+  });
+
+  it("paginates from metadata.total (no has_next): page 1 of 3, Next → ?page=2, Previous disabled", async () => {
+    serve({ total: 45 });
+    renderWithClient(<GmbWorkspace />);
+    const nav = await screen.findByRole("navigation", { name: /reviews pagination/i });
+    expect(nav).toHaveTextContent("Page 1 of 3 · 45 reviews");
+    expect(within(nav).getByRole("link", { name: /next/i }).getAttribute("href")).toContain("page=2");
+    expect(within(nav).queryByRole("link", { name: /previous/i })).not.toBeInTheDocument();
+  });
+
+  it("page 2 requests page=2&page_size=20 and offers Previous (back to page 1) and Next", async () => {
+    search = `${BASE_SEARCH}&page=2`;
+    serve({ total: 45 });
+    renderWithClient(<GmbWorkspace />);
+    const nav = await screen.findByRole("navigation", { name: /reviews pagination/i });
+    expect(nav).toHaveTextContent("Page 2 of 3");
+    expect(within(nav).getByRole("link", { name: /previous/i }).getAttribute("href")).not.toContain("page=");
+    expect(within(nav).getByRole("link", { name: /next/i }).getAttribute("href")).toContain("page=3");
+    expect(seen).toContain("GET /locations/loc-1/reviews");
+  });
+
+  it("the last page has no Next link", async () => {
+    search = `${BASE_SEARCH}&page=3`;
+    serve({ total: 45 });
+    renderWithClient(<GmbWorkspace />);
+    const nav = await screen.findByRole("navigation", { name: /reviews pagination/i });
+    expect(within(nav).queryByRole("link", { name: /next/i })).not.toBeInTheDocument();
+  });
+
+  it("a page beyond the end shows an empty page with a way back to page 1", async () => {
+    search = `${BASE_SEARCH}&page=9`;
+    serve({ reviews: [], total: 3 });
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByText("No reviews on this page")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /first page/i })).toBeInTheDocument();
+  });
+});
+
+describe("Review sync — queue, then explicit check", () => {
+  it("shows the location's review sync status", async () => {
+    serve({ location: makeLocation({ enabled: true, review_sync_status: "PARTIAL", last_review_sync_at: "2026-09-19T10:00:00+00:00", last_review_sync_error: "Some reviews could not be fetched" }) });
+    renderWithClient(<GmbWorkspace />);
+    const block = await screen.findByRole("region", { name: /review sync/i });
+    expect(block).toHaveTextContent("Partially synced");
+    expect(block).toHaveTextContent("Some reviews could not be fetched");
+  });
+
+  it("Sync reviews: disabled while queuing, one POST, then 'Sync queued' — never claims the reviews are updated, and re-reads nothing", async () => {
+    serve();
+    let posts = 0;
+    server.use(
+      http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, async () => {
+        posts++;
+        await delay(100);
+        return HttpResponse.json(envelope(null));
+      }),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    const listGets = count("GET /locations/loc-1/reviews");
+    const discovery = count("GET /accounts/acc-1/locations");
+
+    await userEvent.click(screen.getByRole("button", { name: "Sync reviews" }));
+    const busy = await screen.findByRole("button", { name: /queuing/i });
+    expect(busy).toBeDisabled();
+    await userEvent.click(busy);
+
+    const msg = await screen.findByText(/sync queued/i);
+    expect(msg).toHaveTextContent(/aren.t updated yet/i);
+    expect(screen.queryByText(/reviews (are|have been) (now )?(updated|synced)|sync (complete|finished|done)/i)).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 300)); // no timer-driven work
+    expect(posts).toBe(1);
+    expect(count("GET /locations/loc-1/reviews")).toBe(listGets);
+    expect(count("GET /accounts/acc-1/locations")).toBe(discovery);
+  });
+
+  it("a failed queue (429) shows rate-limit copy and is not resent", async () => {
+    serve();
+    let posts = 0;
+    server.use(
+      http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, () => {
+        posts++;
+        return HttpResponse.json(errorEnvelope("Too many requests", [{ code: "RATE_LIMITED", message: "x" }]), { status: 429 });
+      }),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: "Sync reviews" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/wait a moment/i);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(posts).toBe(1);
+    expect(screen.queryByText(/sync queued/i)).not.toBeInTheDocument();
+  });
+
+  it("Check sync status while PENDING → 'Still syncing', list NOT refetched", async () => {
+    serve({ location: makeLocation({ enabled: true, review_sync_status: "PENDING" }) });
+    server.use(http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, () => HttpResponse.json(envelope(null))));
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    const listGets = count("GET /locations/loc-1/reviews");
+    await userEvent.click(screen.getByRole("button", { name: "Sync reviews" }));
+    await screen.findByText(/sync queued/i);
+
+    await userEvent.click(screen.getByRole("button", { name: /check sync status/i }));
+    expect(await screen.findByText(/still syncing/i)).toBeInTheDocument();
+    expect(count("GET /accounts/acc-1/locations")).toBe(2); // first load + this one explicit check
+    expect(count("GET /locations/loc-1/reviews")).toBe(listGets);
+  });
+
+  it("Check sync status once the sync has finished → status updates and the reviews list is refetched", async () => {
+    let status: GmbLocation["review_sync_status"] = "PENDING";
+    let reviews = [makeReview()];
+    server.use(
+      http.get(`${GMB_BASE}/gmb/accounts`, () => HttpResponse.json(envelope([makeAccount()]))),
+      http.get(`${GMB_BASE}/gmb/accounts/acc-1/locations`, () => HttpResponse.json(envelope([makeLocation({ enabled: true, review_sync_status: status })]))),
+      http.get(`${GMB_BASE}/gmb/locations/loc-1/reviews`, () => pageResponse(reviews, 1, reviews.length)),
+      http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, () => HttpResponse.json(envelope(null))),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    await userEvent.click(screen.getByRole("button", { name: "Sync reviews" }));
+    await screen.findByText(/sync queued/i);
+
+    status = "OK";
+    reviews = [makeReview(), makeReview({ id: "rev-new", reviewer_display_name: "Newly Synced" })];
+    await userEvent.click(screen.getByRole("button", { name: /check sync status/i }));
+
+    expect(await screen.findByText("Newly Synced")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /review sync/i })).toHaveTextContent("Up to date");
+    expect(count("GET /accounts/acc-1/locations")).toBe(2);
+  });
+
+  it("Check sync status is disabled while checking and a rate-limited check shows friendly copy without auto-resend", async () => {
+    let discovery = 0;
+    server.use(
+      http.get(`${GMB_BASE}/gmb/accounts`, () => HttpResponse.json(envelope([makeAccount()]))),
+      http.get(`${GMB_BASE}/gmb/accounts/acc-1/locations`, async () => {
+        discovery++;
+        if (discovery === 1) return HttpResponse.json(envelope([makeLocation({ enabled: true })]));
+        await delay(80);
+        return HttpResponse.json(errorEnvelope("Too many requests", [{ code: "RATE_LIMITED", message: "x" }]), { status: 429 });
+      }),
+      http.get(`${GMB_BASE}/gmb/locations/loc-1/reviews`, () => pageResponse([makeReview()], 1, 1)),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    await userEvent.click(screen.getByRole("button", { name: /check sync status/i }));
+    expect(await screen.findByRole("button", { name: /checking/i })).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/wait a moment/i);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(discovery).toBe(2);
+  });
+});
+
+describe("Review detail", () => {
+  it("opens one review: its text, Google's current reply, and loads its reply workflow lazily (exactly once)", async () => {
+    search = `${BASE_SEARCH}&review=rev-1`;
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () =>
+        HttpResponse.json(envelope(makeReview({ comment: "Great service!", google_reply_comment: "Thanks from Google side", google_reply_state: "SOMETHING_NEW", google_review_reply_url: "https://g.example/reply" }))),
+      ),
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(makeReply())))),
+    );
+    renderWithClient(<GmbWorkspace />);
+
+    expect(await screen.findByText("Great service!")).toBeInTheDocument();
+    const google = screen.getByRole("region", { name: /reply currently on google/i });
+    expect(google).toHaveTextContent("Thanks from Google side");
+    expect(google).toHaveTextContent("SOMETHING_NEW"); // open enum: shown raw, never dropped
+    expect(within(google).getByRole("link", { name: /view on google/i })).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(await screen.findByRole("heading", { name: /your reply/i })).toBeInTheDocument();
+    expect(count("GET /reviews/rev-1/reply")).toBe(1);
+    expect(count("GET /locations/loc-1/reviews")).toBe(0); // no list fetch while a review is open
+  });
+
+  it("does not link a non-https Google reply URL", async () => {
+    search = `${BASE_SEARCH}&review=rev-1`;
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () => HttpResponse.json(envelope(makeReview({ google_reply_comment: "x", google_review_reply_url: "javascript:alert(1)" })))),
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(null)))),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByRole("region", { name: /reply currently on google/i });
+    expect(screen.queryByRole("link", { name: /view on google/i })).not.toBeInTheDocument();
+  });
+
+  it("an expired review (404): 'no longer available', closes the detail, returns to a refetched list, no error banner, nothing stored", async () => {
+    search = `${BASE_SEARCH}&review=rev-gone`;
+    serve({ reviews: [makeReview({ id: "rev-still-here", reviewer_display_name: "Still Here" })] });
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-gone`, () =>
+        HttpResponse.json(errorEnvelope("Review not found", [{ code: "NOT_FOUND", message: "x" }]), { status: 404 }),
+      ),
+    );
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    renderWithClient(<GmbWorkspace />);
+
+    // detail closed → back on the list, with the notice
+    expect(await screen.findByText("Still Here")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("This review is no longer available.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument(); // not a generic retryable error
+    expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument();
+    const lastUrl = replace.mock.calls.at(-1)?.[0] as string;
+    expect(lastUrl).not.toContain("review=");
+    expect(lastUrl).toContain("location=loc-1");
+    expect(seen.filter((s) => s.includes("/reply"))).toEqual([]); // never even asked for the reply of a gone review
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(setItem).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(screen.queryByText("This review is no longer available.")).not.toBeInTheDocument();
+    setItem.mockRestore();
+  });
+
+  it("a non-404 error on the review shows a retryable error (not the 'unavailable' message)", async () => {
+    search = `${BASE_SEARCH}&review=rev-1`;
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () => HttpResponse.json(errorEnvelope("boom", [{ code: "INTERNAL", message: "x" }]), { status: 500 })),
+    );
+    renderWithClient(<GmbWorkspace />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/server had a problem/i);
+    expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+    expect(screen.queryByText(/no longer available/i)).not.toBeInTheDocument();
+  });
+
+  it("the review id is never written to browser storage while browsing and replying", async () => {
+    search = `${BASE_SEARCH}&review=rev-1`;
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () => HttpResponse.json(envelope(makeReview()))),
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(null)))),
+      http.post(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(makeReply())))),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: "Generate AI reply" }));
+    await screen.findByRole("button", { name: "Approve reply" });
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      expect(store.length).toBe(0);
+    }
+  });
+
+  it("the back link returns to the review list (review param cleared)", async () => {
+    search = `${BASE_SEARCH}&review=rev-1&page=2`;
+    serve();
+    server.use(
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () => HttpResponse.json(envelope(makeReview()))),
+      http.get(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(null)))),
+    );
+    renderWithClient(<GmbWorkspace />);
+    const back = await screen.findByRole("link", { name: /all reviews/i });
+    expect(back.getAttribute("href")).not.toContain("review=");
+    expect(back.getAttribute("href")).toContain("page=2");
+  });
+});

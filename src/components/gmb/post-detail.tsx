@@ -1,0 +1,258 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, ArrowLeft, Inbox } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
+import { PostEditor } from "@/components/gmb/post-editor";
+import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
+import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
+import { formatDateTime } from "@/components/gmb/format";
+import { useGmbPost } from "@/hooks/gmb/useGmbPosts";
+import { isGmbNotFound } from "@/lib/gmbErrors";
+import {
+  ctaLabel,
+  effectiveBody,
+  effectiveTitle,
+  googlePostLine,
+  isPublishSupported,
+  postGuards,
+  postTypeLabel,
+} from "@/lib/gmbPost";
+import type { GmbPost } from "@/types/gmb";
+
+export const POST_UNAVAILABLE_MESSAGE = "This post is no longer available.";
+
+const FROZEN_TITLES: Record<string, string | undefined> = {
+  APPROVED: "Approved content (what will be published)",
+  PUBLISHED: "Published content",
+  PUBLISH_FAILED: "Approved content (publish failed)",
+  PUBLISH_UNKNOWN: "Approved content (publish not confirmed)",
+};
+
+const EDIT_RESETS_APPROVAL =
+  "Saving an edit returns this post to “Edited” — you'll need to approve it again before it can be published.";
+const EDIT_STARTS_NEW_VERSION =
+  "Saving an edit starts a new version of this post. It doesn't change the post that's already on Google — publishing the new version later would create another post.";
+
+function Block({
+  title,
+  children,
+  tone,
+  role,
+}: {
+  title: string;
+  children: React.ReactNode;
+  tone?: "warning" | "destructive";
+  role?: "alert";
+}) {
+  const border =
+    tone === "warning" ? "border-warning/50 bg-warning/10" : tone === "destructive" ? "border-destructive/30 bg-destructive/5" : "border-border bg-card";
+  return (
+    <div role={role} className={`rounded-xl border p-3 ${border}`}>
+      <p className="text-xs font-semibold">{title}</p>
+      <div className="mt-1.5 text-sm">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * One opened post. A 404 (gone, or not the owner's) is shown as "no longer available" and reported via
+ * `onUnavailable` so the parent can return to the list — never as a retryable server error. The post id is
+ * only ever in the URL, never in browser storage.
+ */
+export function PostDetail({
+  postId,
+  backHref,
+  onUnavailable,
+}: {
+  postId: string;
+  backHref: string;
+  onUnavailable: () => void;
+}) {
+  const query = useGmbPost(postId);
+  const unavailable = isGmbNotFound(query.error);
+
+  useEffect(() => {
+    if (unavailable) onUnavailable();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unavailable]);
+
+  const back = (
+    <Link href={backHref} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+      <ArrowLeft className="size-3.5" aria-hidden="true" /> All posts
+    </Link>
+  );
+
+  if (query.isPending) return <GmbLoading rows={3} label="Loading post" />;
+
+  if (unavailable) {
+    return (
+      <div className="space-y-3">
+        {back}
+        <div role="status" className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border py-10 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+            <Inbox className="size-4.5" aria-hidden="true" />
+          </span>
+          <p className="text-sm font-semibold">{POST_UNAVAILABLE_MESSAGE}</p>
+          <p className="max-w-xs text-xs text-muted-foreground">Go back to the list to see what&apos;s current.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (query.isError) {
+    return (
+      <div className="space-y-3">
+        {back}
+        <GmbErrorState error={query.error} onRetry={() => query.refetch()} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {back}
+      <PostView post={query.data} />
+    </div>
+  );
+}
+
+function PostView({ post }: { post: GmbPost }) {
+  const [editing, setEditing] = useState(false);
+  const status = post.workflow_status;
+  const guards = postGuards(post);
+  const supported = isPublishSupported(post);
+  const googleLine = googlePostLine(post);
+  const approvedAt = formatDateTime(post.approved_at);
+  const publishedAt = formatDateTime(post.published_at);
+
+  return (
+    <section aria-labelledby={`gmb-post-${post.id}`} className="space-y-3 rounded-2xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id={`gmb-post-${post.id}`} className="text-[15px] font-semibold tracking-tight">
+          {effectiveTitle(post) || `${postTypeLabel(post.post_type)} post`}
+        </h2>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Badge variant="outline">{postTypeLabel(post.post_type)}</Badge>
+          <WorkflowStatusBadge status={status} />
+        </span>
+      </div>
+
+      {!supported && (
+        <p role="note" className="rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
+          Sendlo can&apos;t publish {postTypeLabel(post.post_type)} posts to Google yet. You can draft, edit and approve
+          them here.
+        </p>
+      )}
+
+      {googleLine && <p className="text-xs text-muted-foreground">On Google: {googleLine}</p>}
+
+      {status === "GENERATED" && <p role="status" className="text-xs text-muted-foreground">AI draft — edit it if you like, then approve.</p>}
+      {status === "EDITED" && <p role="status" className="text-xs text-muted-foreground">Edited by you — approve it to freeze this version.</p>}
+      {status === "APPROVED" && (
+        <p role="status" className="text-sm font-medium">
+          {supported ? "Approved — Ready to publish" : "Approved"}
+          {approvedAt ? <span className="font-normal text-muted-foreground"> · {approvedAt}</span> : null}
+        </p>
+      )}
+      {status === "PUBLISHED" && (
+        <p role="status" className="text-sm font-medium">
+          Published to Google{publishedAt ? <span className="font-normal text-muted-foreground"> · {publishedAt}</span> : null}
+        </p>
+      )}
+
+      {status === "PUBLISH_FAILED" && (
+        <Block title="Publishing failed" tone="destructive">
+          <p role="alert">{post.publish_error ?? "Google did not confirm the post as successfully published."}</p>
+          {guards.canPublish && (
+            <p className="mt-1 text-xs text-muted-foreground">You can retry publishing, or edit the post first.</p>
+          )}
+        </Block>
+      )}
+
+      {status === "PUBLISH_UNKNOWN" && (
+        // The whole warning (headline + explanation) is one alert region so it is announced together.
+        <Block title="We couldn't confirm whether this post was created on Google" tone="warning" role="alert">
+          <div className="space-y-1.5">
+            <p className="flex items-start gap-1.5 font-medium">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>Google may already have created this post.</span>
+            </p>
+            <p>
+              Check Google Business Profile directly before editing and republishing. Editing creates a new attempt and
+              does not fix or remove any post that may already exist.
+            </p>
+            <p className="text-xs text-foreground">
+              Sendlo won&apos;t retry this automatically, and there is no retry button — publishing again could create
+              a duplicate post.
+            </p>
+            {post.publish_error && <p className="text-xs text-foreground">{post.publish_error}</p>}
+          </div>
+        </Block>
+      )}
+
+      {editing ? (
+        <PostEditor
+          post={post}
+          notice={status === "PUBLISHED" ? EDIT_STARTS_NEW_VERSION : status && status !== "GENERATED" && status !== "EDITED" ? EDIT_RESETS_APPROVAL : undefined}
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <PostContent post={post} />
+      )}
+
+      {post.workflow_status && !guards.canEdit && (
+        <p className="text-xs text-muted-foreground">No actions are available for this status.</p>
+      )}
+
+      <PostWorkflowActions post={post} editing={editing} onEdit={() => setEditing(true)} />
+    </section>
+  );
+}
+
+/** The content as it stands: the frozen approved snapshot once approved, otherwise the live draft. The
+ * structured button is shown as its own labelled item, apart from the free-text CTA text. */
+function PostContent({ post }: { post: GmbPost }) {
+  const status = post.workflow_status;
+  const frozen = status && Object.prototype.hasOwnProperty.call(FROZEN_TITLES, status) ? FROZEN_TITLES[status] : undefined;
+  const title = frozen ? post.approved_title : effectiveTitle(post);
+  const body = frozen ? (post.approved_body ?? effectiveBody(post)) : effectiveBody(post);
+  const ctaText = frozen ? post.approved_cta_text : (post.edited_cta_text ?? post.cta_text);
+  const ctaType = frozen ? post.approved_cta_action_type : post.edited_cta_action_type;
+  const ctaUrl = frozen ? post.approved_cta_url : post.edited_cta_url;
+
+  return (
+    <Block title={frozen ?? "Draft"}>
+      <dl className="space-y-2">
+        <div>
+          <dt className="text-[11px] font-medium text-muted-foreground">Title</dt>
+          <dd>{title || <span className="text-muted-foreground">No title</span>}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] font-medium text-muted-foreground">Post text</dt>
+          <dd className="whitespace-pre-wrap">{body || <span className="text-muted-foreground">No text</span>}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] font-medium text-muted-foreground">CTA text</dt>
+          <dd>{ctaText || <span className="text-muted-foreground">None</span>}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] font-medium text-muted-foreground">Button</dt>
+          <dd className="break-words">
+            {ctaType ? (
+              <>
+                {ctaLabel(ctaType)}
+                {ctaType === "CALL" ? <span className="text-muted-foreground"> · uses this location&apos;s phone number</span> : ctaUrl ? <span className="text-muted-foreground"> · {ctaUrl}</span> : null}
+              </>
+            ) : (
+              <span className="text-muted-foreground">No button</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </Block>
+  );
+}

@@ -24,6 +24,11 @@ export const env = {
   // origin (sendlo.one) and is deliberately NOT configured here.
   reviewApiUrl: required("NEXT_PUBLIC_REVIEW_API_URL", process.env.NEXT_PUBLIC_REVIEW_API_URL),
 
+  // gmb-service (Google Business Profile review-reply + Local Post automation) — reached through the
+  // gateway at `/api/v1/gmb/*` with the same owner JWT as every other domain. See
+  // docs/GMB_FRONTEND_INTEGRATION.md (sendlo-backend repo) for the full contract.
+  gmbApiUrl: required("NEXT_PUBLIC_GMB_API_URL", process.env.NEXT_PUBLIC_GMB_API_URL),
+
   // Optional — left blank in .env.local. Consumers must degrade gracefully (e.g. render the
   // Google button disabled) rather than throwing, since these aren't required for email/phone auth.
   googleClientId: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || undefined,

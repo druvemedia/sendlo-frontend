@@ -17,6 +17,7 @@ const TEST_ENV = {
   NEXT_PUBLIC_USAGE_API_URL: "http://localhost/api/v1",
   NEXT_PUBLIC_NOTIFICATION_API_URL: "http://localhost/api/v1",
   NEXT_PUBLIC_REVIEW_API_URL: "http://review.test/api/v1",
+  NEXT_PUBLIC_GMB_API_URL: "http://gmb.test/api/v1",
 };
 
 export default defineConfig({

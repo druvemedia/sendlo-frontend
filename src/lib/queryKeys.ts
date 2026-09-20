@@ -129,4 +129,30 @@ export const qk = {
       page,
       pageSize,
     ] as const,
+
+  // GMB (Google Business Profile) — hierarchical like the `review*` block above. Account, location,
+  // context and automation keys exist so far; reviews/reply/posts keys arrive with their checkpoints. `gmbContext`
+  // and `gmbAutomation` are deliberately kept as two independent keys under the same locationId (not
+  // merged into one "settings" key) because their PUT semantics diverge — partial-merge vs
+  // full-replace-with-defaults — and a mutation on one must never invalidate/clobber the other's cache.
+  gmbAccounts: ["gmb", "accounts"] as const,
+  gmbLocations: (accountId: string) => ["gmb", "accounts", accountId, "locations"] as const,
+  gmbLocation: (locationId: string) => ["gmb", "locations", locationId] as const,
+  gmbContext: (locationId: string) => ["gmb", "locations", locationId, "context"] as const,
+  gmbAutomation: (locationId: string) => ["gmb", "locations", locationId, "automation"] as const,
+  // Reviews. The list key is a prefix-extension of the location, so `gmbReviewsAll` invalidates every
+  // cached page of one location's list. A review's detail and its reply draft live under two SEPARATE
+  // roots ("reviews" / "review-replies"): the list never embeds reply state, and a reply mutation must
+  // never be able to touch the detail or the list through a shared prefix.
+  gmbReviewsAll: (locationId: string) => ["gmb", "locations", locationId, "reviews"] as const,
+  gmbReviews: (locationId: string, page: number, pageSize: number) =>
+    ["gmb", "locations", locationId, "reviews", page, pageSize] as const,
+  gmbReview: (reviewId: string) => ["gmb", "reviews", reviewId] as const,
+  gmbReply: (reviewId: string) => ["gmb", "review-replies", reviewId] as const,
+  // Local Posts. A post's detail lives under its own root, apart from the per-location list; list rows
+  // carry full workflow state inline, so mutations patch cached rows instead of refetching the list.
+  gmbPostsAll: (locationId: string) => ["gmb", "locations", locationId, "posts"] as const,
+  gmbPosts: (locationId: string, page: number, pageSize: number) =>
+    ["gmb", "locations", locationId, "posts", page, pageSize] as const,
+  gmbPost: (postId: string) => ["gmb", "posts", postId] as const,
 };
