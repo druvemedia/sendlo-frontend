@@ -267,6 +267,30 @@ describe("Review sync — queue, then explicit check", () => {
     expect(screen.queryByText(/sync queued/i)).not.toBeInTheDocument();
   });
 
+  it("GMB-I1-PHASE-3: an ineligible location (409 CONFLICT) is refused safely — never shows 'Sync queued', never awaits, not auto-retried", async () => {
+    serve();
+    let posts = 0;
+    server.use(
+      http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, () => {
+        posts++;
+        return HttpResponse.json(errorEnvelope("This location can't be synced right now", [{ code: "CONFLICT", message: "x" }]), { status: 409 });
+      }),
+    );
+    renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    const listGets = count("GET /locations/loc-1/reviews");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Sync reviews" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/can.t be synced right now/i);
+    expect(screen.queryByText(/sync queued/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/still syncing/i)).not.toBeInTheDocument();
+
+    await new Promise((r) => setTimeout(r, 250)); // no timer-driven retry
+    expect(posts).toBe(1);
+    expect(count("GET /locations/loc-1/reviews")).toBe(listGets); // never invalidated
+    expect(screen.getByRole("button", { name: "Sync reviews" })).toBeEnabled(); // ready to try again, not stuck
+  });
+
   it("Check sync status while PENDING → 'Still syncing', list NOT refetched", async () => {
     serve({ location: makeLocation({ enabled: true, review_sync_status: "PENDING" }) });
     server.use(http.post(`${GMB_BASE}/gmb/locations/loc-1/sync`, () => HttpResponse.json(envelope(null))));

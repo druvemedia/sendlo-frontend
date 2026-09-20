@@ -1,6 +1,7 @@
 {
   "_source": "backend commit cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2 (gmb - harden business context contract; parent 21406ed)",
   "_provenance": "CODE-DERIVED. These fixtures were written by reading the gmb-service and shared-lib CODE at that commit (files named in each `derivedFrom`). They were NOT captured from a running backend, and nothing here should be described as a live capture. GMB-HARDEN-3 (a real-backend harness) is where live captures belong.",
+  "_partiallySuperseded": "GMB-I1-PHASE-2 (backend commit 025804834038a858c702a1fe58d37e616e276d02) changed the review-sync contract: POST /gmb/locations/{id}/sync now atomically sets review_sync_status=PENDING for an eligible location, and returns a new 409 for an ineligible one. This file's own 'sync-queued-data-null' fixture below is NOT wrong — the POST's success ENVELOPE (data: null, message 'Review sync queued') is unchanged — but its `derivedFrom` citation of `mark_due_now` is now stale for that path (it's `mark_queued` as of that commit), and this file predates the PENDING/409 behavior entirely. Historical fixtures are deliberately left unedited here; the currently-accurate, review-sync-specific fixtures are in e2e/fixtures/gmb-backend-025804834038.json.",
   "_placeholders": {
     "<datetime>": "any ISO-8601 timestamp string",
     "<request-id>": "any non-empty string (the real value is a per-request UUID)",

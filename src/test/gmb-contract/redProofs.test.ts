@@ -37,26 +37,50 @@ describe("1. reverting H1's B-1 fix breaks against the reconciled mock", () => {
   });
 });
 
-describe("2. reintroducing 'queueing immediately sets PENDING' breaks the sync contract", () => {
-  it("the CORRECT model leaves review_sync_status untouched by a queue — only next_review_sync_at moves", () => {
+describe("2. GMB-I1-PHASE-3: the model must set PENDING atomically with the queue, for an eligible location", () => {
+  /**
+   * UPDATED for GMB-I1-PHASE-3 (backend commit 025804834038, "gmb - harden review sync pending"): section 2's
+   * ORIGINAL claim — "queueing leaves review_sync_status untouched, this is cb7f729's real behaviour" — was
+   * accurate for cb7f729 and is exactly the I-1 bug H2 reconciled the mock TO (not away from). GMB-I1-PHASE-2
+   * changed the REAL backend to set PENDING atomically at queue time, for an eligible location; `queueSync`
+   * above was updated to match. The tests below assert the NEW, current, correct contract — the reverse of
+   * what this section asserted before.
+   */
+  it("the CORRECT model sets review_sync_status=PENDING atomically with next_review_sync_at, for an eligible location", () => {
     const model = new GmbBackendModel();
     const loc = model.locations.find((l) => l.id === "loc-1")!;
+    loc.enabled = true;
     loc.review_sync_status = "OK";
-    model.respond({ method: "POST", path: "/gmb/locations/loc-1/sync", authorization: "Bearer t" });
-    expect(loc.review_sync_status).toBe("OK"); // UNCHANGED — this is cb7f729's real behaviour
+    const res = model.respond({ method: "POST", path: "/gmb/locations/loc-1/sync", authorization: "Bearer t" });
+    expect(res.status).toBe(200);
+    expect(loc.review_sync_status).toBe("PENDING");
     expect(loc.next_review_sync_at).toBe(model.clock);
   });
 
-  it("the OLD (pre-H2) mock behaviour — setting status=PENDING on queue — contradicts that and would fail this assertion", () => {
-    // The exact old line from e2e/gmbOwnerMock.ts before H2: `loc.review_sync_status = "PENDING";`
-    const loc = { review_sync_status: "OK" as const };
-    const oldStyleQueueSync = (l: { review_sync_status: string }) => {
-      l.review_sync_status = "PENDING";
+  it("STEP 11 proof #1: a queueSync that does NOT set PENDING (the pre-Phase-3 shape) fails the frontend's own 'still syncing' check", () => {
+    // The exact PRE-Phase-3 line this model's queueSync had: only `loc.next_review_sync_at = this.clock`.
+    const loc: { review_sync_status: string; next_review_sync_at: string | null } = { review_sync_status: "OK", next_review_sync_at: null };
+    const oldStyleQueueSync = (l: typeof loc) => {
+      l.next_review_sync_at = "2026-09-20T09:00:00+00:00";
+      // (deliberately NOT setting review_sync_status — this is the bug)
     };
     oldStyleQueueSync(loc);
-    expect(loc.review_sync_status).toBe("PENDING");
-    // ...which is exactly what the correct model's own behaviour (above) proves is NOT what cb7f729 does.
-    expect(loc.review_sync_status).not.toBe("OK");
+    // The frontend's own completion rule (`useGmbReviews.ts`): `awaiting && status !== "PENDING"` means DONE.
+    // Under the old buggy shape, status is still "OK" right after queueing — the exact premature-completion bug.
+    const frontendWouldConsiderThisDoneAlready = loc.review_sync_status !== "PENDING";
+    expect(frontendWouldConsiderThisDoneAlready).toBe(true); // this IS the bug, reproduced
+  });
+
+  it("the ineligible-location gate never sets PENDING and never mutates the location", () => {
+    const model = new GmbBackendModel();
+    const loc = model.locations.find((l) => l.id === "loc-1")!;
+    loc.enabled = false; // ineligible
+    loc.review_sync_status = "OK";
+    const before = loc.next_review_sync_at;
+    const res = model.respond({ method: "POST", path: "/gmb/locations/loc-1/sync", authorization: "Bearer t" });
+    expect(res.status).toBe(409);
+    expect(loc.review_sync_status).toBe("OK");
+    expect(loc.next_review_sync_at).toBe(before);
   });
 });
 

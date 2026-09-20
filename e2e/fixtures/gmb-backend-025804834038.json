@@ -1,0 +1,130 @@
+{
+  "_source": "backend commit 025804834038a858c702a1fe58d37e616e276d02 (gmb - harden review sync pending; parent 564ad86, itself descended from the locked 746f7ad), approved backend phase GMB-I1-PHASE-2",
+  "_supersedes_note": "e2e/fixtures/gmb-backend-cb7f729.json's own 'sync-queued-data-null' fixture is NOT wrong — the POST /sync SUCCESS ENVELOPE (data: null, message 'Review sync queued') is byte-identical before and after this phase — but its `derivedFrom` citation of `mark_due_now` is now stale for an ELIGIBLE location: that write path is `mark_queued` as of this commit (see GMB-I1-PHASE-2's own report). That older file is deliberately left UNCHANGED (historical fixtures are not silently rewritten); THIS file is the authoritative, currently-accurate source for every review-sync-specific behavior — the queue-time PENDING write, the eligibility gate, and the new 409.",
+  "_provenance": "CODE-DERIVED. Every fixture here was written by reading the gmb-service CODE at commit 025804834038a858c702a1fe58d37e616e276d02 (files named in each `derivedFrom`), NOT captured from a running backend. See GMB-I1-PHASE-2's own final report for the reviewed, tested implementation these fixtures describe.",
+  "_placeholders": {
+    "<datetime>": "any ISO-8601 timestamp string",
+    "<request-id>": "any non-empty string (the real value is a per-request UUID)"
+  },
+  "_dsl": {
+    "arrange": "merged directly onto the default loc-1/acc-1 BEFORE the request — models a location/account already in a specific state, e.g. disabled or already-synced",
+    "expectLocationAfter": "asserted against loc-1 AFTER the request — proves a side effect the response envelope alone doesn't show",
+    "match": "'exact' compares the whole response; 'subset' compares only the listed keys of `data`"
+  },
+  "fixtures": [
+    {
+      "id": "sync-eligible-queue-sets-pending",
+      "kind": "success + data:null, with a side effect",
+      "derivedFrom": [
+        "gmb-service/app/services/review_query_service.py::ReviewQueryService.request_sync",
+        "gmb-service/app/repositories/gmb_location_repository.py::GmbLocationRepository.mark_queued"
+      ],
+      "arrange": { "location": { "enabled": true, "review_sync_status": "OK" } },
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 200,
+      "response": { "success": true, "message": "Review sync queued", "data": null, "errors": [], "metadata": null },
+      "expectLocationAfter": { "review_sync_status": "PENDING" }
+    },
+    {
+      "id": "sync-ineligible-disabled-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/review_query_service.py::ReviewQueryService.request_sync (the `enabled` gate)"],
+      "arrange": { "location": { "enabled": false, "review_sync_status": "OK" } },
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This location can't be synced right now",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This location can't be synced right now" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectLocationAfter": { "review_sync_status": "OK" }
+    },
+    {
+      "id": "sync-ineligible-disconnected-account-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/review_query_service.py::ReviewQueryService.request_sync (the account `connected` gate)"],
+      "arrange": { "location": { "enabled": true, "review_sync_status": "OK" }, "account": { "connected": false } },
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This location can't be synced right now",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This location can't be synced right now" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectLocationAfter": { "review_sync_status": "OK" }
+    },
+    {
+      "id": "sync-ineligible-missing-google-resource-409",
+      "kind": "409",
+      "derivedFrom": [
+        "gmb-service/app/services/review_query_service.py::ReviewQueryService.request_sync (the `google_location_resource` gate)"
+      ],
+      "arrange": { "location": { "enabled": true, "review_sync_status": "OK", "google_location_resource": null } },
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/sync" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This location can't be synced right now",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This location can't be synced right now" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectLocationAfter": { "review_sync_status": "OK" }
+    },
+    {
+      "id": "sync-pending-location-read",
+      "kind": "success (discovery reflects a queued sync)",
+      "derivedFrom": ["gmb-service/app/schemas/location.py::GmbLocationResponse (review_sync_status)"],
+      "arrange": { "location": { "review_sync_status": "PENDING" } },
+      "request": { "method": "GET", "path": "/gmb/accounts/acc-1/locations" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "data": [{ "id": "loc-1", "review_sync_status": "PENDING" }] }
+    },
+    {
+      "id": "sync-terminal-ok-read",
+      "kind": "success (discovery reflects a completed sync — OK)",
+      "derivedFrom": ["gmb-service/app/services/review_sync_service.py::ReviewSyncService.sync_location"],
+      "arrange": { "location": { "review_sync_status": "OK", "last_review_sync_error": null } },
+      "request": { "method": "GET", "path": "/gmb/accounts/acc-1/locations" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "data": [{ "id": "loc-1", "review_sync_status": "OK" }] }
+    },
+    {
+      "id": "sync-terminal-partial-read",
+      "kind": "success (discovery reflects a completed sync — PARTIAL)",
+      "derivedFrom": ["gmb-service/app/services/review_sync_service.py::ReviewSyncService.sync_location"],
+      "arrange": { "location": { "review_sync_status": "PARTIAL", "last_review_sync_error": "Google rate limit reached — will retry later" } },
+      "request": { "method": "GET", "path": "/gmb/accounts/acc-1/locations" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "data": [{ "id": "loc-1", "review_sync_status": "PARTIAL", "last_review_sync_error": "Google rate limit reached — will retry later" }] }
+    },
+    {
+      "id": "sync-terminal-failed-read",
+      "kind": "success (discovery reflects a completed sync — FAILED)",
+      "derivedFrom": [
+        "gmb-service/app/services/review_sync_service.py::ReviewSyncService.sync_location (FAILED never updates last_review_sync_at)"
+      ],
+      "arrange": {
+        "location": {
+          "review_sync_status": "FAILED",
+          "last_review_sync_error": "Google rate limit reached — will retry later",
+          "last_review_sync_at": null
+        }
+      },
+      "request": { "method": "GET", "path": "/gmb/accounts/acc-1/locations" },
+      "status": 200,
+      "match": "subset",
+      "response": {
+        "success": true,
+        "data": [{ "id": "loc-1", "review_sync_status": "FAILED", "last_review_sync_error": "Google rate limit reached — will retry later", "last_review_sync_at": null }]
+      }
+    }
+  ]
+}

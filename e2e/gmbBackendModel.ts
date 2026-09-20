@@ -21,6 +21,11 @@
  */
 
 export const BACKEND_COMMIT = "cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2";
+/** GMB-I1-PHASE-2 ("gmb - harden review sync pending"): the review-sync-specific behavior below
+ * (`queueSync`'s eligibility gate + queue-time PENDING, `markQueued`) represents THIS later commit —
+ * everything else in this model is still accurate to `BACKEND_COMMIT` above (confirmed by the
+ * GMB-HARDEN-2A/2C delta audits: no other GMB-relevant backend change landed between the two). */
+export const SYNC_CONTRACT_COMMIT = "025804834038a858c702a1fe58d37e616e276d02";
 export const NOW = "2026-09-20T09:00:00+00:00";
 /** When a finished sync reschedules the location (`now + interval + jitter`). */
 export const NEXT_SYNC = "2026-09-20T09:35:00+00:00";
@@ -985,15 +990,35 @@ export class GmbBackendModel {
     const rev = this.find(this.reviews, reviewId);
     return rev ? { status: 200, body: success(presentReview(rev)) } : notFound("Review not found");
   }
-  /** `ReviewQueryService.request_sync` → `mark_due_now`: ONLY `next_review_sync_at = now`. No status change, no data. */
+  /**
+   * `ReviewQueryService.request_sync` (backend commit 025804834038a858c702a1fe58d37e616e276d02,
+   * "gmb - harden review sync pending", GMB-I1-PHASE-2 — see `docs/GMB_FRONTEND_INTEGRATION.md`'s
+   * `POST /gmb/locations/{id}/sync` note). Before queueing, the SAME three gates the worker's own
+   * `get_due_for_review_sync` selects on: `enabled`, the owning account `connected`, and
+   * `google_location_resource` present. An ineligible location is refused outright — 409
+   * `{code:"CONFLICT", message:"This location can't be synced right now"}` — never mutated, never
+   * silently queued into a PENDING the worker could never resolve.
+   *
+   * An eligible location atomically gets `next_review_sync_at = now` AND `review_sync_status =
+   * PENDING` (`markQueued`) — the exact write `GmbLocationRepository.mark_queued` performs. `data:
+   * null`, message unchanged from before this phase.
+   */
   protected queueSync(locationId: string): ModelResponse {
     const loc = this.location(locationId);
     if (!loc) return notFound(GmbBackendModel.NO_LOCATION);
-    this.markDueNow(loc);
+    const account = this.find(this.accounts, loc.gmb_account_id);
+    if (!loc.enabled || !account?.connected || loc.google_location_resource === null) {
+      return conflict("This location can't be synced right now");
+    }
+    this.markQueued(loc);
     return { status: 200, body: success(null, "Review sync queued") };
   }
-  protected markDueNow(loc: MockLocation) {
+  /** The atomic queue-time write (see `queueSync`'s own docstring). Deliberately separate from
+   * `finishSync` (the worker's own terminal write) — same reasoning the real repository's
+   * `mark_queued`/`save_review_sync_result` split documents. */
+  protected markQueued(loc: MockLocation) {
     loc.next_review_sync_at = this.clock;
+    loc.review_sync_status = "PENDING";
   }
 
   /* -------------------------------------------------------------------------------- replies */

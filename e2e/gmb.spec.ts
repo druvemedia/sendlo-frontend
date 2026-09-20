@@ -376,6 +376,11 @@ test.describe("reviews", () => {
 
   test("sync: 'Sync queued' never claims the reviews are updated; a manual check + finished sync refreshes the list", async ({ page }) => {
     const { mock } = await start(page);
+    // GMB-I1-PHASE-2/3: the backend now atomically sets PENDING at queue time, and only an ELIGIBLE
+    // location (enabled + connected account + a Google resource) can be queued at all — loc-1 defaults
+    // to disabled (see `GmbBackendModel.seedDefaultLocations`), so it must be enabled first, exactly
+    // like a real owner would before this flow is reachable.
+    mock.locations.find((l) => l.id === "loc-1")!.enabled = true;
     mock.seedReviews("loc-1", 2);
     await page.goto(LOC("loc-1", "reviews"));
     await expect(page.getByText("Reviewer 1")).toBeVisible();
@@ -390,6 +395,8 @@ test.describe("reviews", () => {
     expect(mock.count(/POST \/gmb\/locations\/loc-1\/sync/)).toBe(1);
     expect(listGets()).toBe(1);
     expect(discovery()).toBe(1);
+    // The backend really did set PENDING atomically with the queue — not a test-only fiction.
+    expect(mock.locations.find((l) => l.id === "loc-1")?.review_sync_status).toBe("PENDING");
 
     // the sync is still queued: a manual check reports it, and does NOT refetch the list
     await btn(page, /check sync status/i).click();
@@ -404,6 +411,80 @@ test.describe("reviews", () => {
     await expect(page.getByRole("navigation", { name: /reviews pagination/i })).toContainText("5 reviews");
     expect(listGets()).toBe(2);
     expect(discovery()).toBe(3);
+  });
+
+  for (const terminal of ["PARTIAL", "FAILED"] as const) {
+    test(`sync: a ${terminal} terminal result also stops 'still syncing' and is shown, without ever invalidating the list`, async ({
+      page,
+    }) => {
+      const { mock } = await start(page);
+      mock.locations.find((l) => l.id === "loc-1")!.enabled = true;
+      mock.seedReviews("loc-1", 1);
+      await page.goto(LOC("loc-1", "reviews"));
+      const listGets = () => mock.count(/GET \/gmb\/locations\/loc-1\/reviews/);
+      await expect(page.getByText("Reviewer 1")).toBeVisible();
+
+      await btn(page, "Sync reviews").click();
+      await expect(page.getByText(/sync queued/i)).toBeVisible();
+      await btn(page, /check sync status/i).click();
+      await expect(page.getByText(/still syncing/i)).toBeVisible();
+
+      mock.finishSync("loc-1", terminal);
+      await btn(page, /check sync status/i).click();
+      await expect(page.getByText(/still syncing/i)).toHaveCount(0);
+      await expect(page.getByText(terminal === "PARTIAL" ? "Partially synced" : "Failed")).toBeVisible();
+      if (terminal === "FAILED") {
+        await expect(page.getByText(/rate limit reached/i)).toBeVisible(); // finishSync's own sanitized error copy
+      }
+      // A terminal result IS still a completion — the list is invalidated exactly once, same as the OK case
+      // (already proven request-by-request above); here just confirm it happened at all, not zero times.
+      expect(listGets()).toBeGreaterThanOrEqual(2);
+    });
+  }
+
+  test("sync: a disabled location is refused with 409 before ever being queued", async ({ page }) => {
+    // loc-1 is disabled by default — no arrange needed; this IS the eligibility gate's own default case.
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+
+    await btn(page, "Sync reviews").click();
+
+    await expect(alerts(page).filter({ hasText: /can.t be synced right now/i })).toBeVisible();
+    await expect(page.getByText(/sync queued/i)).toHaveCount(0);
+    expect(mock.locations.find((l) => l.id === "loc-1")?.review_sync_status).not.toBe("PENDING");
+    expect(mock.count(/GET \/gmb\/locations\/loc-1\/reviews/)).toBe(1); // never re-fetched
+  });
+
+  test("sync: a disconnected account is refused with 409, without disturbing the page already loaded", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.locations.find((l) => l.id === "loc-1")!.enabled = true;
+    mock.seedReviews("loc-1", 1);
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+    // Disconnect AFTER the page has already loaded — isolates the sync eligibility gate itself from the
+    // separate (already-covered elsewhere) "a disconnected account's own UI" behavior.
+    mock.accounts[0].connected = false;
+
+    await btn(page, "Sync reviews").click();
+
+    await expect(alerts(page).filter({ hasText: /can.t be synced right now/i })).toBeVisible();
+    await expect(page.getByText(/sync queued/i)).toHaveCount(0);
+    expect(mock.locations.find((l) => l.id === "loc-1")?.review_sync_status).not.toBe("PENDING");
+  });
+
+  test("sync: a location with no Google resource (expired Content) is refused with 409", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-4", 1); // loc-4 is enabled, but google_location_resource is already null by default
+    await page.goto(LOC("loc-4", "reviews"));
+    await expect(page.getByText("Reviewer 1")).toBeVisible();
+
+    await btn(page, "Sync reviews").click();
+
+    await expect(alerts(page).filter({ hasText: /can.t be synced right now/i })).toBeVisible();
+    await expect(page.getByText(/sync queued/i)).toHaveCount(0);
+    expect(mock.locations.find((l) => l.id === "loc-4")?.review_sync_status).not.toBe("PENDING");
   });
 
   test("a rate-limited sync shows friendly copy and is not resent", async ({ page }) => {
