@@ -6,7 +6,10 @@ import {
   hasFrontendControlChars,
   validateBody,
 } from "../../../e2e/gmbBackendModel";
-import { assertFixture, fixtures, runFixture } from "./fixtureRunner";
+import { assertFixture, fixtures, loadFixtureFile, runFixture } from "./fixtureRunner";
+import i3FixturesFile from "../../../e2e/fixtures/gmb-backend-i3-approve-state.json";
+
+const i3Fixtures = loadFixtureFile(i3FixturesFile).fixtures;
 
 /**
  * STEP 15: proves the reconciliation actually changed observable behaviour, and that the drift guards would have
@@ -126,5 +129,118 @@ describe("5. applying the frontend's stricter post validation inside the mock is
     // the real backend accepts — the two functions genuinely disagree on this exact input, which is the point.
     expect(hasFrontendControlChars(body)).toBe(true);
     expect(hasFrontendControlChars(body)).not.toBe(hasBackendControlChars(body));
+  });
+});
+
+describe("6. GMB-I3-PHASE-4: approve() must reject a non-draft state, for both posts and replies", () => {
+  /**
+   * Before I3-PHASE-1/2, `approvePost`/`approveReply` had NO state guard at all — any state with a
+   * draft was silently accepted, exactly mirroring the real pre-I3 backend's own
+   * `_locked_post(allowed_statuses=None)` / `_locked_current_draft` call sites. This is the mock's own
+   * proof that the CURRENT model rejects it, and a structural reproduction of the old bug proving these
+   * assertions have teeth (same shape as section 2's queueSync proof above).
+   */
+  it("the CORRECT model rejects approve() from PUBLISH_UNKNOWN for a post — this IS the confirmed duplicate-post vulnerability's fix", () => {
+    const model = new GmbBackendModel();
+    model.seedPost({ id: "post-1", gmb_location_id: "loc-1", workflow_status: "PUBLISH_UNKNOWN" });
+    const res = model.respond({ method: "POST", path: "/gmb/posts/post-1/approve", authorization: "Bearer t" });
+    expect(res.status).toBe(409);
+    const post = model.posts.find((p) => p.id === "post-1")!;
+    expect(post.workflow_status).toBe("PUBLISH_UNKNOWN"); // never silently flipped to APPROVED
+  });
+
+  it("STEP 11 proof: an approvePost with NO state guard (the pre-I3-PHASE-1 shape) would let PUBLISH_UNKNOWN -> approve -> publish reach a blind create", () => {
+    // The exact PRE-I3 shape this model's approvePost had: unconditionally set APPROVED, no check at all.
+    const post: { workflow_status: string; google_post_resource_id: string | null } = { workflow_status: "PUBLISH_UNKNOWN", google_post_resource_id: null };
+    const oldStyleApprovePost = (p: typeof post) => {
+      p.workflow_status = "APPROVED"; // (deliberately NOT checking the prior state — this is the bug)
+    };
+    oldStyleApprovePost(post);
+    // publish()'s own gate only ever looks at CURRENT workflow_status, never history — so the bypass
+    // reaches the "safe to create" branch with no resource id, exactly the duplicate-post risk.
+    const publishWouldNowProceedAsIfNeverAttempted = post.workflow_status === "APPROVED" && post.google_post_resource_id === null;
+    expect(publishWouldNowProceedAsIfNeverAttempted).toBe(true); // this IS the bug, reproduced
+  });
+
+  it("the CORRECT model rejects approve() from CONFLICT for a reply, with the conflict-specific message, not the generic one", () => {
+    const model = new GmbBackendModel();
+    model.seedReviews("loc-1", 1);
+    model.seedReply("rev-1", { workflow_status: "CONFLICT", publish_error: "Google already has a different reply for this review" });
+    const res = model.respond({ method: "POST", path: "/gmb/reviews/rev-1/reply/approve", authorization: "Bearer t" });
+    expect(res.status).toBe(409);
+    expect(res.body?.message).toBe("Google already has a different reply for this review. Edit and re-approve to publish a new one.");
+    expect(res.body?.message).not.toBe("This reply has already been approved. Edit it to approve a new version.");
+    expect(model.replies["rev-1"].workflow_status).toBe("CONFLICT"); // never silently flipped to APPROVED
+  });
+
+  it("approve() still succeeds normally from GENERATED/EDITED for both posts and replies — the fix is a gate, not a lockout", () => {
+    const model = new GmbBackendModel();
+    model.seedPost({ id: "post-1", gmb_location_id: "loc-1", workflow_status: "GENERATED" });
+    model.seedReviews("loc-1", 1);
+    model.seedReply("rev-1", { workflow_status: "EDITED", reply_text: "An edited reply." });
+
+    const postRes = model.respond({ method: "POST", path: "/gmb/posts/post-1/approve", authorization: "Bearer t" });
+    const replyRes = model.respond({ method: "POST", path: "/gmb/reviews/rev-1/reply/approve", authorization: "Bearer t" });
+
+    expect(postRes.status).toBe(200);
+    expect(model.posts.find((p) => p.id === "post-1")!.workflow_status).toBe("APPROVED");
+    expect(replyRes.status).toBe(200);
+    expect(model.replies["rev-1"].workflow_status).toBe("APPROVED");
+  });
+
+  it("the golden fixtures for both commits are exactly this shape, so any regression back to an unguarded approve fails the fixture suite", () => {
+    const f = i3Fixtures.find((x) => x.id === "post-approve-from-publish-unknown-is-409")!;
+    const { model, response } = runFixture(f);
+    expect(() => assertFixture(f, model, response)).not.toThrow();
+  });
+});
+
+describe("7. GMB-I3-PHASE-4: stale-client (two-tab) approve is rejected against CURRENT persisted state, never a client's stale belief", () => {
+  /**
+   * There is no per-tab/per-client object in this architecture — `GmbBackendModel` itself IS the single
+   * shared backend both "tabs" address, so "Tab A"/"Tab B" below are just two independent sequences of
+   * `model.respond(...)` calls against the SAME model instance, exactly like two browser tabs hitting
+   * the same real backend would. The point: the model's answer depends only on what is CURRENTLY
+   * persisted, never on which "tab" is asking or what it last saw — proving this does not (and must
+   * not) rely on any frontend button-visibility guard.
+   */
+  it("post: Tab A's publish lands in PUBLISH_UNKNOWN; Tab B — still showing the pre-publish APPROVED state — sends approve() blind and is rejected", () => {
+    const model = new GmbBackendModel();
+    model.seedPost({ id: "post-1", gmb_location_id: "loc-1", workflow_status: "APPROVED" });
+    model.queuePostOutcome("post-1", "unknown");
+
+    // Tab A: publishes; the outcome is ambiguous -> PUBLISH_UNKNOWN.
+    const tabAPublish = model.respond({ method: "POST", path: "/gmb/posts/post-1/publish", authorization: "Bearer t" });
+    expect(tabAPublish.status).toBe(502);
+    expect(model.posts.find((p) => p.id === "post-1")!.workflow_status).toBe("PUBLISH_UNKNOWN");
+
+    // Tab B never saw any of that — its last known state was APPROVED (a stale UI still showing the
+    // Approve control, or a direct API caller) — and sends approve() blind.
+    const tabBApprove = model.respond({ method: "POST", path: "/gmb/posts/post-1/approve", authorization: "Bearer t" });
+
+    expect(tabBApprove.status).toBe(409);
+    expect(tabBApprove.body?.message).toBe(
+      "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically",
+    );
+    expect(model.posts.find((p) => p.id === "post-1")!.workflow_status).toBe("PUBLISH_UNKNOWN"); // Tab B's call changed nothing
+  });
+
+  it("reply: Tab A's publish lands in CONFLICT; Tab B — still showing the pre-publish APPROVED state — sends approve() blind and is rejected", () => {
+    const model = new GmbBackendModel();
+    model.seedReviews("loc-1", 1);
+    model.seedReply("rev-1", { workflow_status: "APPROVED", approved_text: "Thanks so much!" });
+    model.queueReplyOutcome("rev-1", "conflict");
+
+    // Tab A: publishes; Google already has a different reply -> CONFLICT.
+    const tabAPublish = model.respond({ method: "POST", path: "/gmb/reviews/rev-1/reply/publish", authorization: "Bearer t" });
+    expect(tabAPublish.status).toBe(409);
+    expect(model.replies["rev-1"].workflow_status).toBe("CONFLICT");
+
+    // Tab B never saw any of that — sends approve() blind, believing it is still APPROVED (or earlier).
+    const tabBApprove = model.respond({ method: "POST", path: "/gmb/reviews/rev-1/reply/approve", authorization: "Bearer t" });
+
+    expect(tabBApprove.status).toBe(409);
+    expect(tabBApprove.body?.message).toBe("Google already has a different reply for this review. Edit and re-approve to publish a new one.");
+    expect(model.replies["rev-1"].workflow_status).toBe("CONFLICT"); // Tab B's call changed nothing
   });
 });

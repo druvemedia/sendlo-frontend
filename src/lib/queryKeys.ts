@@ -155,4 +155,10 @@ export const qk = {
   gmbPosts: (locationId: string, page: number, pageSize: number) =>
     ["gmb", "locations", locationId, "posts", page, pageSize] as const,
   gmbPost: (postId: string) => ["gmb", "posts", postId] as const,
+  // GMB-10G recurring post series. There is deliberately NO standalone schedule query key — a one-time
+  // schedule (GMB-10F) is only ever read embedded in `gmbPost`/`gmbPosts` above, never fetched on its
+  // own, so there is nothing separate to key.
+  gmbPostSeriesAll: (locationId: string) => ["gmb", "locations", locationId, "post-series"] as const,
+  gmbPostSeries: (seriesId: string) => ["gmb", "post-series", seriesId] as const,
+  gmbSeriesOccurrences: (seriesId: string, page: number) => ["gmb", "post-series", seriesId, "occurrences", page] as const,
 };

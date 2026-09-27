@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { ReplyEditor } from "@/components/gmb/reply-editor";
 import { ReplyWorkflowActions } from "@/components/gmb/reply-workflow-actions";
-import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
+import { ReplyOriginBadge, WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
 import { useGmbReplyStatus } from "@/hooks/gmb/useGmbReply";
 import { isGmbNotFound } from "@/lib/gmbErrors";
-import { googleReplyStateLabel, replyGuards } from "@/lib/gmbReply";
+import { googleReplyStateLabel, holdReasonLabel, replyGuards } from "@/lib/gmbReply";
 import type { GmbReply, GmbReview } from "@/types/gmb";
 
 const EDIT_RESETS_APPROVAL = "Saving an edit returns this reply to “Edited” — you'll need to approve it again before it can be published.";
@@ -21,6 +21,14 @@ const FROZEN_TITLES: Record<string, string | undefined> = {
   PUBLISH_FAILED: "Approved text (publish failed)",
   CONFLICT: "Your approved draft",
 };
+
+/** GMB-9H/9I: workflow states whose own block ALREADY explains the hold (PUBLISH_FAILED's
+ * `publish_error`, CONFLICT's Google-reply block) — showing `hold_reason` again there would be a
+ * second, redundant explanation of the exact same fact. Shown only for the states where automation
+ * held an attempt WITHOUT changing `workflow_status` at all (the attempt is left exactly as it was —
+ * see the backend's own `_hold_automated_attempt` docstring), which would otherwise be entirely
+ * invisible to the owner. */
+const HOLD_REASON_SHOWN_FOR = new Set(["GENERATED", "EDITED", "APPROVED"]);
 
 function Block({ title, children, tone }: { title: string; children: React.ReactNode; tone?: "warning" | "destructive" }) {
   const border = tone === "warning" ? "border-warning/50 bg-warning/10" : tone === "destructive" ? "border-destructive/30 bg-destructive/5" : "border-border bg-card";
@@ -64,10 +72,20 @@ export function ReplyWorkflowPanel({ review, onUnavailable }: { review: GmbRevie
   return (
     <section aria-labelledby={`gmb-reply-${review.id}`} className="space-y-3 rounded-2xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={`gmb-reply-${review.id}`} className="text-[13px] font-semibold">
-          Your reply
-        </h3>
-        {reply && <WorkflowStatusBadge status={workflow} />}
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Sendlo generated response
+          </p>
+          <h3 id={`gmb-reply-${review.id}`} className="text-[13px] font-semibold">
+            Your reply
+          </h3>
+        </div>
+        {reply && (
+          <span className="flex items-center gap-1.5">
+            <ReplyOriginBadge origin={reply.origin} />
+            <WorkflowStatusBadge status={workflow} />
+          </span>
+        )}
       </div>
 
       {responseStatus === "none" && (
@@ -150,6 +168,29 @@ function ReplyBody({
         <p role="status" className="text-sm font-medium">
           Published to Google{publishedAt ? <span className="font-normal text-muted-foreground"> · {publishedAt}</span> : null}
         </p>
+      )}
+      {(status === "APPROVED" || status === "PUBLISHED") && reply.approved_by && (
+        <p className="text-[11px] text-muted-foreground">
+          {reply.approved_by === "AUTOMATION_RULE" ? "Approved automatically by Sendlo's automation" : "Approved by you"}
+        </p>
+      )}
+      {status === "PUBLISHED" && reply.published_text && reply.published_text !== reply.approved_text && (
+        <p className="text-xs text-muted-foreground">
+          You&apos;ve approved a newer edit that hasn&apos;t been published yet — publish again to replace what&apos;s live.
+        </p>
+      )}
+
+      {/* GMB-9H/9I: automation can hold an attempt exactly as-is (no workflow_status change at all —
+          see `HOLD_REASON_SHOWN_FOR`'s own comment) while waiting on the owner. Workflow status stays
+          authoritative for what actions are available (`replyGuards` never reads `hold_reason`); this
+          is purely an explanation, never an override, and never shown for a null hold_reason. */}
+      {status && HOLD_REASON_SHOWN_FOR.has(status) && reply.hold_reason && (
+        <Block title="Sendlo's automation couldn't publish this automatically">
+          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>{holdReasonLabel(reply.hold_reason)}</span>
+          </p>
+        </Block>
       )}
 
       {status === "PUBLISH_FAILED" && (

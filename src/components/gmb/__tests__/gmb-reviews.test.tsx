@@ -13,6 +13,7 @@ import {
   makeAutomation,
   makeLocation,
   makeReply,
+  makeReplySummary,
   makeReview,
   renderWithClient,
   replyStatus,
@@ -142,6 +143,27 @@ describe("Review list", () => {
     expect(screen.getAllByText("Replied on Google")).toHaveLength(1);
   });
 
+  it("GMB-9G: shows the reviewer's profile photo and an attachment count badge for reviews with media", async () => {
+    serve({
+      reviews: [
+        makeReview({
+          id: "a",
+          reviewer_display_name: "Jane D.",
+          reviewer_profile_photo_url: "https://lh3.example/jane.jpg",
+          media: [
+            { type: "IMAGE", thumbnail_url: "https://lh3.example/p1.jpg", video_url: null, label: null },
+            { type: "IMAGE", thumbnail_url: "https://lh3.example/p2.jpg", video_url: null, label: null },
+          ],
+        }),
+        makeReview({ id: "b", reviewer_display_name: "Bob", media: [] }),
+      ],
+    });
+    const { container } = renderWithClient(<GmbWorkspace />);
+    await screen.findByText("Jane D.");
+    expect(container.querySelector('img[src="https://lh3.example/jane.jpg"]')).toBeInTheDocument();
+    expect(screen.getByText("2 attachments")).toBeInTheDocument();
+  });
+
   it("rows link to ?review=<id>, and the list never fetches any reply state", async () => {
     serve({ reviews: [makeReview({ id: "a" }), makeReview({ id: "b", reviewer_display_name: "Bob" })] });
     renderWithClient(<GmbWorkspace />);
@@ -149,6 +171,70 @@ describe("Review list", () => {
     expect(links.map((l) => l.getAttribute("href")).join(" ")).toContain("review=a");
     await new Promise((r) => setTimeout(r, 100));
     expect(seen.filter((s) => s.includes("/reply"))).toEqual([]);
+  });
+
+  describe("GMB-9H/9I: review.reply — list-level workflow state", () => {
+    it("a review with no reply attempt shows no workflow badge", async () => {
+      serve({ reviews: [makeReview({ id: "a", reply: null })] });
+      renderWithClient(<GmbWorkspace />);
+      await screen.findByText("Jane D.");
+      expect(screen.queryByText(/ai draft|edited|approved|published|conflicts with google|publish failed/i)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["GENERATED", "AI draft"],
+      ["EDITED", "Edited"],
+      ["APPROVED", "Approved"],
+      ["PUBLISHED", "Published"],
+      ["PUBLISH_FAILED", "Publish failed"],
+      ["CONFLICT", "Conflicts with Google"],
+    ] as const)("workflow_status %s renders as %s, straight from the list response", async (status, label) => {
+      serve({ reviews: [makeReview({ id: "a", reply: makeReplySummary({ workflow_status: status }) })] });
+      renderWithClient(<GmbWorkspace />);
+      await screen.findByText("Jane D.");
+      expect(await screen.findByText(label)).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(seen.filter((s) => s.includes("/reply"))).toEqual([]); // still zero per-row requests
+    });
+
+    it("origin OWNER shows 'Manual', origin AUTOMATION shows 'Automated'", async () => {
+      serve({
+        reviews: [
+          makeReview({ id: "a", reply: makeReplySummary({ origin: "OWNER" }) }),
+          makeReview({ id: "b", reviewer_display_name: "Bob", reply: makeReplySummary({ origin: "AUTOMATION" }) }),
+        ],
+      });
+      renderWithClient(<GmbWorkspace />);
+      await screen.findByText("Jane D.");
+      expect(screen.getByText("Manual")).toBeInTheDocument();
+      expect(screen.getByText("Automated")).toBeInTheDocument();
+    });
+
+    it("a held automation attempt (non-null hold_reason on a still-GENERATED/APPROVED row) is flagged 'Needs attention'", async () => {
+      serve({ reviews: [makeReview({ id: "a", reply: makeReplySummary({ origin: "AUTOMATION", workflow_status: "APPROVED", hold_reason: "CONSENT_REVOKED" }) })] });
+      renderWithClient(<GmbWorkspace />);
+      await screen.findByText("Jane D.");
+      expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+    });
+
+    it("a PUBLISHED row (hold_reason always null there) is never flagged 'Needs attention'", async () => {
+      serve({ reviews: [makeReview({ id: "a", reply: makeReplySummary({ workflow_status: "PUBLISHED", hold_reason: null }) })] });
+      renderWithClient(<GmbWorkspace />);
+      await screen.findByText("Jane D.");
+      expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
+    });
+
+    it("list and detail agree on workflow_status for the same review (no second, competing definition)", async () => {
+      search = `${BASE_SEARCH}&review=rev-1`;
+      serve({ reviews: [makeReview({ id: "rev-1", reply: makeReplySummary({ workflow_status: "APPROVED", origin: "OWNER" }) })] });
+      server.use(
+        http.get(`${GMB_BASE}/gmb/reviews/rev-1`, () => HttpResponse.json(envelope(makeReview({ id: "rev-1", reply: makeReplySummary({ workflow_status: "APPROVED", origin: "OWNER" }) })))),
+        http.get(`${GMB_BASE}/gmb/reviews/rev-1/reply`, () => HttpResponse.json(envelope(replyStatus(makeReply({ workflow_status: "APPROVED", origin: "OWNER" }))))),
+      );
+      renderWithClient(<GmbWorkspace />);
+      expect(await screen.findByText(/approved — ready to publish/i)).toBeInTheDocument();
+      expect(screen.getByText("Approved", { exact: true })).toBeInTheDocument(); // the detail panel's own badge
+    });
   });
 
   it("empty → 'No reviews yet'", async () => {

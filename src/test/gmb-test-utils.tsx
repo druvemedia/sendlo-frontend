@@ -5,14 +5,27 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import type {
   GmbAccount,
+  GmbAutomationConsent,
   GmbAutomationSettings,
   GmbBusinessContext,
   GmbLocation,
   GmbPost,
+  GmbPostSchedule,
+  GmbPostSeries,
+  GmbPostSeriesOccurrence,
   GmbReply,
   GmbReplyStatus,
   GmbReview,
+  GmbReviewMediaItem,
+  GmbReviewReplySummary,
 } from "@/types/gmb";
+
+/** The literal `current_consent_text_version`/`consent_text_version` value every GMB-9I fixture
+ * defaults to — kept as ONE local test constant (never imported by production code; see
+ * `src/lib/gmbConsent.ts`'s own header for why no such constant lives there any more). A test that
+ * must prove the frontend does NOT fall back to a hardcoded value uses a visibly different literal
+ * instead of this one (see `automation-status.test.tsx`'s "no hardcoded version" cases). */
+export const TEST_CONSENT_TEXT_VERSION = "gmb-reply-automation-consent-2026-09-21-v1";
 
 /** gmb-service base for MSW handlers — matches vitest.config.ts `NEXT_PUBLIC_GMB_API_URL`. */
 export const GMB_BASE = "http://gmb.test/api/v1";
@@ -166,29 +179,80 @@ export function makeContext(over: Partial<GmbBusinessContext> = {}): GmbBusiness
     preferred_phrases: ["Thanks for stopping by"],
     sign_off: "— The Acme team",
     escalation_contact: "help@acme.example",
+    time_zone: "Asia/Kolkata",
     created_by_admin_id: null,
     updated_at: "2026-09-19T10:00:00+00:00",
+    has_logo: false,
     ...over,
   };
 }
 
-/** Automation settings; defaults to a NON-default state so saving values differ from the server's. */
+/** Automation settings; defaults to a NON-default state so saving values differ from the server's.
+ * `reply_mode` defaults to APPROVAL_REQUIRED (the product default) with no consent — override both
+ * together for an AUTO_4_5 scenario, mirroring how the real backend keeps them in lockstep.
+ * `current_consent_text_version` (GMB-9H) is always present, even with no consent ever granted. */
 export function makeAutomation(over: Partial<GmbAutomationSettings> = {}): GmbAutomationSettings {
   return {
     gmb_location_id: "loc-1",
     status: "AUTOMATION_DISABLED",
     auto_reply_min_rating: 2,
     auto_reply_max_rating: 4,
+    reply_mode: "APPROVAL_REQUIRED",
+    automation_consent: null,
+    current_consent_text_version: TEST_CONSENT_TEXT_VERSION,
     ...over,
   };
 }
 
+/** An active (unrevoked) consent grant; override per test. `revoked_by_user_id` (GMB-9H) defaults to
+ * `null` (not revoked) — set it alongside `revoked_at` for a revoked-consent fixture. */
+export function makeConsent(over: Partial<GmbAutomationConsent> = {}): GmbAutomationConsent {
+  return {
+    granted_at: "2026-09-21T10:00:00+00:00",
+    granted_by_user_id: "user-1",
+    effective_from: "2026-09-21T10:00:00+00:00",
+    revoked_at: null,
+    revoked_by_user_id: null,
+    consent_text_version: TEST_CONSENT_TEXT_VERSION,
+    ...over,
+  };
+}
+
+/** GMB-9H: a review-list/detail reply summary; defaults to a fresh, OWNER-origin GENERATED draft
+ * (mirrors `makeReply()`'s own defaults) with no hold. Override per test — see `makeReply` for the
+ * full-detail twin these fields are a strict subset of. */
+export function makeReplySummary(over: Partial<GmbReviewReplySummary> = {}): GmbReviewReplySummary {
+  return {
+    workflow_status: "GENERATED",
+    origin: "OWNER",
+    approved_by: null,
+    published_text: null,
+    published_at: null,
+    publish_error: null,
+    hold_reason: null,
+    ...over,
+  };
+}
+
+export function makeMediaItem(over: Partial<GmbReviewMediaItem> = {}): GmbReviewMediaItem {
+  return {
+    type: "IMAGE",
+    thumbnail_url: "https://lh3.googleusercontent.com/fake-thumb.jpg",
+    video_url: null,
+    label: null,
+    ...over,
+  };
+}
+
+/** `reply` (GMB-9H) defaults to `null` — "no reply attempt generated yet for this review." Pass
+ * `{ reply: makeReplySummary({ ... }) }` for a review with a current attempt. */
 export function makeReview(over: Partial<GmbReview> = {}): GmbReview {
   return {
     id: "rev-1",
     gmb_location_id: "loc-1",
     google_review_id: "g-rev-1",
     reviewer_display_name: "Jane D.",
+    reviewer_profile_photo_url: null,
     reviewer_anonymous: false,
     star_rating: 5,
     comment: "Great service!",
@@ -197,13 +261,17 @@ export function makeReview(over: Partial<GmbReview> = {}): GmbReview {
     google_reply_comment: null,
     google_reply_state: null,
     google_review_reply_url: null,
+    media: [],
     reply_state: "DISCOVERED",
     last_synced_at: "2026-09-19T10:00:00+00:00",
+    reply: null,
     ...over,
   };
 }
 
-/** A reply draft; defaults to a fresh AI draft (GENERATED). */
+/** A reply draft; defaults to a fresh, OWNER-origin AI draft (GENERATED, never approved).
+ * `hold_reason` (GMB-9H) defaults to `null` — it is only ever non-null for an AUTOMATION-origin
+ * attempt, and this default is an OWNER one. */
 export function makeReply(over: Partial<GmbReply> = {}): GmbReply {
   return {
     attempt: 1,
@@ -218,6 +286,10 @@ export function makeReply(over: Partial<GmbReply> = {}): GmbReply {
     approved_at: null,
     published_at: null,
     publish_error: null,
+    origin: "OWNER",
+    approved_by: null,
+    published_text: null,
+    hold_reason: null,
     ...over,
   };
 }
@@ -257,6 +329,82 @@ export function makePost(over: Partial<GmbPost> = {}): GmbPost {
     edited_cta_url: null,
     approved_cta_action_type: null,
     approved_cta_url: null,
+    image_status: null,
+    image_url: null,
+    google_media_status: null,
+    schedule: null,
+    series: null,
+    ...over,
+  };
+}
+
+/** GMB-10F: a fresh SCHEDULED schedule for tomorrow morning; override per test. */
+export function makeSchedule(over: Partial<GmbPostSchedule> = {}): GmbPostSchedule {
+  return {
+    id: "sched-1",
+    post_id: "post-1",
+    status: "SCHEDULED",
+    scheduled_for: "2026-09-21T03:30:00+00:00",
+    time_zone: "Asia/Kolkata",
+    scheduled_for_local: "2026-09-21T09:00",
+    version: 1,
+    created_at: "2026-09-20T10:00:00+00:00",
+    cancelled_at: null,
+    published_at: null,
+    failure_reason: null,
+    failure_message: null,
+    utc_offset: "+05:30",
+    ...over,
+  };
+}
+
+/** GMB-10G: a fresh ACTIVE daily 09:00 series with an AUTO template; override per test. */
+export function makeSeries(over: Partial<GmbPostSeries> = {}): GmbPostSeries {
+  return {
+    id: "series-1",
+    gmb_location_id: "loc-1",
+    status: "ACTIVE",
+    paused_reason: null,
+    frequency_unit: "DAY",
+    interval: 1,
+    weekdays: [],
+    local_time: "09:00",
+    time_zone: "Asia/Kolkata",
+    start_date: "2026-09-20",
+    end_date: null,
+    max_occurrences: null,
+    template: { topic_mode: "AUTO", topic: null, details: null, cta_text: null, cta_action_type: null, cta_url: null },
+    version: 1,
+    pattern_version: 1,
+    consecutive_failures: 0,
+    consecutive_unapproved: 0,
+    created_at: "2026-09-20T10:00:00+00:00",
+    updated_at: "2026-09-20T10:00:00+00:00",
+    paused_at: null,
+    cancelled_at: null,
+    completed_at: null,
+    ...over,
+  };
+}
+
+/** GMB-10G: a fresh PENDING_GENERATION occurrence; override per test. */
+export function makeOccurrence(over: Partial<GmbPostSeriesOccurrence> = {}): GmbPostSeriesOccurrence {
+  return {
+    id: "occ-1",
+    series_id: "series-1",
+    occurrence_date: "2026-09-21",
+    scheduled_local: "2026-09-21T09:00",
+    scheduled_for: "2026-09-21T03:30:00+00:00",
+    time_zone: "Asia/Kolkata",
+    dst_adjusted: false,
+    status: "PENDING_GENERATION",
+    post_id: null,
+    schedule_id: null,
+    failure_reason: null,
+    failure_message: null,
+    created_at: "2026-09-20T10:00:00+00:00",
+    updated_at: "2026-09-20T10:00:00+00:00",
+    utc_offset: "+05:30",
     ...over,
   };
 }

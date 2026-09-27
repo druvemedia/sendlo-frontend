@@ -1,7 +1,7 @@
 {
   "_source": "backend commit cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2 (gmb - harden business context contract; parent 21406ed)",
   "_provenance": "CODE-DERIVED. These fixtures were written by reading the gmb-service and shared-lib CODE at that commit (files named in each `derivedFrom`). They were NOT captured from a running backend, and nothing here should be described as a live capture. GMB-HARDEN-3 (a real-backend harness) is where live captures belong.",
-  "_partiallySuperseded": "GMB-I1-PHASE-2 (backend commit 025804834038a858c702a1fe58d37e616e276d02) changed the review-sync contract: POST /gmb/locations/{id}/sync now atomically sets review_sync_status=PENDING for an eligible location, and returns a new 409 for an ineligible one. This file's own 'sync-queued-data-null' fixture below is NOT wrong — the POST's success ENVELOPE (data: null, message 'Review sync queued') is unchanged — but its `derivedFrom` citation of `mark_due_now` is now stale for that path (it's `mark_queued` as of that commit), and this file predates the PENDING/409 behavior entirely. Historical fixtures are deliberately left unedited here; the currently-accurate, review-sync-specific fixtures are in e2e/fixtures/gmb-backend-025804834038.json.",
+  "_partiallySuperseded": "GMB-I1-PHASE-2 (backend commit 025804834038a858c702a1fe58d37e616e276d02) changed the review-sync contract: POST /gmb/locations/{id}/sync now atomically sets review_sync_status=PENDING for an eligible location, and returns a new 409 for an ineligible one. This file's own 'sync-queued-data-null' fixture below is NOT wrong — the POST's success ENVELOPE (data: null, message 'Review sync queued') is unchanged — but its `derivedFrom` citation of `mark_due_now` is now stale for that path (it's `mark_queued` as of that commit), and this file predates the PENDING/409 behavior entirely. Historical fixtures are deliberately left unedited here; the currently-accurate, review-sync-specific fixtures are in e2e/fixtures/gmb-backend-025804834038.json. GMB-I3-PHASE-4 (backend commits b540f1190d13f3ca9482f9c4c994ea9cbdba7310 and cbf75bb8ba7a915578df326416f5d78f745c18e9) removed this file's own 'post-approve-from-publish-unknown-is-accepted' fixture outright, rather than leaving it in place stale: unlike the sync case above, that fixture's own `kind` label ('success (I-3: NO backend state guard on approve)') and its 200/APPROVED assertion described a genuine PRE-I3 vulnerability (approve() had no state guard at all, letting PUBLISH_UNKNOWN -> approve -> publish reach a blind duplicate Google create) as if it were simply this commit's ordinary, accepted behavior — leaving it in place would keep asserting that vulnerability is still correct, which it no longer is. The corrected contract (approve now 409s from PUBLISH_UNKNOWN, and from every other non-draft state, for both posts and replies) is pinned in the new e2e/fixtures/gmb-backend-i3-approve-state.json instead.",
   "_placeholders": {
     "<datetime>": "any ISO-8601 timestamp string",
     "<request-id>": "any non-empty string (the real value is a per-request UUID)",
@@ -63,8 +63,10 @@
           "preferred_phrases": null,
           "sign_off": null,
           "escalation_contact": null,
+          "time_zone": null,
           "created_by_admin_id": null,
-          "updated_at": "<datetime>"
+          "updated_at": "<datetime>",
+          "has_logo": false
         },
         "errors": [],
         "metadata": null
@@ -345,16 +347,6 @@
         "errors": [{ "code": "CONFLICT", "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically" }],
         "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
       }
-    },
-    {
-      "id": "post-approve-from-publish-unknown-is-accepted",
-      "kind": "success (I-3: NO backend state guard on approve)",
-      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_locked_post(allowed_statuses=None))"],
-      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_UNKNOWN" }] },
-      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
-      "status": 200,
-      "match": "subset",
-      "response": { "success": true, "message": "Success", "data": { "workflow_status": "APPROVED" }, "errors": [], "metadata": null }
     },
     {
       "id": "review-not-found-404",

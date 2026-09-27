@@ -1,0 +1,242 @@
+{
+  "_source": "GMB-I3-PHASE-4: backend commits b540f1190d13f3ca9482f9c4c994ea9cbdba7310 (\"gmb - enforce post approve state\", I3-PHASE-1) and cbf75bb8ba7a915578df326416f5d78f745c18e9 (\"gmb - enforce reply approve state\", I3-PHASE-2). Both layered on top of the same BACKEND_COMMIT (cb7f729) baseline the rest of this model still reflects — confirmed by the GMB-I3-PHASE-4A delta audit that no other GMB-relevant backend behavior changed between GMB-9H/9I and either of these two commits.",
+  "_provenance": "CODE-DERIVED. Every fixture here was written by reading gmb_post_publishing_service.py::approve/_locked_post and gmb_reply_generation_service.py::approve at the two commits above (see each fixture's own derivedFrom). Not a live capture.",
+  "_supersedesNote": "This file exists BECAUSE approving posts/replies from a non-draft state used to succeed with 200 (a real, confirmed vulnerability for PUBLISH_UNKNOWN posts specifically — see gmb_post_publishing_service.py's own module docstring). e2e/fixtures/gmb-backend-cb7f729.json's own 'post-approve-from-publish-unknown-is-accepted' fixture, which used to pin that old behavior as correct, was removed outright (not left stale) — see that file's _partiallySuperseded note for why removal was the right call here, unlike the review-sync case it also documents.",
+  "_placeholders": {
+    "<datetime>": "any ISO-8601 timestamp string",
+    "<request-id>": "any non-empty string (the real value is a per-request UUID)",
+    "<any-string>": "any string"
+  },
+  "_dsl": {
+    "before": "requests answered by the model first, to build state exactly the way a client would",
+    "seed": "state that has no HTTP entry point in the tests (a post/reply already in a given workflow state)",
+    "expectPostAfter": "GMB-I3-PHASE-4: asserted against the post's own in-memory state AFTER the request, as a subset — proves a rejected approve left the row completely untouched, not merely that the response envelope looked right",
+    "expectReplyAfter": "GMB-I3-PHASE-4: same, for a reply",
+    "match": "\"exact\" (default) walks the whole response tree; \"subset\" only checks the keys the fixture lists"
+  },
+  "fixtures": [
+    {
+      "id": "post-approve-from-generated-succeeds",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "GENERATED" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "workflow_status": "APPROVED" }, "errors": [], "metadata": null },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "APPROVED" } }
+    },
+    {
+      "id": "post-approve-from-edited-succeeds",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES)"],
+      "seed": {
+        "posts": [
+          {
+            "id": "post-1",
+            "gmb_location_id": "loc-1",
+            "workflow_status": "EDITED",
+            "edited_title": "An edited title",
+            "edited_body": "An edited post body, long enough to pass validation.",
+            "edited_cta_text": null,
+            "edited_cta_action_type": null,
+            "edited_cta_url": null
+          }
+        ]
+      },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "workflow_status": "APPROVED", "approved_body": "An edited post body, long enough to pass validation." }, "errors": [], "metadata": null },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "APPROVED", "approved_body": "An edited post body, long enough to pass validation." } }
+    },
+    {
+      "id": "post-approve-from-approved-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "APPROVED", "approved_body": "Already approved once.", "approved_at": "2026-01-01T00:00:00+00:00" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "APPROVED", "approved_body": "Already approved once.", "approved_at": "2026-01-01T00:00:00+00:00" } }
+    },
+    {
+      "id": "post-approve-from-published-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISHED", "published_at": "2026-01-01T00:00:00+00:00" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "PUBLISHED", "published_at": "2026-01-01T00:00:00+00:00" } }
+    },
+    {
+      "id": "post-approve-from-publish-failed-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_FAILED", "publish_error": "Google did not confirm the post as submitted (state='REJECTED')" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "PUBLISH_FAILED", "publish_error": "Google did not confirm the post as submitted (state='REJECTED')" } }
+    },
+    {
+      "id": "post-approve-from-publish-unknown-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _PUBLISH_UNKNOWN_MESSAGE)"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_UNKNOWN", "publish_error": "Publish outcome could not be confirmed after a network failure; a post may have been created — verify directly on Google Business Profile before editing and republishing" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "PUBLISH_UNKNOWN" } }
+    },
+    {
+      "id": "post-publish-unknown-approve-then-publish-still-409",
+      "kind": "409",
+      "derivedFrom": [
+        "gmb-service/app/services/gmb_post_publishing_service.py::approve (_APPROVABLE_WORKFLOW_STATES)",
+        "gmb-service/app/services/gmb_post_publishing_service.py::publish (_PUBLISHABLE_WORKFLOW_STATES excludes PUBLISH_UNKNOWN)"
+      ],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "workflow_status": "PUBLISH_UNKNOWN" }] },
+      "before": [{ "method": "POST", "path": "/gmb/posts/post-1/approve", "expectStatus": 409 }],
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/publish" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectPostAfter": { "id": "post-1", "state": { "workflow_status": "PUBLISH_UNKNOWN" } }
+    },
+    {
+      "id": "reply-approve-from-generated-succeeds",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "GENERATED" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "status": "ready", "reply": { "workflow_status": "APPROVED" } }, "errors": [], "metadata": null },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "APPROVED" } }
+    },
+    {
+      "id": "reply-approve-from-edited-succeeds",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "EDITED", "reply_text": "My own edited wording." }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "status": "ready", "reply": { "workflow_status": "APPROVED", "approved_text": "My own edited wording." } }, "errors": [], "metadata": null },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "APPROVED", "approved_text": "My own edited wording." } }
+    },
+    {
+      "id": "reply-approve-from-approved-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "APPROVED", "approved_text": "Already approved once.", "approved_at": "2026-01-01T00:00:00+00:00" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This reply has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This reply has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "APPROVED", "approved_text": "Already approved once.", "approved_at": "2026-01-01T00:00:00+00:00" } }
+    },
+    {
+      "id": "reply-approve-from-published-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "PUBLISHED", "published_at": "2026-01-01T00:00:00+00:00", "published_text": "Thanks so much!" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This reply has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This reply has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "PUBLISHED", "published_at": "2026-01-01T00:00:00+00:00", "published_text": "Thanks so much!" } }
+    },
+    {
+      "id": "reply-approve-from-publish-failed-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _APPROVE_ALREADY_PAST_DRAFT_MESSAGE)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "PUBLISH_FAILED", "publish_error": "Google did not confirm the reply as submitted (reviewReplyState='REJECTED')" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This reply has already been approved. Edit it to approve a new version.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This reply has already been approved. Edit it to approve a new version." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "PUBLISH_FAILED", "publish_error": "Google did not confirm the reply as submitted (reviewReplyState='REJECTED')" } }
+    },
+    {
+      "id": "reply-approve-from-conflict-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_reply_generation_service.py::approve (_APPROVABLE_WORKFLOW_STATES, _REPLY_CONFLICT_MESSAGE)"],
+      "seed": {
+        "reviews": [{ "location": "loc-1", "count": 1 }],
+        "replies": [{ "review_id": "rev-1", "workflow_status": "CONFLICT", "publish_error": "Google already has a different reply for this review" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/reviews/rev-1/reply/approve" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "Google already has a different reply for this review. Edit and re-approve to publish a new one.",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "Google already has a different reply for this review. Edit and re-approve to publish a new one." }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectReplyAfter": { "reviewId": "rev-1", "state": { "workflow_status": "CONFLICT", "publish_error": "Google already has a different reply for this review" } }
+    }
+  ]
+}

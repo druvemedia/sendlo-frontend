@@ -85,3 +85,30 @@ export function googleReplyStateLabel(state: string | null | undefined): string 
   if (!state) return null;
   return Object.prototype.hasOwnProperty.call(GOOGLE_REPLY_STATE_LABELS, state) ? GOOGLE_REPLY_STATE_LABELS[state] : state;
 }
+
+/**
+ * GMB-9H/9I: user-friendly copy for `hold_reason` — why an AUTOMATION-origin attempt is sitting
+ * unpublished. Deliberately only the values that can actually reach this field over the wire (see
+ * `GmbReply.hold_reason`'s own docstring): the backend only ever attaches `hold_reason` to a
+ * `SUCCEEDED` attempt row, which rules out `GENERATION_FAILED` (always a `FAILED` row, so the whole
+ * `reply` object is `null` for it — see `GmbReplyStatus`) and the two pre-generation, ephemeral,
+ * worker-log-only reasons (`REDIS_UNAVAILABLE`, `MAX_ATTEMPTS_EXCEEDED`), which never reach any HTTP
+ * response at all. An unrecognised value still renders — the raw value, never dropped — so a future
+ * backend addition degrades gracefully instead of silently vanishing.
+ */
+const HOLD_REASON_LABELS: Record<string, string> = {
+  CONSENT_REVOKED: "Automation consent was revoked before this could be published.",
+  CONSENT_NOT_EFFECTIVE: "Automation consent isn't active yet.",
+  RATING_CHANGED: "The star rating changed after this reply was prepared.",
+  REVIEW_CHANGED: "The review's text changed after this reply was prepared.",
+  REVIEW_EXPIRED: "This review's retention window ended before this could be published.",
+  LOCATION_UNAVAILABLE: "This location became unavailable before this could be published.",
+  GOOGLE_REPLY_EXISTS: "Google already has a different reply for this review.",
+  VALIDATION_FAILED: "This draft didn't pass Sendlo's automated safety check.",
+  PUBLISH_FAILED: "Google didn't confirm this reply as successfully published.",
+};
+
+export function holdReasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return Object.prototype.hasOwnProperty.call(HOLD_REASON_LABELS, reason) ? HOLD_REASON_LABELS[reason] : reason;
+}

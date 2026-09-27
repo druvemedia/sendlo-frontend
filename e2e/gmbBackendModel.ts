@@ -26,6 +26,30 @@ export const BACKEND_COMMIT = "cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2";
  * everything else in this model is still accurate to `BACKEND_COMMIT` above (confirmed by the
  * GMB-HARDEN-2A/2C delta audits: no other GMB-relevant backend change landed between the two). */
 export const SYNC_CONTRACT_COMMIT = "025804834038a858c702a1fe58d37e616e276d02";
+/** GMB-9I: the reply-provenance (`origin`/`approved_by`/`published_text`, GMB-9C) and hold-reason /
+ * consent-version / list-summary fields (GMB-9H) below represent the CURRENT backend contract as of
+ * this frontend phase, layered on top of the same `BACKEND_COMMIT` baseline above — no other GMB-
+ * relevant backend behavior changed between GMB-9C/9D/9F/9H and this model's original pin. */
+/** GMB-9H/9I: the mock's own copy of `gmb-service/app/schemas/automation_consent.py
+ * ::CONSENT_TEXT_VERSION` — this is TEST INFRASTRUCTURE asserting against a real, fixed, pinned
+ * backend value (not a frontend production constant; the frontend itself must never hold one of
+ * these — see `src/lib/gmbConsent.ts`'s own header). Used both to answer `current_consent_text_version`
+ * and to validate an incoming grant, exactly like the real `GmbReplyConsentService.grant`. */
+export const CONSENT_TEXT_VERSION = "gmb-reply-automation-consent-2026-09-21-v1";
+/** GMB-I3-PHASE-1/2: `approvePost`/`approveReply`'s `APPROVABLE_WORKFLOW_STATES` gate (both handlers,
+ * below) represents these two later backend commits — layered on top of the same `BACKEND_COMMIT`
+ * baseline above, no other GMB-relevant backend behavior changed between GMB-9H/9I and either of them
+ * (confirmed by the GMB-I3-PHASE-4A delta audit). */
+export const I3_POST_APPROVE_STATE_COMMIT = "b540f1190d13f3ca9482f9c4c994ea9cbdba7310"; // "gmb - enforce post approve state"
+export const I3_REPLY_APPROVE_STATE_COMMIT = "cbf75bb8ba7a915578df326416f5d78f745c18e9"; // "gmb - enforce reply approve state"
+/** GMB-10H-1: the additive GMB-10D (AI thumbnail)/10E (media publication)/10F (one-time scheduling)/10G
+ * (recurring series) contract below — `image_status`/`image_url`/`google_media_status` on posts, the
+ * `schedules`/`series`/`occurrences` families, and business-context `time_zone`/`has_logo` — represents
+ * this later backend commit, layered on top of the same `BACKEND_COMMIT` baseline above (no other
+ * GMB-relevant backend behavior changed between GMB-9I/I3 and this one). This is the ONE place the
+ * frontend pins that commit hash — `src/api/gmb.ts`'s own header deliberately no longer repeats it as a
+ * second, driftable literal (GMB-10H audit §C/§19 found the two had already disagreed). */
+export const POST_SCHEDULING_SERIES_COMMIT = "af091703c532cdc25869536d86a103efe36e4c32"; // "gmb services - 10G + FIX-1"
 export const NOW = "2026-09-20T09:00:00+00:00";
 /** When a finished sync reschedules the location (`now + interval + jitter`). */
 export const NEXT_SYNC = "2026-09-20T09:35:00+00:00";
@@ -115,7 +139,12 @@ type FieldKind =
   | { kind: "str"; maxLength?: number; minLength?: number }
   | { kind: "int" }
   | { kind: "enum"; values: string[] }
-  | { kind: "list_str"; itemMax?: number };
+  | { kind: "list_str"; itemMax?: number }
+  // GMB-10G: a structural passthrough for a nested object this layer doesn't shape-check (e.g.
+  // `template`/`SeriesTemplate(Patch)`) — the real service-level validation for its contents (topic
+  // required for MANUAL, structured-CTA rules, …) is modelled in the handler instead, same
+  // structural/service-level split this schema table already draws for every other nested rule.
+  | { kind: "any" };
 export type FieldSpec = FieldKind & { nullable?: boolean; required?: boolean };
 export interface BodySchema {
   fields: Record<string, FieldSpec>;
@@ -171,7 +200,10 @@ function checkField(name: string, spec: FieldSpec, value: unknown, out: FastApiE
         if (spec.itemMax !== undefined && chars(item) > spec.itemMax)
           out.push({ field: `${field}.${i}`, message: `String should have at most ${spec.itemMax} characters`, type: "string_too_long" });
       });
+      return;
     }
+    case "any":
+      return;
   }
 }
 
@@ -237,6 +269,33 @@ export function optionalField(value: string | null, max: number): Shape {
   if (hasBackendControlChars(value)) return { ok: false, reason: "control_chars" };
   return { ok: true };
 }
+/**
+ * GMB-I3-PHASE-1/2: `approve()` (both posts and replies) is allowed ONLY from a fresh, unapproved draft
+ * — GENERATED or EDITED — mirroring `_APPROVABLE_WORKFLOW_STATES` in `gmb_post_publishing_service.py`
+ * / `gmb_reply_generation_service.py` exactly (see `I3_POST_APPROVE_STATE_COMMIT`/
+ * `I3_REPLY_APPROVE_STATE_COMMIT` above). Shared by `approvePost`/`approveReply` below — a single
+ * source of truth, not two independent copies of the same rule.
+ */
+const APPROVABLE_WORKFLOW_STATES = new Set(["GENERATED", "EDITED"]);
+/** The generic "already past the draft stage" approve rejection — mirrors
+ * `_APPROVE_ALREADY_PAST_DRAFT_MESSAGE` in `gmb_post_publishing_service.py`. Deliberately NOT the
+ * publish-specific "must be approved before it can be published" message — reusing that one for a
+ * REJECTED APPROVE call would be actively misleading (the post may already have been approved, or even
+ * published, at least once). */
+const POST_APPROVE_ALREADY_PAST_DRAFT_MESSAGE = "This post has already been approved. Edit it to approve a new version.";
+/** Mirrors `_PUBLISH_UNKNOWN_MESSAGE` in `gmb_post_publishing_service.py` — the SAME wording used for
+ * both a rejected publish (see `publishPost`) and a rejected approve from `PUBLISH_UNKNOWN`, a single
+ * source of truth on the real backend too, reused here rather than duplicated. */
+const POST_PUBLISH_UNKNOWN_MESSAGE =
+  "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically";
+/** Mirrors `_APPROVE_ALREADY_PAST_DRAFT_MESSAGE` in `gmb_reply_generation_service.py`. */
+const REPLY_APPROVE_ALREADY_PAST_DRAFT_MESSAGE = "This reply has already been approved. Edit it to approve a new version.";
+/** Mirrors `_REPLY_CONFLICT_MESSAGE` in `gmb_reply_generation_service.py` — the SAME wording
+ * `_mark_conflict` already uses for a rejected publish (see `publishReply`), reused verbatim for a
+ * rejected approve from `CONFLICT` too. There is no `PUBLISH_UNKNOWN` for replies — never invented
+ * here; `CONFLICT` is the only distinct-message state on this side. */
+const REPLY_CONFLICT_MESSAGE = "Google already has a different reply for this review. Edit and re-approve to publish a new one.";
+
 const CTA_URL_REQUIRED: Record<string, boolean> = { BOOK: true, ORDER: true, SHOP: true, LEARN_MORE: true, SIGN_UP: true, CALL: false };
 export const CTA_TYPES = Object.keys(CTA_URL_REQUIRED);
 /** `validate_structured_cta` — the URL rule is a scheme PREFIX check only. */
@@ -274,6 +333,10 @@ export const SCHEMAS = {
       preferred_phrases: list255,
       sign_off: short255(),
       escalation_contact: short255(),
+      // GMB-10F: IANA shape only here (structural layer) — the real IANA-validity check is a
+      // `@field_validator` (service/Pydantic-level 422), modelled by `putContext`'s own
+      // `looksLikeIanaZone` check below, same split the rest of this schema table already draws.
+      time_zone: { kind: "str", maxLength: 64, nullable: true },
     },
   } as BodySchema,
   automation: {
@@ -283,6 +346,12 @@ export const SCHEMAS = {
       auto_reply_min_rating: { kind: "int" },
       auto_reply_max_rating: { kind: "int" },
     },
+  } as BodySchema,
+  // GMB-9D: deliberately has NO `reply_mode` field — same `extra: "forbid"` mechanism as
+  // `automation` above is what makes "AUTO_4_5 is unreachable through the generic PUT" hold.
+  automationConsent: {
+    extra: "forbid",
+    fields: { consent_text_version: { kind: "str", minLength: 1, required: true } },
   } as BodySchema,
   // `GmbReplyEditRequest` has no `extra` setting → unknown keys are IGNORED.
   replyEdit: { extra: "ignore", fields: { reply_text: { kind: "str", minLength: 1, required: true } } } as BodySchema,
@@ -308,7 +377,73 @@ export const SCHEMAS = {
       cta_url: { kind: "str", maxLength: 2048, nullable: true },
     },
   } as BodySchema,
+  // GMB-10F: `scheduled_for_local` pattern-checked separately (see `LOCAL_TIME_PATTERN_RE` below) since
+  // this schema's own `checkField` has no "regex" field kind; `time_zone` length-only here too (the
+  // real IANA-name validity check is a service-level 422, modelled by `validateIanaZone` below, not this
+  // structural layer — same split `checkField`/`validateBody` already draws for every other field).
+  scheduleCreate: {
+    extra: "forbid",
+    fields: { scheduled_for_local: { kind: "str", required: true }, time_zone: { kind: "str", maxLength: 64, nullable: true } },
+  } as BodySchema,
+  scheduleReschedule: {
+    extra: "forbid",
+    fields: {
+      scheduled_for_local: { kind: "str", required: true },
+      time_zone: { kind: "str", maxLength: 64, nullable: true },
+      version: { kind: "int", required: true },
+    },
+  } as BodySchema,
+  // GMB-10G: `weekdays`/`template` are structurally out of `checkField`'s vocabulary (no "list of enum"
+  // or "nested object" field kind) — both are accepted here and validated by the handler instead,
+  // mirroring the same structural/service-level split the rest of this file already uses throughout.
+  seriesCreate: {
+    extra: "forbid",
+    fields: {
+      frequency_unit: { kind: "enum", values: ["DAY", "WEEK"], required: true },
+      interval: { kind: "int", required: true },
+      weekdays: { kind: "list_str" },
+      local_time: { kind: "str", required: true },
+      time_zone: { kind: "str", maxLength: 64, nullable: true },
+      start_date: { kind: "str", required: true },
+      end_date: { kind: "str", nullable: true },
+      max_occurrences: { kind: "int", nullable: true },
+      template: { kind: "any", nullable: true },
+    },
+  } as BodySchema,
+  seriesUpdate: {
+    extra: "forbid",
+    fields: {
+      version: { kind: "int", required: true },
+      frequency_unit: { kind: "enum", values: ["DAY", "WEEK"], nullable: true },
+      interval: { kind: "int", nullable: true },
+      weekdays: { kind: "list_str" },
+      local_time: { kind: "str", nullable: true },
+      time_zone: { kind: "str", maxLength: 64, nullable: true },
+      end_date: { kind: "str", nullable: true },
+      max_occurrences: { kind: "int", nullable: true },
+      template: { kind: "any", nullable: true },
+    },
+  } as BodySchema,
 };
+
+/** GMB-10F/10G: `YYYY-MM-DDTHH:MM`, no offset, no trailing `Z` — mirrors
+ * `app/services/schedule_time.py::LOCAL_TIME_PATTERN`. */
+export const LOCAL_TIME_PATTERN_RE = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/;
+/** Mirrors `app/services/series_recurrence.py`'s `_LOCAL_TIME_RE` — `HH:MM`, 24-hour. */
+export const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * A deliberately SHALLOW structural stand-in for `app/services/schedule_time.py::validate_time_zone`
+ * (which defers to Python's real IANA tz database) — this mock ships no tz database of its own, so it
+ * only rejects the obviously-wrong shapes (empty, an offset like "+05:30", a bare abbreviation like
+ * "IST") and accepts anything that LOOKS like a real zone name (`Area/City`, or the single-segment
+ * zones `UTC`/`GMT`/`Etc/UTC`-style entries real tz data also has). Good enough to prove the frontend
+ * sends what the owner picked and handles a 422 — never a substitute for real IANA validation.
+ */
+export function looksLikeIanaZone(value: string): boolean {
+  if (!value) return false;
+  if (/^[+-]\d{2}:?\d{2}$/.test(value)) return false;
+  return /^[A-Za-z][A-Za-z_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value);
+}
 
 /* -------------------------------------------------------------------------------------- data types */
 
@@ -384,6 +519,19 @@ export interface MockReply {
   approved_at: string | null;
   published_at: string | null;
   publish_error: string | null;
+  /** GMB-9C — who/what created this attempt; every attempt this HTTP-only mock creates through the
+   * normal generate/edit/approve/publish flow is "OWNER" (there is no automation worker reachable
+   * from the frontend), so ONLY `seedReply` can produce an "AUTOMATION" one, for a test that needs to
+   * represent a held automated attempt. */
+  origin: string;
+  /** GMB-9C — who/what approved the CURRENT text; `null` until `approveReply` sets it. */
+  approved_by: string | null;
+  /** GMB-9C — the exact text of this attempt's own last CONFIRMED successful publish, or `null`. */
+  published_text: string | null;
+  /** GMB-9H — why an AUTOMATION-origin attempt is held; `null` for every OWNER-origin reply (this
+   * mock's own `editReply`/`approveReply`/`publishReply` never set or clear it, mirroring the real
+   * backend: those owner actions never touch `hold_reason` either). */
+  hold_reason: string | null;
 }
 export interface MockPost {
   id: string;
@@ -410,6 +558,96 @@ export interface MockPost {
   edited_cta_url: string | null;
   approved_cta_action_type: string | null;
   approved_cta_url: string | null;
+  /** GMB-10D — SKIPPED | PENDING | SUCCEEDED | FAILED | EXPIRED, or `null` ("no image ever considered"). */
+  image_status: string | null;
+  /** GMB-10D — INTERNAL: never serialised as-is (see `presentPost`'s own `image_url` computation, which
+   * mirrors the real `GmbPostResponse.image_url` computed field exactly: only when SUCCEEDED). */
+  image_object_key: string | null;
+  /** GMB-10E — ATTACHED | UNCONFIRMED | TEXT_ONLY_NO_IMAGE | TEXT_ONLY_OBJECT_MISSING |
+   * TEXT_ONLY_INELIGIBLE | TEXT_ONLY_MEDIA_REJECTED, or `null` until a publish outcome is recorded. */
+  google_media_status: string | null;
+}
+
+/** GMB-10F: one one-time schedule row. `latestForPost` (below) is this mock's stand-in for the real
+ * repository's "most recent, CANCELLED-excluded" query the route layer embeds on every post response. */
+export interface MockSchedule {
+  id: string;
+  post_id: string;
+  status: "SCHEDULED" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "UNKNOWN" | "CANCELLED" | "MISSED";
+  scheduled_for: string;
+  time_zone: string;
+  scheduled_for_local: string;
+  version: number;
+  created_at: string;
+  cancelled_at: string | null;
+  published_at: string | null;
+  failure_reason: string | null;
+  failure_message: string | null;
+}
+
+/** GMB-10G: one recurring series definition row. */
+export interface MockSeriesTemplate {
+  topic_mode: "AUTO" | "MANUAL";
+  topic: string | null;
+  details: string | null;
+  cta_text: string | null;
+  cta_action_type: string | null;
+  cta_url: string | null;
+}
+export interface MockSeries {
+  id: string;
+  gmb_location_id: string;
+  status: "ACTIVE" | "PAUSED" | "COMPLETED" | "CANCELLED";
+  paused_reason: string | null;
+  frequency_unit: "DAY" | "WEEK";
+  interval: number;
+  weekdays: string[];
+  local_time: string;
+  time_zone: string;
+  start_date: string;
+  end_date: string | null;
+  max_occurrences: number | null;
+  template: MockSeriesTemplate;
+  version: number;
+  pattern_version: number;
+  consecutive_failures: number;
+  consecutive_unapproved: number;
+  created_at: string;
+  updated_at: string;
+  paused_at: string | null;
+  cancelled_at: string | null;
+  completed_at: string | null;
+}
+
+/** GMB-10G: one occurrence (one slot) of one series. */
+export interface MockOccurrence {
+  id: string;
+  series_id: string;
+  occurrence_date: string;
+  scheduled_local: string;
+  scheduled_for: string;
+  time_zone: string;
+  dst_adjusted: boolean;
+  status:
+    | "PENDING_GENERATION"
+    | "GENERATING"
+    | "AWAITING_APPROVAL"
+    | "SCHEDULED"
+    | "PUBLISHING"
+    | "PUBLISHED"
+    | "FAILED"
+    | "UNKNOWN"
+    | "GENERATION_FAILED"
+    | "EXPIRED"
+    | "SKIPPED"
+    | "CANCELLED"
+    | "MISSED";
+  post_id: string | null;
+  schedule_id: string | null;
+  failure_reason: string | null;
+  failure_message: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 /** What the next publish of a reply/post does. */
@@ -487,10 +725,23 @@ export class GmbBackendModel {
   accounts: MockAccount[] = [];
   locations: MockLocation[] = [];
   contexts: Record<string, Record<string, unknown>> = {};
-  automations: Record<string, { gmb_location_id: string; status: string; auto_reply_min_rating: number; auto_reply_max_rating: number }> = {};
+  automations: Record<string, { gmb_location_id: string; status: string; auto_reply_min_rating: number; auto_reply_max_rating: number; reply_mode: string }> = {};
+  /** GMB-9D: at most one entry per location — an unrevoked grant replaces itself in place here (the
+   * real backend keeps every historical row; this mock only needs to answer the CURRENT one).
+   * `revoked_by_user_id` (GMB-9H): `null` until revoked, then the same fixed "owner-1" id every
+   * revoke in this mock uses (single-owner-per-location — see `revokeConsent`). */
+  consents: Record<
+    string,
+    { granted_at: string; granted_by_user_id: string; effective_from: string; revoked_at: string | null; revoked_by_user_id: string | null; consent_text_version: string }
+  > = {};
   reviews: MockReview[] = [];
   replies: Record<string, MockReply> = {};
   posts: MockPost[] = [];
+  /** GMB-10F. */
+  schedules: MockSchedule[] = [];
+  /** GMB-10G. */
+  series: MockSeries[] = [];
+  occurrences: MockOccurrence[] = [];
 
   /** Every /gmb request, in order. */
   log: LoggedRequest[] = [];
@@ -635,10 +886,101 @@ export class GmbBackendModel {
       edited_cta_url: null,
       approved_cta_action_type: null,
       approved_cta_url: null,
+      image_status: null,
+      image_object_key: null,
+      google_media_status: null,
       ...over,
     };
     this.posts.push(post);
     return post;
+  }
+
+  /** Test-facing: seeds a schedule row directly (there is no HTTP path to every schedule state — e.g. a
+   * fixture wanting a PUBLISHING or MISSED schedule must arrange it here). Defaults to a fresh SCHEDULED
+   * row for tomorrow at 09:00 in `time_zone`. */
+  seedSchedule(over: Partial<MockSchedule> & { post_id: string }): MockSchedule {
+    const row: MockSchedule = {
+      id: this.nextId("sched"),
+      status: "SCHEDULED",
+      scheduled_for: "2026-09-21T03:30:00+00:00",
+      time_zone: "Asia/Kolkata",
+      scheduled_for_local: "2026-09-21T09:00",
+      version: 1,
+      created_at: NOW,
+      cancelled_at: null,
+      published_at: null,
+      failure_reason: null,
+      failure_message: null,
+      ...over,
+    };
+    this.schedules.push(row);
+    return row;
+  }
+
+  /** Test-facing: seeds a series row directly. Defaults to a fresh ACTIVE daily 09:00 series with an
+   * AUTO template. */
+  seedSeries(over: Partial<Omit<MockSeries, "template">> & { id: string; gmb_location_id: string } & { template?: Partial<MockSeriesTemplate> }): MockSeries {
+    const { template: templateOver, ...rest } = over;
+    const row: MockSeries = {
+      status: "ACTIVE",
+      paused_reason: null,
+      frequency_unit: "DAY",
+      interval: 1,
+      weekdays: [],
+      local_time: "09:00",
+      time_zone: "Asia/Kolkata",
+      start_date: "2026-09-20",
+      end_date: null,
+      max_occurrences: null,
+      template: { topic_mode: "AUTO", topic: null, details: null, cta_text: null, cta_action_type: null, cta_url: null, ...templateOver },
+      version: 1,
+      pattern_version: 1,
+      consecutive_failures: 0,
+      consecutive_unapproved: 0,
+      created_at: NOW,
+      updated_at: NOW,
+      paused_at: null,
+      cancelled_at: null,
+      completed_at: null,
+      ...rest,
+    };
+    this.series.push(row);
+    return row;
+  }
+
+  /** Test-facing: seeds one occurrence directly. Defaults to a fresh PENDING_GENERATION slot. */
+  seedOccurrence(over: Partial<MockOccurrence> & { id: string; series_id: string }): MockOccurrence {
+    const row: MockOccurrence = {
+      occurrence_date: "2026-09-21",
+      scheduled_local: "2026-09-21T09:00",
+      scheduled_for: "2026-09-21T03:30:00+00:00",
+      time_zone: "Asia/Kolkata",
+      dst_adjusted: false,
+      status: "PENDING_GENERATION",
+      post_id: null,
+      schedule_id: null,
+      failure_reason: null,
+      failure_message: null,
+      created_at: NOW,
+      updated_at: NOW,
+      ...over,
+    };
+    this.occurrences.push(row);
+    return row;
+  }
+
+  /** Mirrors the repository query the route layer's `_post_payload` calls to embed `schedule` on a post
+   * response: the most recent schedule for this post, EXCLUDING a CANCELLED one (a cancelled schedule is
+   * never surfaced there — the mutation response that cancelled it already told the caller). */
+  latestScheduleForPost(postId: string): MockSchedule | null {
+    const candidates = this.schedules.filter((s) => s.post_id === postId && s.status !== "CANCELLED");
+    if (candidates.length === 0) return null;
+    return candidates.reduce((a, b) => (a.created_at > b.created_at ? a : b));
+  }
+  /** Mirrors `refs_for_posts`: which series/occurrence slot (if any) generated this post. */
+  seriesRefForPost(postId: string): { series_id: string; occurrence_id: string; occurrence_date: string } | null {
+    const occ = this.occurrences.find((o) => o.post_id === postId);
+    return occ ? { series_id: occ.series_id, occurrence_id: occ.id, occurrence_date: occ.occurrence_date } : null;
   }
 
   /* ------------------------------------------------------ test-facing controls */
@@ -842,6 +1184,16 @@ export class GmbBackendModel {
       R("updateBusinessContext", "PUT", `${P}/locations/${ID}/context`, { body: "required", schema: SCHEMAS.context, handler: (c) => this.putContext(c.params[0], c.body) }),
       R("getAutomationSettings", "GET", `${P}/locations/${ID}/automation`, { handler: (c) => this.getAutomation(c.params[0]) }),
       R("updateAutomationSettings", "PUT", `${P}/locations/${ID}/automation`, { body: "required", schema: SCHEMAS.automation, handler: (c) => this.putAutomation(c.params[0], c.body) }),
+      R("grantAutomationConsent", "POST", `${P}/locations/${ID}/automation/consent`, {
+        body: "required",
+        schema: SCHEMAS.automationConsent,
+        limit: [20, 60],
+        handler: (c) => this.grantConsent(c.params[0], c.body),
+      }),
+      R("revokeAutomationConsent", "POST", `${P}/locations/${ID}/automation/consent/revoke`, {
+        limit: [20, 60],
+        handler: (c) => this.revokeConsent(c.params[0]),
+      }),
       R("listReviews", "GET", `${P}/locations/${ID}/reviews`, { handler: (c) => this.listReviews(c.params[0], c.q) }),
       R("getReview", "GET", `${P}/reviews/${ID}`, { handler: (c) => this.getReview(c.params[0]) }),
       R("syncReviews", "POST", `${P}/locations/${ID}/sync`, { limit: [30, 60], handler: (c) => this.queueSync(c.params[0]) }),
@@ -857,6 +1209,27 @@ export class GmbBackendModel {
       R("updatePost", "PUT", `${P}/posts/${ID}`, { body: "required", schema: SCHEMAS.postEdit, limit: [30, 60], handler: (c) => this.editPost(c.params[0], c.body) }),
       R("approvePost", "POST", `${P}/posts/${ID}/approve`, { limit: [30, 60], handler: (c) => this.approvePost(c.params[0]) }),
       R("publishPost", "POST", `${P}/posts/${ID}/publish`, { limit: [10, 60], handler: (c) => this.publishPost(c.params[0]) }),
+
+      // GMB-10F: one-time scheduling — DB-only, no Google call.
+      R("createSchedule", "POST", `${P}/posts/${ID}/schedule`, { body: "required", schema: SCHEMAS.scheduleCreate, limit: [10, 60], handler: (c) => this.createSchedule(c.params[0], c.body) }),
+      R("reschedulePost", "PUT", `${P}/posts/${ID}/schedule`, { body: "required", schema: SCHEMAS.scheduleReschedule, limit: [10, 60], handler: (c) => this.reschedulePost(c.params[0], c.body) }),
+      R("cancelSchedule", "DELETE", `${P}/posts/${ID}/schedule`, { limit: [20, 60], handler: (c) => this.cancelSchedule(c.params[0]) }),
+
+      // GMB-10G: recurring post series — DB-only, no Google call.
+      R("createPostSeries", "POST", `${P}/locations/${ID}/post-series`, { body: "required", schema: SCHEMAS.seriesCreate, limit: [10, 60], handler: (c) => this.createSeries(c.params[0], c.body) }),
+      R("listPostSeries", "GET", `${P}/locations/${ID}/post-series`, { handler: (c) => this.listSeries(c.params[0], c.q) }),
+      R("getPostSeries", "GET", `${P}/post-series/${ID}`, { handler: (c) => this.getSeries(c.params[0]) }),
+      R("updatePostSeries", "PUT", `${P}/post-series/${ID}`, { body: "required", schema: SCHEMAS.seriesUpdate, limit: [20, 60], handler: (c) => this.updateSeries(c.params[0], c.body) }),
+      R("cancelPostSeries", "DELETE", `${P}/post-series/${ID}`, { limit: [10, 60], handler: (c) => this.cancelSeries(c.params[0]) }),
+      R("pausePostSeries", "POST", `${P}/post-series/${ID}/pause`, { limit: [10, 60], handler: (c) => this.pauseSeries(c.params[0]) }),
+      R("resumePostSeries", "POST", `${P}/post-series/${ID}/resume`, { limit: [10, 60], handler: (c) => this.resumeSeries(c.params[0]) }),
+      R("listSeriesOccurrences", "GET", `${P}/post-series/${ID}/occurrences`, { handler: (c) => this.listOccurrences(c.params[0], c.q) }),
+      R("skipOccurrence", "POST", `${P}/post-series/${ID}/occurrences/${ID}/skip`, { limit: [20, 60], handler: (c) => this.skipOccurrence(c.params[0], c.params[1]) }),
+
+      // GMB-10D.2: owner logo. `multipart/form-data` — no JSON `schema` (see `uploadLogo`'s own comment).
+      // `GMB_LOGO_UPLOAD_RATE_LIMIT_PER_HOUR` default (20/hour) — `app/core/config.py`.
+      R("uploadLocationLogo", "POST", `${P}/locations/${ID}/logo`, { body: "required", limit: [20, 3600], handler: (c) => this.uploadLogo(c.params[0]) }),
+      R("deleteLocationLogo", "DELETE", `${P}/locations/${ID}/logo`, { handler: (c) => this.deleteLogo(c.params[0]) }),
     ];
   }
 
@@ -923,30 +1296,56 @@ export class GmbBackendModel {
   /* ------------------------------------------------------- business context / automation */
 
   private emptyContext(locationId: string): Record<string, unknown> {
-    return { gmb_location_id: locationId, business_name: null, category: null, description: null, brand_tone: null, language: "en", brand_instructions: null, forbidden_topics: null, preferred_phrases: null, sign_off: null, escalation_contact: null, created_by_admin_id: null };
+    return { gmb_location_id: locationId, business_name: null, category: null, description: null, brand_tone: null, language: "en", brand_instructions: null, forbidden_topics: null, preferred_phrases: null, sign_off: null, escalation_contact: null, time_zone: null, created_by_admin_id: null, logo_object_key: null };
+  }
+  /** `BusinessContextResponse.has_logo` (computed) + strips the internal `logo_object_key` — mirrors the
+   * real schema's `exclude=True` exactly, so a logo key never leaks onto a response the way it would if
+   * `this.contexts[locationId]` were returned as-is. */
+  private presentContext(context: Record<string, unknown>): Record<string, unknown> {
+    const { logo_object_key, ...rest } = context;
+    return { ...rest, has_logo: Boolean(logo_object_key) };
   }
   private getContext(locationId: string): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
-    return { status: 200, body: success(this.contexts[locationId] ?? null) };
+    const context = this.contexts[locationId];
+    return { status: 200, body: success(context ? this.presentContext(context) : null) };
   }
-  /** `exclude_unset` partial merge. `language: null` → the persisted default "en" (cb7f729); other nulls clear. */
+  /** `exclude_unset` partial merge. `language: null` → the persisted default "en" (cb7f729); other nulls
+   * clear — INCLUDING `time_zone` (GMB-10F: `null` clears it, same rule as every other nullable field
+   * here). `time_zone` is additionally IANA-shape-checked (a structural stand-in — see
+   * `looksLikeIanaZone`'s own comment) before being accepted. */
   protected putContext(locationId: string, body: Record<string, unknown>): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    if ("time_zone" in body && body.time_zone !== null && typeof body.time_zone === "string" && !looksLikeIanaZone(body.time_zone)) {
+      return fastApi422([{ field: "body.time_zone", message: "Value error, not a valid IANA timezone name", type: "value_error" }]);
+    }
     const next: Record<string, unknown> = { ...(this.contexts[locationId] ?? this.emptyContext(locationId)) };
     for (const [key, value] of Object.entries(body)) next[key] = key === "language" && value === null ? "en" : value;
     next.updated_at = NOW;
     this.contexts[locationId] = next;
-    return { status: 200, body: success(next, "Business context saved") };
+    return { status: 200, body: success(this.presentContext(next), "Business context saved") };
   }
 
   private getAutomation(locationId: string): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
-    return { status: 200, body: success((this.automations[locationId] ??= this.defaultAutomation(locationId))) };
+    return { status: 200, body: success(this.automationWithConsent(locationId)) };
   }
   private defaultAutomation(locationId: string) {
-    return { gmb_location_id: locationId, status: "AUTOMATION_ENABLED", auto_reply_min_rating: 3, auto_reply_max_rating: 5 };
+    return { gmb_location_id: locationId, status: "AUTOMATION_ENABLED", auto_reply_min_rating: 3, auto_reply_max_rating: 5, reply_mode: "APPROVAL_REQUIRED" };
   }
-  /** Full replacement with the SERVER'S defaults for anything omitted. */
+  /** GMB-9D: the settings object PLUS the location's current (unrevoked-if-any, else most-recently-
+   * revoked) consent — the exact shape `AutomationSettingsResponse.automation_consent` returns.
+   * GMB-9H: `current_consent_text_version` is always the mock's live `CONSENT_TEXT_VERSION` constant,
+   * on EVERY response, whether or not this location has ever had a consent granted — matching the
+   * real backend's plain-field-default (see `AutomationSettingsResponse.current_consent_text_version`
+   * 's own docstring). */
+  private automationWithConsent(locationId: string) {
+    const settings = (this.automations[locationId] ??= this.defaultAutomation(locationId));
+    return { ...settings, automation_consent: this.consents[locationId] ?? null, current_consent_text_version: CONSENT_TEXT_VERSION };
+  }
+  /** Full replacement with the SERVER'S defaults for anything omitted. `reply_mode` is preserved —
+   * this PUT can never touch it (GMB-9D: `SCHEMAS.automation`'s `extra: "forbid"` already rejects a
+   * `reply_mode` key in the body before this handler ever runs). */
   private putAutomation(locationId: string, body: Record<string, unknown>): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
     const status = String(body.status ?? "AUTOMATION_ENABLED");
@@ -954,8 +1353,50 @@ export class GmbBackendModel {
     const max = Number(body.auto_reply_max_rating ?? 5);
     if (min < 1 || min > 5 || max < 1 || max > 5) return serviceInvalid("auto_reply_min_rating/auto_reply_max_rating must be between 1 and 5");
     if (min > max) return serviceInvalid("auto_reply_min_rating must be <= auto_reply_max_rating");
-    this.automations[locationId] = { gmb_location_id: locationId, status, auto_reply_min_rating: min, auto_reply_max_rating: max };
-    return { status: 200, body: success(this.automations[locationId], "Automation settings saved") };
+    const replyMode = this.automations[locationId]?.reply_mode ?? "APPROVAL_REQUIRED";
+    this.automations[locationId] = { gmb_location_id: locationId, status, auto_reply_min_rating: min, auto_reply_max_rating: max, reply_mode: replyMode };
+    return { status: 200, body: success(this.automationWithConsent(locationId), "Automation settings saved") };
+  }
+
+  /**
+   * GMB-9D: the ONLY path that may move `reply_mode` to `AUTO_4_5` — rejects a duplicate grant
+   * while one is already active (409), same as the real backend's partial-unique-index-backed check.
+   * GMB-9H/9I: also rejects a `consent_text_version` that doesn't match the mock's live
+   * `CONSENT_TEXT_VERSION` exactly, the same 422 shape `serviceInvalid` gives every other
+   * service-level `ValidationException` — mirrors `GmbReplyConsentService.grant`'s own exact-match
+   * check. This is what lets an E2E test actually prove "the frontend submits the backend-provided
+   * value, not a stale hardcoded one" (a wrong value now genuinely fails, not just goes unnoticed).
+   */
+  private grantConsent(locationId: string, body: Record<string, unknown>): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    const current = this.consents[locationId];
+    if (current && current.revoked_at === null) return conflict("Automation consent is already active for this location");
+    const version = String(body.consent_text_version ?? "");
+    if (version !== CONSENT_TEXT_VERSION) return serviceInvalid("consent_text_version does not match the current required version");
+    this.consents[locationId] = {
+      granted_at: this.clock,
+      granted_by_user_id: "owner-1",
+      effective_from: this.clock,
+      revoked_at: null,
+      revoked_by_user_id: null,
+      consent_text_version: version,
+    };
+    const settings = (this.automations[locationId] ??= this.defaultAutomation(locationId));
+    settings.reply_mode = "AUTO_4_5";
+    return { status: 200, body: success(this.automationWithConsent(locationId), "Automation consent granted") };
+  }
+  /** GMB-9D: 404s if no consent is currently active — mirrors the real backend's own check. GMB-9H:
+   * also records `revoked_by_user_id`, the same fixed owner id `grantConsent` uses for
+   * `granted_by_user_id` (single-owner-per-location — this mock never models a second collaborator). */
+  private revokeConsent(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    const current = this.consents[locationId];
+    if (!current || current.revoked_at !== null) return notFound("No active automation consent for this location");
+    current.revoked_at = this.clock;
+    current.revoked_by_user_id = "owner-1";
+    const settings = (this.automations[locationId] ??= this.defaultAutomation(locationId));
+    settings.reply_mode = "APPROVAL_REQUIRED";
+    return { status: 200, body: success(this.automationWithConsent(locationId), "Automation consent revoked") };
   }
 
   /* ------------------------------------------------------------------------------ reviews */
@@ -984,11 +1425,31 @@ export class GmbBackendModel {
     if ("status" in p) return p;
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
     const all = this.reviews.filter((x) => x.gmb_location_id === locationId).sort((a, b) => b.google_create_time.localeCompare(a.google_create_time));
-    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size).map(presentReview), p.page, p.size, all.length) };
+    // GMB-9H/9I: ONE pass over the already-fetched page attaches each row's reply summary from the
+    // in-memory `replies` map — no per-row lookup loop simulating a real N+1, matching the real
+    // backend's own single batched query for the page.
+    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size).map((r) => this.presentReviewWithReply(r)), p.page, p.size, all.length) };
   }
   private getReview(reviewId: string): ModelResponse {
     const rev = this.find(this.reviews, reviewId);
-    return rev ? { status: 200, body: success(presentReview(rev)) } : notFound("Review not found");
+    return rev ? { status: 200, body: success(this.presentReviewWithReply(rev)) } : notFound("Review not found");
+  }
+  /** GMB-9H: `reply` — a SUMMARY of this review's current attempt (a subset of `MockReply`'s own
+   * fields, matching `GmbReviewReplySummary` exactly), or `null` if none has ever been generated. */
+  private presentReviewWithReply(r: MockReview): MockReview & { reply: Record<string, unknown> | null } {
+    const reply = this.replies[r.id];
+    const summary = reply
+      ? {
+          workflow_status: reply.workflow_status,
+          origin: reply.origin,
+          approved_by: reply.approved_by,
+          published_text: reply.published_text,
+          published_at: reply.published_at,
+          publish_error: reply.publish_error,
+          hold_reason: reply.hold_reason,
+        }
+      : null;
+    return { ...presentReview(r), reply: summary };
   }
   /**
    * `ReviewQueryService.request_sync` (backend commit 025804834038a858c702a1fe58d37e616e276d02,
@@ -1036,9 +1497,30 @@ export class GmbBackendModel {
     if ("status" in r) return r;
     return { status: 200, body: this.replyEnvelope(r.reply ?? null) };
   }
+  /** Every draft this HTTP-only mock creates through the normal generate flow is owner-triggered — see
+   * `seedReply` for how a test represents an AUTOMATION-origin one instead. */
   private newDraft(review: MockReview, attempt: number): MockReply {
     const text = `Thank you, ${review.reviewer_display_name ?? "friend"}! We loved having you (draft ${attempt}).`;
-    return { attempt, reply_text: text, char_count: chars(text), provider: "template", model: null, created_at: NOW, workflow_status: "GENERATED", edited_at: null, approved_text: null, approved_at: null, published_at: null, publish_error: null };
+    return {
+      attempt, reply_text: text, char_count: chars(text), provider: "template", model: null, created_at: NOW,
+      workflow_status: "GENERATED", edited_at: null, approved_text: null, approved_at: null, published_at: null,
+      publish_error: null, origin: "OWNER", approved_by: null, published_text: null, hold_reason: null,
+    };
+  }
+  /**
+   * GMB-9H/9I: TEST-ONLY — directly seeds (or replaces) this review's CURRENT reply attempt, for a
+   * scenario the normal HTTP generate/edit/approve/publish flow cannot reach on its own (there is no
+   * automation worker in this mock, so an AUTOMATION-origin or held attempt must be constructed
+   * directly). Defaults to a plain OWNER draft; override `origin`/`workflow_status`/`hold_reason`/etc.
+   * for a held-automation scenario, e.g. `seedReply("rev-1", { origin: "AUTOMATION", workflow_status:
+   * "APPROVED", approved_by: "AUTOMATION_RULE", hold_reason: "CONSENT_REVOKED" })`.
+   */
+  seedReply(reviewId: string, over: Partial<MockReply> = {}): MockReply {
+    const review = this.find(this.reviews, reviewId);
+    if (!review) throw new Error(`unknown review ${reviewId}`);
+    const existing = this.replies[reviewId];
+    this.replies[reviewId] = { ...(existing ?? this.newDraft(review, 1)), ...over };
+    return this.replies[reviewId];
   }
   private generateReply(reviewId: string, regenerate: boolean): ModelResponse {
     const r = this.replyOf(reviewId);
@@ -1066,12 +1548,26 @@ export class GmbBackendModel {
     Object.assign(r.reply, { reply_text: text, char_count: chars(text), workflow_status: "EDITED", edited_at: NOW });
     return { status: 200, body: this.replyEnvelope(r.reply) };
   }
-  /** `approve()` has NO state guard at cb7f729: any state with a draft is accepted. */
+  /**
+   * GMB-I3-PHASE-2 (`I3_REPLY_APPROVE_STATE_COMMIT`): only callable from `GENERATED`/`EDITED` —
+   * `APPROVED`/`PUBLISHED`/`PUBLISH_FAILED`/`CONFLICT` are all rejected with 409 before touching
+   * anything (never re-freezing `approved_text`/`approved_at`/`approved_by`). `CONFLICT` gets the SAME
+   * wording `publishReply` already uses for that state (`REPLY_CONFLICT_MESSAGE`, a single source of
+   * truth mirroring the real backend's own `_mark_conflict`/`approve()` sharing), not the generic
+   * message — a bare re-approve without an intervening `edit()` is not a shortcut out of `CONFLICT`,
+   * it fails identically to skipping straight to publish. There is no `PUBLISH_UNKNOWN` for replies.
+   * GMB-9C: `approved_by` is still set to `"OWNER"` on the ONE path that reaches it (the mock's only
+   * path that can ever set it manually — see `newDraft`'s own comment for the `AUTOMATION_RULE` case).
+   */
   protected approveReply(reviewId: string): ModelResponse {
     const r = this.replyOf(reviewId);
     if ("status" in r) return r;
     if (!r.reply) return notFound("No reply draft exists for this review");
-    Object.assign(r.reply, { workflow_status: "APPROVED", approved_text: r.reply.reply_text, approved_at: NOW });
+    const status = r.reply.workflow_status ?? "";
+    if (!APPROVABLE_WORKFLOW_STATES.has(status)) {
+      return conflict(status === "CONFLICT" ? REPLY_CONFLICT_MESSAGE : REPLY_APPROVE_ALREADY_PAST_DRAFT_MESSAGE);
+    }
+    Object.assign(r.reply, { workflow_status: "APPROVED", approved_text: r.reply.reply_text, approved_at: NOW, approved_by: "OWNER" });
     return { status: 200, body: this.replyEnvelope(r.reply) };
   }
   private publishReply(reviewId: string): ModelResponse {
@@ -1090,14 +1586,14 @@ export class GmbBackendModel {
       Object.assign(reply, { workflow_status: "CONFLICT", publish_error: "Google already has a different reply for this review" });
       review.google_reply_comment = "Thanks for visiting! — The Acme team (posted directly on Google)";
       review.google_reply_state = "APPROVED";
-      return conflict("Google already has a different reply for this review. Edit and re-approve to publish a new one.");
+      return conflict(REPLY_CONFLICT_MESSAGE);
     }
     if (outcome === "fail" || outcome === "unknown") {
       const error = "Google did not confirm the reply as submitted (reviewReplyState='REJECTED')";
       Object.assign(reply, { workflow_status: "PUBLISH_FAILED", publish_error: error });
       return externalFailure(`Publishing the reply failed: ${error}`);
     }
-    Object.assign(reply, { workflow_status: "PUBLISHED", published_at: "2026-09-20T11:00:00+00:00", publish_error: null });
+    Object.assign(reply, { workflow_status: "PUBLISHED", published_at: "2026-09-20T11:00:00+00:00", publish_error: null, published_text: reply.approved_text });
     review.google_reply_comment = reply.approved_text;
     review.google_reply_state = "APPROVED";
     return { status: 200, body: this.replyEnvelope(reply) };
@@ -1105,16 +1601,31 @@ export class GmbBackendModel {
 
   /* ---------------------------------------------------------------------------------- posts */
 
+  /** `GmbPostResponse`'s `image_url` computed field, plus the additive `schedule`/`series` the route
+   * layer's `_post_payload` embeds on every read — exactly mirrored here so `image_object_key` (an
+   * internal field, never serialised on the real backend either) never appears on a response. */
+  private presentPost(post: MockPost): Record<string, unknown> {
+    const { image_object_key: _key, ...rest } = post;
+    void _key;
+    const schedule = this.latestScheduleForPost(post.id);
+    const ref = this.seriesRefForPost(post.id);
+    return {
+      ...rest,
+      image_url: post.image_status === "SUCCEEDED" && post.image_object_key ? `https://gmb-post-images.ci.invalid/${post.image_object_key}` : null,
+      schedule: schedule ? presentSchedule(schedule) : null,
+      series: ref,
+    };
+  }
   private listPosts(locationId: string, q: URLSearchParams): ModelResponse {
     const p = this.pageParams(q);
     if ("status" in p) return p;
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
     const all = this.posts.filter((x) => x.gmb_location_id === locationId).sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size), p.page, p.size, all.length) };
+    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size).map((post) => this.presentPost(post)), p.page, p.size, all.length) };
   }
   private getPost(postId: string): ModelResponse {
     const post = this.find(this.posts, postId);
-    return post ? { status: 200, body: success(post) } : notFound("Generated post not found");
+    return post ? { status: 200, body: success(this.presentPost(post)) } : notFound("Generated post not found");
   }
   private generatePost(locationId: string, body: Record<string, unknown>): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
@@ -1155,13 +1666,40 @@ export class GmbBackendModel {
       ["Invalid structured CTA", structuredCta(type, url)],
     ];
     for (const [label, shape] of checks) if (!shape.ok) return serviceInvalid(`${label} (${shape.reason})`);
-    Object.assign(post, { edited_title: title, edited_body: text, edited_cta_text: ctaText, edited_cta_action_type: type, edited_cta_url: url, workflow_status: "EDITED", edited_at: NOW });
-    return { status: 200, body: success(post) };
+    // GMB-10F: editing a post with a SCHEDULED schedule cancels it (the approved content is about to
+    // change, so the old approval and its time no longer apply); refused while the scheduler is already
+    // publishing it. Mirrors `GmbPostPublishingService.edit`'s own `_schedules.cancel_scheduled_for_post`.
+    const active = this.latestScheduleForPost(postId);
+    if (active?.status === "PUBLISHING") return conflict("This post is being published by its schedule right now and cannot be edited; check its status again in a moment");
+    if (active?.status === "SCHEDULED") Object.assign(active, { status: "CANCELLED", cancelled_at: NOW });
+    Object.assign(post, {
+      edited_title: title,
+      edited_body: text,
+      edited_cta_text: ctaText,
+      edited_cta_action_type: type,
+      edited_cta_url: url,
+      workflow_status: "EDITED",
+      edited_at: NOW,
+      // GMB-10E: the owner's explicit edit is the sanctioned recovery from an unconfirmed media outcome.
+      google_media_status: null,
+    });
+    return { status: 200, body: success(this.presentPost(post)) };
   }
-  /** `approve()` has NO state guard at cb7f729 (not even for PUBLISH_UNKNOWN). */
+  /**
+   * GMB-I3-PHASE-1 (`I3_POST_APPROVE_STATE_COMMIT`): only callable from `GENERATED`/`EDITED` — every
+   * other state, INCLUDING `PUBLISH_UNKNOWN`, is rejected with 409 before touching anything. This
+   * closes the confirmed duplicate-post vulnerability the pre-I3 model used to faithfully reproduce
+   * (`PUBLISH_UNKNOWN -> approve -> publish -> blind Google create`, since approve never used to clear
+   * or check `google_post_resource_id`'s equivalent state at all): `edit()` remains the ONLY way out of
+   * `PUBLISH_UNKNOWN`, exactly as documented.
+   */
   protected approvePost(postId: string): ModelResponse {
     const post = this.find(this.posts, postId);
     if (!post) return notFound("Generated post not found");
+    const status = post.workflow_status ?? "";
+    if (!APPROVABLE_WORKFLOW_STATES.has(status)) {
+      return conflict(status === "PUBLISH_UNKNOWN" ? POST_PUBLISH_UNKNOWN_MESSAGE : POST_APPROVE_ALREADY_PAST_DRAFT_MESSAGE);
+    }
     const edited = post.edited_body !== null;
     Object.assign(post, {
       workflow_status: "APPROVED",
@@ -1172,7 +1710,7 @@ export class GmbBackendModel {
       approved_cta_url: post.edited_cta_url,
       approved_at: NOW,
     });
-    return { status: 200, body: success(post) };
+    return { status: 200, body: success(this.presentPost(post)) };
   }
   private publishPost(postId: string): ModelResponse {
     const post = this.find(this.posts, postId);
@@ -1180,11 +1718,16 @@ export class GmbBackendModel {
     const status = post.workflow_status ?? "";
     if (!["APPROVED", "PUBLISHED", "PUBLISH_FAILED"].includes(status)) {
       if (status === "PUBLISH_UNKNOWN") {
-        return conflict("This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically");
+        return conflict(POST_PUBLISH_UNKNOWN_MESSAGE);
       }
       return conflict("This post must be approved before it can be published");
     }
-    if (status === "PUBLISHED") return { status: 200, body: success(post) };
+    if (status === "PUBLISHED") return { status: 200, body: success(this.presentPost(post)) };
+    // GMB-10F: publish-now atomically supersedes a SCHEDULED schedule; refused if the scheduler has
+    // already claimed it. Mirrors `GmbPostPublishingService._publish_impl`'s own supersede/refuse split.
+    const active = this.latestScheduleForPost(postId);
+    if (active?.status === "PUBLISHING") return conflict("This post is already being published by its schedule; check its status again in a moment");
+    if (active?.status === "SCHEDULED") Object.assign(active, { status: "CANCELLED", cancelled_at: NOW });
     if (post.post_type !== "UPDATE") {
       const required = post.post_type === "EVENT" ? "event scheduling" : "offer";
       const error = `Publishing ${post.post_type} posts is not currently supported — Google requires structured ${required} data this product does not capture`;
@@ -1204,13 +1747,264 @@ export class GmbBackendModel {
       return externalFailure(`Publishing the post failed: ${error}`);
     }
     Object.assign(post, { workflow_status: "PUBLISHED", published_at: "2026-09-20T11:00:00+00:00", publish_error: null });
-    return { status: 200, body: success(post) };
+    return { status: 200, body: success(this.presentPost(post)) };
+  }
+
+  /* ------------------------------------------------------------------- GMB-10F: one-time scheduling */
+
+  private static readonly NO_SCHEDULE = "This post has no schedule";
+
+  protected createSchedule(postId: string, body: Record<string, unknown>): ModelResponse {
+    const post = this.find(this.posts, postId);
+    if (!post) return notFound("Generated post not found");
+    if (post.workflow_status === "PUBLISHED") return conflict("This post has already been published and cannot be scheduled");
+    if (!["APPROVED", "PUBLISH_FAILED"].includes(post.workflow_status ?? "")) return conflict("Only an approved post can be scheduled; approve it first");
+    if (post.post_type !== "UPDATE") return serviceInvalid("Only Update posts can be scheduled");
+    const local = body.scheduled_for_local as string;
+    if (!LOCAL_TIME_PATTERN_RE.test(local)) return serviceInvalid("scheduled_for_local must be formatted YYYY-MM-DDTHH:MM");
+    const tz = (body.time_zone ?? null) as string | null;
+    if (tz !== null && !looksLikeIanaZone(tz)) return serviceInvalid("time_zone must be a real IANA timezone name");
+    const zone = tz ?? this.contexts[post.gmb_location_id]?.time_zone ?? null;
+    if (!zone) return serviceInvalid("time_zone is required: no default timezone is set for this location");
+    const existing = this.latestScheduleForPost(postId);
+    if (existing && ["SCHEDULED", "PUBLISHING"].includes(existing.status)) return conflict("This post already has an active schedule; reschedule or cancel it");
+    // This mock has no real tz database (see `looksLikeIanaZone`'s own comment) — it stores the
+    // execution instant as the local wall time treated as UTC (`utc_offset` therefore always reads
+    // "+00:00" for a mock-created schedule; a SEEDED schedule, via `seedSchedule`, can still carry a
+    // real non-zero offset for a fixture that needs one).
+    const row = this.seedSchedule({
+      id: this.nextId("sched"),
+      post_id: postId,
+      time_zone: zone as string,
+      scheduled_for_local: local,
+      scheduled_for: `${local}:00Z`,
+    });
+    return { status: 200, body: success(presentSchedule(row), "Post scheduled") };
+  }
+
+  protected reschedulePost(postId: string, body: Record<string, unknown>): ModelResponse {
+    const post = this.find(this.posts, postId);
+    if (!post) return notFound("Generated post not found");
+    const latest = this.latestScheduleForPost(postId);
+    if (!latest) return notFound(GmbBackendModel.NO_SCHEDULE);
+    if (latest.status === "PUBLISHING") return conflict("This post is already being published by its schedule and cannot be rescheduled");
+    if (latest.status !== "SCHEDULED") return conflict(`This schedule has already ended (${latest.status.toLowerCase()}) and cannot be rescheduled`);
+    const version = Number(body.version);
+    if (version !== latest.version) return conflict("The schedule was changed by someone else; reload it and try again");
+    const local = body.scheduled_for_local as string;
+    if (!LOCAL_TIME_PATTERN_RE.test(local)) return serviceInvalid("scheduled_for_local must be formatted YYYY-MM-DDTHH:MM");
+    const tz = (body.time_zone ?? null) as string | null;
+    if (tz !== null && !looksLikeIanaZone(tz)) return serviceInvalid("time_zone must be a real IANA timezone name");
+    Object.assign(latest, {
+      time_zone: tz ?? latest.time_zone,
+      scheduled_for_local: local,
+      scheduled_for: `${local}:00Z`,
+      version: latest.version + 1,
+    });
+    return { status: 200, body: success(presentSchedule(latest), "Schedule updated") };
+  }
+
+  protected cancelSchedule(postId: string): ModelResponse {
+    const post = this.find(this.posts, postId);
+    if (!post) return notFound("Generated post not found");
+    const latest = this.latestScheduleForPost(postId);
+    if (!latest) return notFound(GmbBackendModel.NO_SCHEDULE);
+    if (latest.status === "PUBLISHING") return conflict("This post is already being published by its schedule and cannot be cancelled");
+    if (latest.status !== "SCHEDULED") return conflict(`This schedule has already ended (${latest.status.toLowerCase()}) and cannot be cancelled`);
+    Object.assign(latest, { status: "CANCELLED", cancelled_at: NOW });
+    return { status: 200, body: success(presentSchedule(latest), "Schedule cancelled") };
+  }
+
+  /* ------------------------------------------------------------------ GMB-10G: recurring post series */
+
+  private static readonly NO_SERIES = "Post series not found";
+  private static readonly PAUSE_MESSAGES: Record<string, string> = {
+    OWNER: "This series is paused.",
+    LOCATION_CONTENT_EXPIRED: "This series is paused because this location's Google content has expired.",
+    LOCATION_DISABLED: "This series is paused because this location is disabled.",
+    ACCOUNT_DISCONNECTED: "This series is paused because the Google account is disconnected.",
+    CONSECUTIVE_FAILURES: "This series is paused after too many consecutive failures.",
+    NO_APPROVALS: "This series is paused because drafts have not been approved in time.",
+  };
+
+  private presentSeries(row: MockSeries): Record<string, unknown> {
+    return { ...row };
+  }
+
+  protected createSeries(locationId: string, body: Record<string, unknown>): ModelResponse {
+    if (!this.location(locationId)) return notFound("Google Business Profile location not found");
+    const frequency = body.frequency_unit as "DAY" | "WEEK";
+    const weekdays = (body.weekdays ?? []) as string[];
+    if (frequency === "WEEK" && weekdays.length === 0) return serviceInvalid("weekdays is required (at least one) when frequency_unit is WEEK");
+    if (!HHMM_RE.test(body.local_time as string)) return serviceInvalid("local_time must be formatted HH:MM (24-hour)");
+    const tz = (body.time_zone ?? null) as string | null;
+    if (tz !== null && !looksLikeIanaZone(tz)) return serviceInvalid("time_zone must be a real IANA timezone name");
+    const zone = tz ?? this.contexts[locationId]?.time_zone ?? null;
+    if (!zone) return serviceInvalid("time_zone is required: no default timezone is set for this location");
+    const template = (body.template ?? {}) as Record<string, unknown>;
+    const topicMode = (template.topic_mode ?? "AUTO") as "AUTO" | "MANUAL";
+    if (topicMode === "MANUAL" && !(typeof template.topic === "string" && template.topic.trim())) return serviceInvalid("topic is required when topic_mode is MANUAL");
+    if (topicMode === "AUTO" && template.topic != null) return serviceInvalid("topic is only allowed when topic_mode is MANUAL (AUTO rotates services)");
+    const ctaBad = ctaProblem((template.cta_action_type ?? null) as string | null, (template.cta_url ?? null) as string | null);
+    if (ctaBad) return serviceInvalid(`Invalid structured CTA (${ctaBad})`);
+    const row = this.seedSeries({
+      id: this.nextId("series"),
+      gmb_location_id: locationId,
+      frequency_unit: frequency,
+      interval: Number(body.interval),
+      weekdays,
+      local_time: body.local_time as string,
+      time_zone: zone as string,
+      start_date: body.start_date as string,
+      end_date: (body.end_date ?? null) as string | null,
+      max_occurrences: (body.max_occurrences ?? null) as number | null,
+      template: {
+        topic_mode: topicMode,
+        topic: (template.topic ?? null) as string | null,
+        details: (template.details ?? null) as string | null,
+        cta_text: (template.cta_text ?? null) as string | null,
+        cta_action_type: (template.cta_action_type ?? null) as string | null,
+        cta_url: (template.cta_url ?? null) as string | null,
+      },
+    });
+    return { status: 200, body: success(this.presentSeries(row), "Post series created") };
+  }
+
+  private listSeries(locationId: string, q: URLSearchParams): ModelResponse {
+    const p = this.pageParams(q);
+    if ("status" in p) return p;
+    if (!this.location(locationId)) return notFound("Google Business Profile location not found");
+    const all = this.series.filter((s) => s.gmb_location_id === locationId).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size).map((s) => this.presentSeries(s)), p.page, p.size, all.length) };
+  }
+
+  private getSeries(seriesId: string): ModelResponse {
+    const row = this.find(this.series, seriesId);
+    return row ? { status: 200, body: success(this.presentSeries(row)) } : notFound(GmbBackendModel.NO_SERIES);
+  }
+
+  protected updateSeries(seriesId: string, body: Record<string, unknown>): ModelResponse {
+    const row = this.find(this.series, seriesId);
+    if (!row) return notFound(GmbBackendModel.NO_SERIES);
+    if (row.status !== "ACTIVE") return conflict(`Only an active series can be edited (this one is ${row.status.toLowerCase()})`);
+    const version = Number(body.version);
+    if (version !== row.version) return conflict("The series was changed by someone else; reload it and try again");
+    if ("local_time" in body && body.local_time !== undefined && !HHMM_RE.test(body.local_time as string)) return serviceInvalid("local_time must be formatted HH:MM (24-hour)");
+    if ("time_zone" in body && body.time_zone !== null && body.time_zone !== undefined && !looksLikeIanaZone(body.time_zone as string)) return serviceInvalid("time_zone must be a real IANA timezone name");
+    for (const key of ["frequency_unit", "interval", "weekdays", "local_time", "time_zone", "end_date", "max_occurrences"] as const) {
+      if (key in body && body[key] !== undefined) (row as unknown as Record<string, unknown>)[key] = body[key];
+    }
+    if (body.template !== undefined && body.template !== null) {
+      const patch = body.template as Record<string, unknown>;
+      row.template = { ...row.template, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as MockSeriesTemplate;
+    }
+    row.version += 1;
+    row.pattern_version += ["frequency_unit", "interval", "weekdays", "local_time", "time_zone"].some((k) => k in body && body[k] !== undefined) ? 1 : 0;
+    row.updated_at = NOW;
+    return { status: 200, body: success(this.presentSeries(row), "Post series updated") };
+  }
+
+  protected pauseSeries(seriesId: string): ModelResponse {
+    const row = this.find(this.series, seriesId);
+    if (!row) return notFound(GmbBackendModel.NO_SERIES);
+    if (row.status !== "ACTIVE") return conflict(`A ${row.status.toLowerCase()} series cannot be paused`);
+    Object.assign(row, { status: "PAUSED", paused_reason: "OWNER", paused_at: NOW, updated_at: NOW });
+    return { status: 200, body: success(this.presentSeries(row), "Post series paused") };
+  }
+
+  protected resumeSeries(seriesId: string): ModelResponse {
+    const row = this.find(this.series, seriesId);
+    if (!row) return notFound(GmbBackendModel.NO_SERIES);
+    if (row.status !== "PAUSED") return conflict(`A ${row.status.toLowerCase()} series cannot be resumed; create a new series`);
+    Object.assign(row, { status: "ACTIVE", paused_reason: null, paused_at: null, consecutive_failures: 0, consecutive_unapproved: 0, updated_at: NOW });
+    return { status: 200, body: success(this.presentSeries(row), "Post series resumed") };
+  }
+
+  protected cancelSeries(seriesId: string): ModelResponse {
+    const row = this.find(this.series, seriesId);
+    if (!row) return notFound(GmbBackendModel.NO_SERIES);
+    if (row.status === "COMPLETED") return conflict("A completed series cannot be cancelled");
+    if (row.status === "CANCELLED") return { status: 200, body: success(this.presentSeries(row), "Post series cancelled") };
+    Object.assign(row, { status: "CANCELLED", cancelled_at: NOW, updated_at: NOW });
+    return { status: 200, body: success(this.presentSeries(row), "Post series cancelled") };
+  }
+
+  private listOccurrences(seriesId: string, q: URLSearchParams): ModelResponse {
+    const p = this.pageParams(q);
+    if ("status" in p) return p;
+    if (!this.find(this.series, seriesId)) return notFound(GmbBackendModel.NO_SERIES);
+    const statusFilter = q.get("status");
+    let all = this.occurrences.filter((o) => o.series_id === seriesId);
+    if (statusFilter) all = all.filter((o) => o.status === statusFilter);
+    all = all.sort((a, b) => b.occurrence_date.localeCompare(a.occurrence_date));
+    return { status: 200, body: paged(all.slice((p.page - 1) * p.size, p.page * p.size).map((o) => presentOccurrence(o)), p.page, p.size, all.length) };
+  }
+
+  protected skipOccurrence(seriesId: string, occurrenceId: string): ModelResponse {
+    if (!this.find(this.series, seriesId)) return notFound(GmbBackendModel.NO_SERIES);
+    const occ = this.occurrences.find((o) => o.id === occurrenceId && o.series_id === seriesId);
+    if (!occ) return notFound("Occurrence not found");
+    if (occ.status === "PUBLISHING") return conflict("This occurrence is being published right now and cannot be skipped");
+    if (occ.status === "PUBLISHED") return conflict("This occurrence has already been published");
+    if (!["PENDING_GENERATION", "GENERATING", "AWAITING_APPROVAL", "SCHEDULED"].includes(occ.status)) {
+      return conflict(`This occurrence has already ended (${occ.status.toLowerCase()}) and cannot be skipped`);
+    }
+    Object.assign(occ, { status: "SKIPPED", failure_reason: "OWNER_SKIPPED", updated_at: NOW });
+    return { status: 200, body: success(presentOccurrence(occ), "Occurrence skipped") };
+  }
+
+  /* --------------------------------------------------------------------------- GMB-10D.2: owner logo */
+
+  /**
+   * The real endpoint is `multipart/form-data`; this mock does not parse the multipart body (no image
+   * bytes are meaningfully "validated" by a test double with no real image decoder) — it only proves the
+   * frontend's own contract: the field name is `file`, the route/verb/rate-limit-scope are right, and
+   * the response is the FULL context with `has_logo` flipped, never a URL. See `looksLikeIanaZone`'s own
+   * comment for the same "structural, not exhaustive" mock-fidelity tradeoff.
+   */
+  protected uploadLogo(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound("Google Business Profile location not found");
+    const next = { ...(this.contexts[locationId] ?? this.emptyContext(locationId)), logo_object_key: `logo-${locationId}.png`, updated_at: NOW };
+    this.contexts[locationId] = next;
+    return { status: 200, body: success(this.presentContext(next), "Logo updated") };
+  }
+
+  protected deleteLogo(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound("Google Business Profile location not found");
+    const existing = this.contexts[locationId];
+    if (!existing) return { status: 200, body: success(null, "Logo removed") };
+    const next = { ...existing, logo_object_key: null, updated_at: NOW };
+    this.contexts[locationId] = next;
+    return { status: 200, body: success(this.presentContext(next), "Logo removed") };
   }
 }
 
 /** `GmbReviewResponse._hide_anonymous_reviewer_photo` (GMB-9A): an anonymous reviewer's photo is never served. */
 function presentReview(r: MockReview): MockReview {
   return r.reviewer_anonymous === true && r.reviewer_profile_photo_url !== null ? { ...r, reviewer_profile_photo_url: null } : r;
+}
+
+/**
+ * GMB-10F/10G: a deliberately SIMPLE stand-in for `app/services/schedule_time.py::utc_offset_at` — this
+ * mock has no real tz database (see `looksLikeIanaZone`'s own comment), so instead of resolving the
+ * offset from `time_zone` the way the real backend does, it derives it directly from the two instants
+ * every schedule/occurrence row already carries: the UTC execution instant and the naive local wall
+ * time, both seeded/computed consistently by this mock's own handlers. Never claims real DST-transition
+ * resolution (`dst_adjusted` is a plain seeded/handler-set field here, not derived from this math).
+ */
+function computeUtcOffset(scheduledForUtc: string, scheduledForLocal: string): string {
+  const utcMs = Date.parse(scheduledForUtc);
+  const localMs = Date.parse(`${scheduledForLocal}:00Z`);
+  const diffMinutes = Math.round((localMs - utcMs) / 60_000);
+  const sign = diffMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(diffMinutes);
+  return `${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+function presentSchedule(row: MockSchedule): Record<string, unknown> {
+  return { ...row, utc_offset: computeUtcOffset(row.scheduled_for, row.scheduled_for_local) };
+}
+function presentOccurrence(row: MockOccurrence): Record<string, unknown> {
+  return { ...row, utc_offset: computeUtcOffset(row.scheduled_for, row.scheduled_local) };
 }
 
 /** The ONLY host an E2E build may address (`NEXT_PUBLIC_GMB_API_URL`, see ci.yml / playwright.config.ts). */

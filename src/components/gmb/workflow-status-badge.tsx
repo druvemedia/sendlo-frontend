@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCheck, CheckCircle2, CircleHelp, Pencil, Sparkles, type LucideIcon } from "lucide-react";
+import { AlertTriangle, CheckCheck, CheckCircle2, CircleHelp, Pencil, Sparkles, User, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,24 @@ export function WorkflowStatusBadge({ status, className }: { status: string | nu
     <Badge variant="outline" className={cn("gap-1", p.className, className)}>
       <Icon className="size-3" aria-hidden="true" />
       {p.label}
+    </Badge>
+  );
+}
+
+/**
+ * GMB-9C/9I: who/what created a reply attempt — shared by the reply-workflow panel (detail) and the
+ * review list (GMB-9H's `review.reply.origin`), so both read the SAME presentation of the SAME
+ * backend field rather than two independently-drifting copies. A plain string on the wire (the
+ * backend's own enum may grow — see `GmbReplyOrigin`'s own docstring), so an unrecognised value still
+ * renders (its raw text), never silently drops.
+ */
+export function ReplyOriginBadge({ origin, className }: { origin: string | null | undefined; className?: string }) {
+  if (!origin) return null;
+  const automated = origin === "AUTOMATION";
+  return (
+    <Badge variant="outline" className={cn("gap-1 text-[10px]", automated ? undefined : "text-muted-foreground", className)}>
+      {automated ? <Sparkles className="size-3" aria-hidden="true" /> : <User className="size-3" aria-hidden="true" />}
+      {automated ? "Automated" : "Manual"}
     </Badge>
   );
 }

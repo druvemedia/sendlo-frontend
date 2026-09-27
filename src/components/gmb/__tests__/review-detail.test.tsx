@@ -45,3 +45,26 @@ describe("ReviewDetail — belongs to the selected location", () => {
     expect(seen.filter((s) => !s.startsWith("GET"))).toEqual([]);
   });
 });
+
+describe("ReviewDetail — GMB-9G: reviewer photo + media", () => {
+  it("shows the reviewer's photo and every attached media item, labelled as the customer review", async () => {
+    serveReview({
+      gmb_location_id: "loc-1",
+      reviewer_profile_photo_url: "https://lh3.example/jane.jpg",
+      reviewer_anonymous: false,
+      media: [{ type: "IMAGE", thumbnail_url: "https://lh3.example/p1.jpg", video_url: null, label: "Storefront" }],
+    });
+    const { container } = renderWithClient(<ReviewDetail reviewId="rev-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
+    expect(await screen.findByText("Lovely coffee")).toBeInTheDocument();
+    expect(screen.getByLabelText(/customer review/i)).toBeInTheDocument();
+    expect(container.querySelector('img[src="https://lh3.example/jane.jpg"]')).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Storefront" })).toBeInTheDocument();
+  });
+
+  it("a review with no media renders no media gallery at all", async () => {
+    serveReview({ gmb_location_id: "loc-1", media: [] });
+    renderWithClient(<ReviewDetail reviewId="rev-1" locationId="loc-1" backHref="/x" onUnavailable={onUnavailable} />);
+    await screen.findByText("Lovely coffee");
+    expect(screen.queryByRole("group", { name: /review media/i })).not.toBeInTheDocument();
+  });
+});

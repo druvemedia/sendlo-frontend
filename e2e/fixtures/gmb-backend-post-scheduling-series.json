@@ -1,0 +1,293 @@
+{
+  "_source": "GMB-10H-1: backend commit af091703c532cdc25869536d86a103efe36e4c32 (\"gmb services - 10G + FIX-1\"), layered on top of the same BACKEND_COMMIT (cb7f729) baseline the rest of this model still reflects — see e2e/gmbBackendModel.ts's POST_SCHEDULING_SERIES_COMMIT for the single pinned source of truth this file's own commit citation is kept in sync with.",
+  "_provenance": "CODE-DERIVED. Every fixture here was written by reading gmb_post_schedule_service.py, gmb_post_series_service.py and gmb_logo_service.py (posts.py/post_series.py/business_context.py route layers) at the commit above — see each fixture's own derivedFrom. Not a live capture.",
+  "_placeholders": {
+    "<datetime>": "any ISO-8601 timestamp string",
+    "<request-id>": "any non-empty string (the real value is a per-request UUID)",
+    "<any-string>": "any string"
+  },
+  "_dsl": {
+    "seed.schedules/series/occurrences": "state with no HTTP entry point in these tests — see fixtureRunner.ts's own Fixture.seed docstring",
+    "expectScheduleAfter/expectSeriesAfter": "asserted against the model's own in-memory row AFTER the request, as a subset — proves a rejected mutation left the row completely untouched, not merely that the response envelope looked right",
+    "match": "\"exact\" (default) walks the whole response tree; \"subset\" only checks the keys the fixture lists"
+  },
+  "fixtures": [
+    {
+      "id": "schedule-create-success",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::create"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED", "approved_body": "Approved body long enough." }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/schedule", "body": { "scheduled_for_local": "2026-09-25T09:00", "time_zone": "Asia/Kolkata" } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Post scheduled", "data": { "post_id": "post-1", "status": "SCHEDULED", "time_zone": "Asia/Kolkata", "scheduled_for_local": "2026-09-25T09:00", "version": 1, "cancelled_at": null, "failure_reason": null } },
+      "expectScheduleAfter": { "postId": "post-1", "state": { "status": "SCHEDULED", "time_zone": "Asia/Kolkata" } }
+    },
+    {
+      "id": "schedule-create-not-approved-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::create"],
+      "seed": { "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "GENERATED" }] },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/schedule", "body": { "scheduled_for_local": "2026-09-25T09:00", "time_zone": "Asia/Kolkata" } },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "Only an approved post can be scheduled; approve it first",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "Only an approved post can be scheduled; approve it first" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "schedule-create-already-scheduled-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::create"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED", "approved_body": "Approved body long enough." }],
+        "schedules": [{ "post_id": "post-1", "status": "SCHEDULED" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/posts/post-1/schedule", "body": { "scheduled_for_local": "2026-09-26T09:00", "time_zone": "Asia/Kolkata" } },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post already has an active schedule; reschedule or cancel it",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post already has an active schedule; reschedule or cancel it" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "schedule-reschedule-success",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::reschedule"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED" }],
+        "schedules": [{ "post_id": "post-1", "status": "SCHEDULED", "version": 1, "scheduled_for_local": "2026-09-25T09:00" }]
+      },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1/schedule", "body": { "scheduled_for_local": "2026-09-26T10:00", "time_zone": "Asia/Kolkata", "version": 1 } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Schedule updated", "data": { "status": "SCHEDULED", "scheduled_for_local": "2026-09-26T10:00", "version": 2 } },
+      "expectScheduleAfter": { "postId": "post-1", "state": { "scheduled_for_local": "2026-09-26T10:00", "version": 2 } }
+    },
+    {
+      "id": "schedule-reschedule-stale-version-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::reschedule"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED" }],
+        "schedules": [{ "post_id": "post-1", "status": "SCHEDULED", "version": 3, "scheduled_for_local": "2026-09-25T09:00" }]
+      },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1/schedule", "body": { "scheduled_for_local": "2026-09-26T10:00", "time_zone": "Asia/Kolkata", "version": 1 } },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "The schedule was changed by someone else; reload it and try again",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "The schedule was changed by someone else; reload it and try again" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectScheduleAfter": { "postId": "post-1", "state": { "version": 3, "scheduled_for_local": "2026-09-25T09:00" } }
+    },
+    {
+      "id": "schedule-cancel-success",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::cancel"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED" }],
+        "schedules": [{ "post_id": "post-1", "status": "SCHEDULED" }]
+      },
+      "request": { "method": "DELETE", "path": "/gmb/posts/post-1/schedule" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Schedule cancelled", "data": { "status": "CANCELLED" } },
+      "expectScheduleAfter": { "postId": "post-1", "state": { "status": "CANCELLED" } }
+    },
+    {
+      "id": "schedule-cancel-publishing-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_schedule_service.py::cancel"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED" }],
+        "schedules": [{ "post_id": "post-1", "status": "PUBLISHING" }]
+      },
+      "request": { "method": "DELETE", "path": "/gmb/posts/post-1/schedule" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This post is already being published by its schedule and cannot be cancelled",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This post is already being published by its schedule and cannot be cancelled" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "post-edit-cancels-active-schedule",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_publishing_service.py::edit (cancel_scheduled_for_post)"],
+      "seed": {
+        "posts": [{ "id": "post-1", "gmb_location_id": "loc-1", "post_type": "UPDATE", "workflow_status": "APPROVED", "approved_body": "Old approved body." }],
+        "schedules": [{ "post_id": "post-1", "status": "SCHEDULED" }]
+      },
+      "request": { "method": "PUT", "path": "/gmb/posts/post-1", "body": { "title": null, "body": "A brand new edited body, long enough.", "cta_text": null, "cta_action_type": null, "cta_url": null } },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Success", "data": { "workflow_status": "EDITED", "schedule": null } },
+      "expectScheduleAfter": { "postId": "post-1", "state": { "status": "CANCELLED" } }
+    },
+    {
+      "id": "series-create-success",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::create"],
+      "request": {
+        "method": "POST",
+        "path": "/gmb/locations/loc-1/post-series",
+        "body": { "frequency_unit": "WEEK", "interval": 1, "weekdays": ["MON", "WED", "FRI"], "local_time": "09:00", "time_zone": "Asia/Kolkata", "start_date": "2026-09-21", "template": { "topic_mode": "AUTO" } }
+      },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Post series created", "data": { "status": "ACTIVE", "frequency_unit": "WEEK", "weekdays": ["MON", "WED", "FRI"], "time_zone": "Asia/Kolkata", "version": 1 } }
+    },
+    {
+      "id": "series-create-manual-topic-required-is-422",
+      "kind": "422 service-level",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::create"],
+      "request": {
+        "method": "POST",
+        "path": "/gmb/locations/loc-1/post-series",
+        "body": { "frequency_unit": "DAY", "interval": 1, "weekdays": [], "local_time": "09:00", "time_zone": "Asia/Kolkata", "start_date": "2026-09-21", "template": { "topic_mode": "MANUAL" } }
+      },
+      "status": 422,
+      "response": {
+        "success": false,
+        "message": "topic is required when topic_mode is MANUAL",
+        "data": null,
+        "errors": [{ "code": "VALIDATION_ERROR", "message": "topic is required when topic_mode is MANUAL" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "series-update-version-conflict-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::update"],
+      "seed": { "series": [{ "id": "series-1", "gmb_location_id": "loc-1", "status": "ACTIVE", "version": 3, "local_time": "09:00" }] },
+      "request": { "method": "PUT", "path": "/gmb/post-series/series-1", "body": { "version": 1, "local_time": "10:00" } },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "The series was changed by someone else; reload it and try again",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "The series was changed by someone else; reload it and try again" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      },
+      "expectSeriesAfter": { "id": "series-1", "state": { "version": 3, "local_time": "09:00" } }
+    },
+    {
+      "id": "series-pause-then-resume-roundtrip",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::pause", "gmb-service/app/services/gmb_post_series_service.py::resume"],
+      "seed": { "series": [{ "id": "series-1", "gmb_location_id": "loc-1", "status": "ACTIVE" }] },
+      "before": [{ "method": "POST", "path": "/gmb/post-series/series-1/pause", "expectStatus": 200 }],
+      "request": { "method": "POST", "path": "/gmb/post-series/series-1/resume" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Post series resumed", "data": { "status": "ACTIVE", "paused_reason": null } },
+      "expectSeriesAfter": { "id": "series-1", "state": { "status": "ACTIVE", "paused_reason": null } }
+    },
+    {
+      "id": "series-resume-of-cancelled-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::resume"],
+      "seed": { "series": [{ "id": "series-1", "gmb_location_id": "loc-1", "status": "CANCELLED" }] },
+      "request": { "method": "POST", "path": "/gmb/post-series/series-1/resume" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "A cancelled series cannot be resumed; create a new series",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "A cancelled series cannot be resumed; create a new series" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "occurrence-skip-success",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::skip"],
+      "seed": {
+        "series": [{ "id": "series-1", "gmb_location_id": "loc-1", "status": "ACTIVE" }],
+        "occurrences": [{ "id": "occ-1", "series_id": "series-1", "status": "AWAITING_APPROVAL" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/post-series/series-1/occurrences/occ-1/skip" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Occurrence skipped", "data": { "status": "SKIPPED", "failure_reason": "OWNER_SKIPPED" } }
+    },
+    {
+      "id": "occurrence-skip-already-published-is-409",
+      "kind": "409",
+      "derivedFrom": ["gmb-service/app/services/gmb_post_series_service.py::skip"],
+      "seed": {
+        "series": [{ "id": "series-1", "gmb_location_id": "loc-1", "status": "ACTIVE" }],
+        "occurrences": [{ "id": "occ-1", "series_id": "series-1", "status": "PUBLISHED" }]
+      },
+      "request": { "method": "POST", "path": "/gmb/post-series/series-1/occurrences/occ-1/skip" },
+      "status": 409,
+      "response": {
+        "success": false,
+        "message": "This occurrence has already been published",
+        "data": null,
+        "errors": [{ "code": "CONFLICT", "message": "This occurrence has already been published" }],
+        "metadata": { "request_id": "<request-id>", "page": null, "page_size": null, "total": null }
+      }
+    },
+    {
+      "id": "logo-upload-sets-has-logo-true",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/api/v1/business_context.py::upload_logo", "gmb-service/app/schemas/business_context.py::BusinessContextResponse.has_logo"],
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/logo" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Logo updated", "data": { "gmb_location_id": "loc-1", "has_logo": true } }
+    },
+    {
+      "id": "logo-delete-clears-has-logo",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/api/v1/business_context.py::delete_logo"],
+      "before": [{ "method": "POST", "path": "/gmb/locations/loc-1/logo", "expectStatus": 200 }],
+      "request": { "method": "DELETE", "path": "/gmb/locations/loc-1/logo" },
+      "status": 200,
+      "match": "subset",
+      "response": { "success": true, "message": "Logo removed", "data": { "gmb_location_id": "loc-1", "has_logo": false } }
+    },
+    {
+      "id": "logo-response-never-carries-a-key-or-url",
+      "kind": "success",
+      "derivedFrom": ["gmb-service/app/schemas/business_context.py::BusinessContextResponse (logo_object_key excluded)"],
+      "request": { "method": "POST", "path": "/gmb/locations/loc-1/logo" },
+      "status": 200,
+      "response": {
+        "success": true,
+        "message": "Logo updated",
+        "data": {
+          "gmb_location_id": "loc-1",
+          "business_name": null,
+          "category": null,
+          "description": null,
+          "brand_tone": null,
+          "language": "en",
+          "brand_instructions": null,
+          "forbidden_topics": null,
+          "preferred_phrases": null,
+          "sign_off": null,
+          "escalation_contact": null,
+          "time_zone": null,
+          "created_by_admin_id": null,
+          "updated_at": "<datetime>",
+          "has_logo": true
+        },
+        "errors": [],
+        "metadata": null
+      }
+    }
+  ]
+}

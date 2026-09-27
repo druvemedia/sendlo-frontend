@@ -568,3 +568,107 @@ describe("Loading and errors", () => {
     expect(seen.every((s) => s.includes("/reply"))).toBe(true);
   });
 });
+
+// ----------------------------------------------------------------------
+// GMB-9C/9G: provenance display — origin/approved_by/published_text.
+// ----------------------------------------------------------------------
+describe("Provenance", () => {
+  it("an automation-generated draft shows the Automated badge", async () => {
+    await open("GENERATED", { origin: "AUTOMATION" });
+    expect(screen.getByText(/^automated$/i)).toBeInTheDocument();
+  });
+
+  it("an owner-generated draft shows the Manual badge", async () => {
+    await open("GENERATED", { origin: "OWNER" });
+    expect(screen.getByText(/^manual$/i)).toBeInTheDocument();
+  });
+
+  it("no origin at all renders neither badge, never a crash", async () => {
+    await open("GENERATED", { origin: null });
+    expect(screen.queryByText(/^automated$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^manual$/i)).not.toBeInTheDocument();
+  });
+
+  it("an automation-approved reply says so explicitly, distinct from an owner approval", async () => {
+    await open("APPROVED", { origin: "AUTOMATION", approved_by: "AUTOMATION_RULE" });
+    expect(screen.getByText(/approved automatically by sendlo's automation/i)).toBeInTheDocument();
+  });
+
+  it("an owner-approved reply says 'Approved by you'", async () => {
+    await open("APPROVED", { origin: "OWNER", approved_by: "OWNER" });
+    expect(screen.getByText(/approved by you/i)).toBeInTheDocument();
+  });
+
+  it("a published automated reply keeps showing the Automated badge and the approver line", async () => {
+    await open("PUBLISHED", {
+      origin: "AUTOMATION",
+      approved_by: "AUTOMATION_RULE",
+      approved_text: "Thanks so much for the kind words!",
+      published_text: "Thanks so much for the kind words!",
+    });
+    expect(screen.getByText(/^automated$/i)).toBeInTheDocument();
+    expect(screen.getByText(/approved automatically/i)).toBeInTheDocument();
+  });
+
+  it("published_text differing from approved_text surfaces the not-yet-republished notice", async () => {
+    await open("PUBLISHED", {
+      approved_text: "A brand new edit not yet live.",
+      published_text: "The old text still on Google.",
+    });
+    expect(screen.getByText(/approved a newer edit that hasn't been published yet/i)).toBeInTheDocument();
+  });
+
+  it("published_text equal to approved_text shows no stale-publish notice", async () => {
+    await open("PUBLISHED", { approved_text: "Same text.", published_text: "Same text." });
+    expect(screen.queryByText(/hasn't been published yet/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("GMB-9H/9I: hold_reason", () => {
+  it("null hold_reason on a GENERATED draft shows no hold notice at all", async () => {
+    await open("GENERATED", { hold_reason: null });
+    expect(screen.queryByText(/couldn't publish this automatically/i)).not.toBeInTheDocument();
+  });
+
+  it("CONSENT_REVOKED on an APPROVED automation draft explains the hold in plain language, without changing which actions are offered", async () => {
+    await open("APPROVED", { origin: "AUTOMATION", approved_by: "AUTOMATION_RULE", approved_text: "x", hold_reason: "CONSENT_REVOKED" });
+    expect(screen.getByText(/couldn't publish this automatically/i)).toBeInTheDocument();
+    expect(screen.getByText(/automation consent was revoked before this could be published/i)).toBeInTheDocument();
+    // workflow_status remains authoritative for guards: APPROVED still offers Publish/Edit, same as without a hold.
+    expect(btn("Publish to Google")).toBeEnabled();
+    expect(btn("Edit reply")).toBeInTheDocument();
+  });
+
+  it("RATING_CHANGED on a GENERATED automation draft is explained", async () => {
+    await open("GENERATED", { origin: "AUTOMATION", hold_reason: "RATING_CHANGED" });
+    expect(screen.getByText(/the star rating changed after this reply was prepared/i)).toBeInTheDocument();
+  });
+
+  it("GOOGLE_REPLY_EXISTS is never shown a second time on top of the CONFLICT block's own explanation (avoids a redundant duplicate notice)", async () => {
+    await open("CONFLICT", { hold_reason: "GOOGLE_REPLY_EXISTS" });
+    expect(screen.getByText("Google already has a different reply for this review")).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't publish this automatically/i)).not.toBeInTheDocument();
+  });
+
+  it("VALIDATION_FAILED is never shown a second time on top of the PUBLISH_FAILED block's own explanation", async () => {
+    await open("PUBLISH_FAILED", { hold_reason: "PUBLISH_FAILED", publish_error: "Google did not confirm the reply as submitted" });
+    expect(screen.getByText("Google did not confirm the reply as submitted")).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't publish this automatically/i)).not.toBeInTheDocument();
+  });
+
+  it("hold_reason is always null for a PUBLISHED reply, so no hold notice ever appears there", async () => {
+    await open("PUBLISHED", { hold_reason: null, published_text: "Thanks!", approved_text: "Thanks!" });
+    expect(screen.queryByText(/couldn't publish this automatically/i)).not.toBeInTheDocument();
+  });
+
+  it("an unrecognised hold_reason value still renders (raw text), never silently drops or crashes", async () => {
+    await open("APPROVED", { origin: "AUTOMATION", approved_text: "x", hold_reason: "SOME_FUTURE_REASON" });
+    expect(screen.getByText("SOME_FUTURE_REASON")).toBeInTheDocument();
+  });
+
+  it("never renders a raw exception or stack-trace-shaped string even if one somehow arrived as hold_reason", async () => {
+    await open("APPROVED", { origin: "AUTOMATION", approved_text: "x", hold_reason: "PUBLISH_FAILED" });
+    const body = document.body.textContent ?? "";
+    expect(body).not.toMatch(/traceback|at [A-Za-z]+\.[A-Za-z]+\s*\(/);
+  });
+});

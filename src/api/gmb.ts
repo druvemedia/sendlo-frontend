@@ -8,10 +8,19 @@ import type {
   GmbBusinessContextInput,
   GmbConnectRequest,
   GmbConnectResponse,
+  GrantAutomationConsentInput,
   GmbLocation,
   GmbPagedResult,
   GmbPost,
   GmbPostGenerateInput,
+  GmbPostRescheduleInput,
+  GmbPostSchedule,
+  GmbPostScheduleInput,
+  GmbPostSeries,
+  GmbPostSeriesCreateInput,
+  GmbPostSeriesOccurrence,
+  GmbPostSeriesOccurrenceStatus,
+  GmbPostSeriesUpdateInput,
   GmbPostUpdateInput,
   GmbReplyStatus,
   GmbReview,
@@ -22,12 +31,15 @@ import type {
  * `src/api/review.ts`: one exported object of tiny functions, each a single `apiRequest` call, no
  * caching or React here (that belongs in `src/hooks/gmb/*`).
  *
- * Every route is exactly as specified in docs/GMB_FRONTEND_INTEGRATION.md (sendlo-backend repo),
- * backend frozen at commit 7b811c82955c87448f99c353b9f9b37fc78fee65. No PATCH/DELETE verb exists
- * anywhere in this API.
+ * Every route is exactly as specified in docs/GMB_FRONTEND_INTEGRATION.md (sendlo-backend repo). The
+ * pinned backend commit this contract is kept in sync with lives in ONE place —
+ * `e2e/gmbBackendModel.ts`'s `BACKEND_COMMIT` (plus its later layered commit constants, e.g.
+ * `POST_SCHEDULING_SERIES_COMMIT`) — never duplicated here as a second, driftable literal (GMB-10H
+ * audit §C/§19: this file used to cite its own separate, and already-stale, hash).
  *
- * Wired up: accounts/locations, business context / automation settings, reviews + the AI reply
- * workflow, and Local Posts.
+ * Wired up: accounts/locations, business context / automation settings (incl. the owner logo, GMB-10D.2
+ * /10F's `time_zone`), reviews + the AI reply workflow, Local Posts (incl. GMB-10D/10E's thumbnail/media
+ * fields), GMB-10F one-time scheduling, and GMB-10G recurring post series.
  */
 
 const POST_UPDATE_KEYS = ["title", "body", "cta_text", "cta_action_type", "cta_url"] as const;
@@ -104,9 +116,29 @@ export const gmb = {
     });
   },
 
+  /**
+   * GMB-9D: the ONLY path that may move `reply_mode` to `AUTO_4_5` — deliberately a dedicated
+   * endpoint, never reachable through `updateAutomationSettings`'s PUT (contract: that request body
+   * has no `reply_mode` key at all). Returns the full settings object (same shape as
+   * `getAutomationSettings`) with `automation_consent` populated.
+   */
+  grantAutomationConsent: (locationId: string, input: GrantAutomationConsentInput) =>
+    apiRequest<GmbAutomationSettings>(BASE, `/gmb/locations/${locationId}/automation/consent`, {
+      method: "POST",
+      body: input,
+    }),
+
+  /** No body, ever — revokes whatever consent is currently active. 404s if none is. */
+  revokeAutomationConsent: (locationId: string) =>
+    apiRequest<GmbAutomationSettings>(BASE, `/gmb/locations/${locationId}/automation/consent/revoke`, {
+      method: "POST",
+    }),
+
   /* ---------------------------------------------------------------------------- Reviews */
 
-  /** `page` is 1-based, `page_size` 1–100 (contract §2). The list does NOT embed reply state. */
+  /** `page` is 1-based, `page_size` 1–100 (contract §2). GMB-9H: each row also carries `reply` — a
+   * batched, list-level reply-workflow summary (see `GmbReviewReplySummary` in `src/types/gmb.ts`) —
+   * so the list never needs a per-row reply fetch. */
   listReviews: (locationId: string, page: number, pageSize: number) =>
     apiRequestWithMeta<GmbReview[]>(
       BASE,
@@ -221,4 +253,106 @@ export const gmb = {
    * the id, and the request has no `body` key, so nothing could be sent even if one were forced through.
    */
   publishPost: (postId: string) => apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/publish`, { method: "POST" }),
+
+  /* --------------------------------------------------------- GMB-10F: one-time post scheduling */
+
+  /** Schedule an APPROVED Update post for a future local time. Never implies approval — the post must
+   * already be APPROVED (or PUBLISH_FAILED, for a retry-style reschedule) before this succeeds. Returns
+   * the SCHEDULE, not the post — a caller must merge it into the cached post's `schedule` field itself
+   * (see `src/hooks/gmb/useGmbSchedule.ts`), never assume the shape matches `GmbPost`. */
+  createSchedule: (postId: string, input: GmbPostScheduleInput) =>
+    apiRequest<GmbPostSchedule>(BASE, `/gmb/posts/${postId}/schedule`, { method: "POST", body: input }),
+
+  /** Moves a SCHEDULED schedule to a new local time (same row, `version` bumped). A stale `version` — the
+   * schedule was already re-read or changed server-side since the caller last saw it — is a 409, never
+   * silently retried with the old value. */
+  reschedulePost: (postId: string, input: GmbPostRescheduleInput) =>
+    apiRequest<GmbPostSchedule>(BASE, `/gmb/posts/${postId}/schedule`, { method: "PUT", body: input }),
+
+  /** No body, ever. Idempotent once already CANCELLED; a 409 once the scheduler has started publishing
+   * it or it has already reached a terminal outcome. */
+  cancelSchedule: (postId: string) => apiRequest<GmbPostSchedule>(BASE, `/gmb/posts/${postId}/schedule`, { method: "DELETE" }),
+
+  /* -------------------------------------------------------------- GMB-10G: recurring post series */
+
+  createPostSeries: (locationId: string, input: GmbPostSeriesCreateInput) =>
+    apiRequest<GmbPostSeries>(BASE, `/gmb/locations/${locationId}/post-series`, { method: "POST", body: input }),
+
+  listPostSeries: (locationId: string, page: number, pageSize: number) =>
+    apiRequestWithMeta<GmbPostSeries[]>(
+      BASE,
+      `/gmb/locations/${locationId}/post-series?page=${page}&page_size=${pageSize}`,
+    ).then(
+      ({ data, metadata }): GmbPagedResult<GmbPostSeries> => ({
+        items: data ?? [],
+        meta: {
+          page: metadata?.page ?? page,
+          page_size: metadata?.page_size ?? pageSize,
+          total: metadata?.total ?? (data ?? []).length,
+        },
+      }),
+    ),
+
+  getPostSeries: (seriesId: string) => apiRequest<GmbPostSeries>(BASE, `/gmb/post-series/${seriesId}`),
+
+  /**
+   * Partial edit (`exclude_unset` on the backend): only the keys present in `input` are changed.
+   * `version` is always required — the optimistic-concurrency token from the series the caller last
+   * read. `start_date` cannot be edited (there is deliberately no field for it on this type at all).
+   */
+  updatePostSeries: (seriesId: string, input: GmbPostSeriesUpdateInput) =>
+    apiRequest<GmbPostSeries>(BASE, `/gmb/post-series/${seriesId}`, { method: "PUT", body: input }),
+
+  /** No body, ever. A COMPLETED series cannot be cancelled (409) — nothing left for it to do. */
+  cancelPostSeries: (seriesId: string) => apiRequest<GmbPostSeries>(BASE, `/gmb/post-series/${seriesId}`, { method: "DELETE" }),
+
+  /** No body, ever. Only an ACTIVE series can be paused. */
+  pausePostSeries: (seriesId: string) =>
+    apiRequest<GmbPostSeries>(BASE, `/gmb/post-series/${seriesId}/pause`, { method: "POST" }),
+
+  /** No body, ever. Only a PAUSED series can be resumed — a CANCELLED/COMPLETED one cannot (409); the
+   * caller must create a new series instead. */
+  resumePostSeries: (seriesId: string) =>
+    apiRequest<GmbPostSeries>(BASE, `/gmb/post-series/${seriesId}/resume`, { method: "POST" }),
+
+  /** `status` is an optional server-side filter (one of `GmbPostSeriesOccurrenceStatus`) — never filter
+   * a full unfiltered page client-side instead of passing it. */
+  listSeriesOccurrences: (seriesId: string, page: number, pageSize: number, status?: GmbPostSeriesOccurrenceStatus) => {
+    const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (status) q.set("status", status);
+    return apiRequestWithMeta<GmbPostSeriesOccurrence[]>(BASE, `/gmb/post-series/${seriesId}/occurrences?${q}`).then(
+      ({ data, metadata }): GmbPagedResult<GmbPostSeriesOccurrence> => ({
+        items: data ?? [],
+        meta: {
+          page: metadata?.page ?? page,
+          page_size: metadata?.page_size ?? pageSize,
+          total: metadata?.total ?? (data ?? []).length,
+        },
+      }),
+    );
+  },
+
+  /** Skip one slot without touching the series itself. The slot's key stays occupied (never recreated).
+   * No body, ever. A 409 once the occurrence is already publishing, published, or otherwise ended. */
+  skipOccurrence: (seriesId: string, occurrenceId: string) =>
+    apiRequest<GmbPostSeriesOccurrence>(BASE, `/gmb/post-series/${seriesId}/occurrences/${occurrenceId}/skip`, { method: "POST" }),
+
+  /* ------------------------------------------------------------------- GMB-10D.2: owner logo */
+
+  /**
+   * `multipart/form-data`, field name `file` (matches the backend's `UploadFile` parameter name — see
+   * `src/api/review.ts`'s `uploadBusinessLogo` for the identical convention). The backend re-encodes the
+   * upload into a fresh, metadata-free PNG in a PRIVATE bucket: the RESPONSE NEVER CARRIES A URL, only
+   * `has_logo: true` on the returned context — never expect or construct a logo URL from this call.
+   */
+  uploadLocationLogo: (locationId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiRequest<GmbBusinessContext>(BASE, `/gmb/locations/${locationId}/logo`, { method: "POST", body: formData });
+  },
+
+  /** No body, ever. Idempotent. Returns the context (`has_logo: false`), or `null` if the location has no
+   * context row at all yet — that null is a valid response, not an error. */
+  deleteLocationLogo: (locationId: string) =>
+    apiRequest<GmbBusinessContext | null>(BASE, `/gmb/locations/${locationId}/logo`, { method: "DELETE" }),
 };

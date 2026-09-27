@@ -5,6 +5,8 @@ import Link from "next/link";
 import { ArrowLeft, ExternalLink, Inbox } from "lucide-react";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { ReplyWorkflowPanel } from "@/components/gmb/reply-workflow-panel";
+import { ReviewMedia } from "@/components/gmb/review-media";
+import { ReviewerAvatar } from "@/components/gmb/reviewer-avatar";
 import { StarRating, reviewerName } from "@/components/gmb/review-inbox-items";
 import { formatDateTime } from "@/components/gmb/format";
 import { useGmbReview } from "@/hooks/gmb/useGmbReviews";
@@ -88,14 +90,21 @@ export function ReviewDetail({
     <div className="space-y-4">
       {back}
 
-      <article aria-label="Review" className="space-y-2 rounded-2xl border border-border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold tracking-tight">{reviewerName(review)}</h2>
-          {posted && <span className="text-xs text-muted-foreground">Posted {posted}</span>}
+      <article aria-label="Customer review" className="space-y-2 rounded-2xl border border-border bg-card p-4">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Customer review</p>
+        <div className="flex items-start gap-3">
+          <ReviewerAvatar review={review} className="mt-0.5 size-9 shrink-0" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold tracking-tight">{reviewerName(review)}</h2>
+              {posted && <span className="text-xs text-muted-foreground">Posted {posted}</span>}
+            </div>
+            <StarRating rating={review.star_rating} />
+            <p className="whitespace-pre-wrap text-sm">{review.comment || <span className="text-muted-foreground">No written comment.</span>}</p>
+            <ReviewMedia media={review.media} />
+            {updated && updated !== posted && <p className="text-[11px] text-muted-foreground">Updated {updated}</p>}
+          </div>
         </div>
-        <StarRating rating={review.star_rating} />
-        <p className="whitespace-pre-wrap text-sm">{review.comment || <span className="text-muted-foreground">No written comment.</span>}</p>
-        {updated && updated !== posted && <p className="text-[11px] text-muted-foreground">Updated {updated}</p>}
       </article>
 
       <section aria-labelledby={`gmb-google-reply-${review.id}`} className="rounded-2xl border border-border bg-card p-4">

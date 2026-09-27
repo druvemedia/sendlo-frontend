@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { GmbOwnerMock, type GmbMockOptions } from "./gmbOwnerMock";
+import { CONSENT_TEXT_VERSION } from "./gmbBackendModel";
 
 /**
  * GMB owner E2E. Every test runs against the deterministic in-memory `GmbOwnerMock` (page.route) — there is
@@ -342,6 +343,100 @@ test.describe("business context + automation", () => {
   });
 });
 
+/* =========================================================== D2. GMB-9G: automation consent */
+
+test.describe("automated publishing consent (GMB-9D/9G)", () => {
+  const status = (page: Page) => page.getByRole("region", { name: /automated publishing/i });
+
+  test("grant: opens a confirmation dialog with the exact consent text, sends consent_text_version, and turns automation ON", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const section = status(page);
+    await expect(section.getByText(/suggestions only/i)).toBeVisible();
+    await expect(section.getByText(/automation is on for this location/i)).toHaveCount(0);
+
+    await section.getByRole("button", { name: /grant automation consent/i }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText(/i authorize sendlo to automatically generate and publish replies/i);
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/automation\/consent$/)).toBe(0); // nothing sent before confirming
+
+    await dialog.getByRole("button", { name: /i agree — turn on automatic replies/i }).click();
+    await expect(section.getByText(/automation is on for this location/i)).toBeVisible();
+    const sent = JSON.parse(mock.requests(/POST \/gmb\/locations\/loc-1\/automation\/consent$/)[0].raw);
+    // GMB-9H/9I: not merely "some non-empty string" — the EXACT backend-provided current value.
+    expect(sent.consent_text_version).toBe(CONSENT_TEXT_VERSION);
+    await expect(section.getByText(/^granted:/i)).toBeVisible();
+  });
+
+  test("GMB-9H/9I: current_consent_text_version is discoverable via GET automation before any grant has ever been made", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    await expect(status(page).getByText(/suggestions only/i)).toBeVisible();
+    const res = await page.evaluate(async () => {
+      const r = await fetch("/api/v1/gmb/locations/loc-1/automation", { headers: { Authorization: "Bearer e2e-refresh" } });
+      return r.json();
+    });
+    expect(res.data.current_consent_text_version).toBe(CONSENT_TEXT_VERSION);
+    expect(res.data.automation_consent).toBeNull(); // discoverable even with no consent ever granted
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/automation\/consent$/)).toBe(0); // this call alone granted nothing
+  });
+
+  test("GMB-9H/9I: a stale consent_text_version is rejected by the backend with a 422 the frontend surfaces as an error, never a silent success", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const section = status(page);
+    await section.getByRole("button", { name: /grant automation consent/i }).click();
+    const dialog = page.getByRole("alertdialog");
+    // Directly exercise the mock's own version check (proves the BACKEND rejects a mismatch — the
+    // frontend itself never submits a stale value, already proven above and at the unit level).
+    const res = await page.evaluate(async () => {
+      const r = await fetch("/api/v1/gmb/locations/loc-1/automation/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer e2e-refresh" },
+        body: JSON.stringify({ consent_text_version: "a-deliberately-stale-version" }),
+      });
+      return { status: r.status, body: await r.json() };
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    await dialog.getByRole("button", { name: /^cancel$/i }).click();
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/automation\/consent$/)).toBe(1); // the probe above, nothing from the UI
+    await expect(section.getByText(/suggestions only/i)).toBeVisible(); // never silently flipped to ON
+  });
+
+  test("revoke: requires confirmation, then returns to suggestions-only and shows the revoked time", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1"));
+    const section = status(page);
+    await section.getByRole("button", { name: /grant automation consent/i }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: /i agree — turn on automatic replies/i }).click();
+    await expect(section.getByText(/automation is on for this location/i)).toBeVisible();
+
+    await section.getByRole("button", { name: /revoke automation consent/i }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText(/stops all automatic 4–5★ replies for this location immediately/i);
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/automation\/consent\/revoke$/)).toBe(0);
+
+    await dialog.getByRole("button", { name: /^revoke consent$/i }).click();
+    await expect(section.getByText(/suggestions only/i)).toBeVisible();
+    await expect(section.getByText(/automation is on for this location/i)).toHaveCount(0);
+    await expect(section.getByText(/^revoked:/i)).toBeVisible();
+    expect(mock.count(/POST \/gmb\/locations\/loc-1\/automation\/consent\/revoke$/)).toBe(1);
+  });
+
+  test("a location that already has active consent loads straight into the ON state, offering Revoke not Grant", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.consents["loc-1"] = { granted_at: "2026-09-20T10:00:00Z", granted_by_user_id: "owner-1", effective_from: "2026-09-20T10:00:00Z", revoked_at: null, revoked_by_user_id: null, consent_text_version: "gmb-reply-automation-consent-2026-09-21-v1" };
+    (mock.automations["loc-1"] ??= { gmb_location_id: "loc-1", status: "AUTOMATION_ENABLED", auto_reply_min_rating: 3, auto_reply_max_rating: 5, reply_mode: "APPROVAL_REQUIRED" }).reply_mode = "AUTO_4_5";
+
+    await page.goto(LOC("loc-1"));
+    const section = status(page);
+    await expect(section.getByText(/automation is on for this location/i)).toBeVisible();
+    await expect(section.getByRole("button", { name: /revoke automation consent/i })).toBeVisible();
+    await expect(section.getByRole("button", { name: /grant automation consent/i })).toHaveCount(0);
+  });
+});
+
 /* ========================================================================== E. reviews */
 
 test.describe("reviews", () => {
@@ -366,6 +461,39 @@ test.describe("reviews", () => {
     await expect(nav).toContainText("Page 2 of 2");
     // the list never asks for reply state
     expect(mock.count(/GET \/gmb\/reviews\/[^/]+\/reply/)).toBe(0);
+  });
+
+  test("GMB-9H/9I: list rows show workflow status/origin straight from review.reply — zero per-row reply requests", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 3);
+    mock.seedReply("rev-1", { workflow_status: "PUBLISHED", origin: "AUTOMATION", published_text: "Thanks!" });
+    mock.seedReply("rev-2", { workflow_status: "APPROVED", origin: "OWNER" });
+    // rev-3 gets no reply at all — the "no badge" case.
+    await page.goto(LOC("loc-1", "reviews"));
+    const row = (t: string) => page.getByRole("listitem").filter({ hasText: t });
+    await expect(row("Reviewer 1")).toContainText("Published");
+    await expect(row("Reviewer 1")).toContainText("Automated");
+    await expect(row("Reviewer 2")).toContainText("Approved");
+    await expect(row("Reviewer 2")).toContainText("Manual");
+    await expect(row("Reviewer 3")).not.toContainText("Automated");
+    await expect(row("Reviewer 3")).not.toContainText("Manual");
+    await page.waitForTimeout(500);
+    expect(mock.count(/GET \/gmb\/locations\/loc-1\/reviews/)).toBe(1); // one list fetch...
+    expect(mock.count(/GET \/gmb\/reviews\/[^/]+\/reply/)).toBe(0); // ...zero per-row reply fetches
+  });
+
+  test("GMB-9H/9I: a held automation attempt (hold_reason present, workflow_status unchanged) is flagged 'Needs attention' in the list", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    mock.seedReply("rev-1", { workflow_status: "APPROVED", origin: "AUTOMATION", approved_by: "AUTOMATION_RULE", hold_reason: "CONSENT_REVOKED" });
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByText("Needs attention")).toBeVisible();
+
+    // Opening the review shows the SAME workflow status and an explanation of the hold — list/detail parity.
+    await page.getByRole("link", { name: /reviewer 1/i }).click();
+    await expect(page.getByRole("heading", { name: /your reply/i })).toBeVisible();
+    await expect(page.getByText(/couldn't publish this automatically/i)).toBeVisible();
+    await expect(page.getByText(/automation consent was revoked before this could be published/i)).toBeVisible();
   });
 
   test("empty location → 'No reviews yet'", async ({ page }) => {
@@ -579,6 +707,28 @@ test.describe("reply workflow", () => {
     expect(JSON.parse(s.mock.requests(/PUT \/gmb\/reviews\/rev-1\/reply/)[0].raw)).toEqual({ reply_text: "Thanks so much, Jane! See you soon." });
     expect(s.mock.count(/GET \/gmb\/locations\/loc-1\/reviews/)).toBe(0); // the list is not touched by reply actions
     expect(s.errors).toEqual([]);
+  });
+
+  test("GMB-9H/9I §14: publishing invalidates the reviews list cache — reopening it shows the review as Published, not stale", async ({ page }) => {
+    const s = await start(page);
+    s.mock.seedReviews("loc-1", 1, { reviewer_display_name: "Jane D.", star_rating: 4, comment: "Lovely coffee." });
+    // Visit the list FIRST so its cache entry exists (and is later invalidated by the publish below).
+    await page.goto(LOC("loc-1", "reviews"));
+    await expect(page.getByRole("listitem").filter({ hasText: "Jane D." })).toBeVisible();
+    await expect(page.getByText("Published", { exact: true })).toHaveCount(0);
+
+    await page.goto(REVIEW("loc-1", "rev-1"));
+    await expect(page.getByRole("heading", { name: /your reply/i })).toBeVisible();
+    await btn(page, "Generate AI reply").click();
+    await btn(page, "Approve reply").click();
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+
+    await page.getByRole("link", { name: /all reviews/i }).click();
+    await page.waitForURL((url) => !url.search.includes("review="));
+    const row = page.getByRole("listitem").filter({ hasText: "Jane D." });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Published"); // refreshed, not the pre-publish cache
   });
 
   test("regenerate is available only before approval", async ({ page }) => {
@@ -933,6 +1083,150 @@ test.describe("local posts", () => {
     await expect(nav).toContainText("Page 1 of 2 · 23 posts");
     await nav.getByRole("link", { name: /next/i }).click();
     await expect(nav).toContainText("Page 2 of 2");
+  });
+});
+
+/* ============================= G2. GMB-I3-PHASE-4: approve() state enforcement (backend contract) */
+// The frontend already hides the Approve control outside GENERATED/EDITED (proven at the unit level —
+// `post-workflow-actions.test.tsx`/`reply-workflow-actions.test.tsx`), so there is no DOM element to click
+// that would exercise a rejected approve. These tests go DIRECTLY through the installed mock's own HTTP
+// surface (the same `GmbOwnerMock` → `GmbBackendModel` route every UI-driven test already uses — nothing
+// manually intercepted here) to prove the BACKEND CONTRACT itself, independent of any frontend button
+// state: a stale client or a direct API caller gets the exact same 409 a fresh client would.
+test.describe("G2. approve() state enforcement", () => {
+  const approvePost = (page: Page, postId: string) =>
+    page.evaluate(async (id) => {
+      const r = await fetch(`/api/v1/gmb/posts/${id}/approve`, { method: "POST", headers: { Authorization: "Bearer e2e-refresh" } });
+      return { status: r.status, body: await r.json() };
+    }, postId);
+  const publishPost = (page: Page, postId: string) =>
+    page.evaluate(async (id) => {
+      const r = await fetch(`/api/v1/gmb/posts/${id}/publish`, { method: "POST", headers: { Authorization: "Bearer e2e-refresh" } });
+      return { status: r.status, body: await r.json() };
+    }, postId);
+  const approveReply = (page: Page, reviewId: string) =>
+    page.evaluate(async (id) => {
+      const r = await fetch(`/api/v1/gmb/reviews/${id}/reply/approve`, { method: "POST", headers: { Authorization: "Bearer e2e-refresh" } });
+      return { status: r.status, body: await r.json() };
+    }, reviewId);
+
+  test("1. POST PUBLISH_UNKNOWN → approve → 409, state untouched", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "PUBLISH_UNKNOWN" });
+    await page.goto(WS);
+
+    const res = await approvePost(page, "p1");
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe(
+      "This post's previous publish outcome could not be confirmed and requires manual verification (check Google Business Profile directly) before it can be edited and republished — it cannot be retried automatically",
+    );
+    expect(mock.posts.find((p) => p.id === "p1")?.workflow_status).toBe("PUBLISH_UNKNOWN");
+  });
+
+  test("2. POST PUBLISH_UNKNOWN → approve (409) → publish is STILL 409 — the rejected approve never advanced the state machine", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "PUBLISH_UNKNOWN" });
+    await page.goto(WS);
+
+    const approveRes = await approvePost(page, "p1");
+    expect(approveRes.status).toBe(409);
+
+    const publishRes = await publishPost(page, "p1");
+    expect(publishRes.status).toBe(409);
+    expect(publishRes.body.message).toContain("manual verification");
+    expect(mock.posts.find((p) => p.id === "p1")?.workflow_status).toBe("PUBLISH_UNKNOWN");
+    expect(mock.count(/POST \/gmb\/posts\/p1\/publish/)).toBe(1); // the one rejected call, never a Google create
+  });
+
+  test("3. POST PUBLISHED → approve → 409, state untouched", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "PUBLISHED", approved_body: "Already live." });
+    await page.goto(WS);
+
+    const res = await approvePost(page, "p1");
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("This post has already been approved. Edit it to approve a new version.");
+    expect(mock.posts.find((p) => p.id === "p1")?.workflow_status).toBe("PUBLISHED");
+  });
+
+  test("4. REPLY CONFLICT → approve → 409 with the conflict-specific message, state untouched", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    mock.seedReply("rev-1", { workflow_status: "CONFLICT", publish_error: "Google already has a different reply for this review" });
+    await page.goto(WS);
+
+    const res = await approveReply(page, "rev-1");
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("Google already has a different reply for this review. Edit and re-approve to publish a new one.");
+    expect(mock.replies["rev-1"].workflow_status).toBe("CONFLICT");
+  });
+
+  test("5. REPLY PUBLISHED → approve → 409, state untouched", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    mock.seedReply("rev-1", { workflow_status: "PUBLISHED", published_text: "Thanks so much!" });
+    await page.goto(WS);
+
+    const res = await approveReply(page, "rev-1");
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("This reply has already been approved. Edit it to approve a new version.");
+    expect(mock.replies["rev-1"].workflow_status).toBe("PUBLISHED");
+  });
+
+  test("6. legitimate: POST GENERATED → approve still succeeds", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "GENERATED" });
+    await page.goto(WS);
+
+    const res = await approvePost(page, "p1");
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.workflow_status).toBe("APPROVED");
+    expect(mock.posts.find((p) => p.id === "p1")?.workflow_status).toBe("APPROVED");
+  });
+
+  test("7. legitimate: REPLY EDITED → approve still succeeds", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedReviews("loc-1", 1);
+    mock.seedReply("rev-1", { workflow_status: "EDITED", reply_text: "An edited reply." });
+    await page.goto(WS);
+
+    const res = await approveReply(page, "rev-1");
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.reply.workflow_status).toBe("APPROVED");
+    expect(mock.replies["rev-1"].workflow_status).toBe("APPROVED");
+  });
+
+  test("stale-client: a second tab that never saw the publish still gets rejected by the backend, not by anything client-side", async ({ page, context }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Ready to publish." });
+    mock.queuePostOutcome("p1", "unknown");
+    await page.goto(POST("loc-1", "p1"));
+    await btn(page, "Publish to Google").click(); // Tab A: publishes — the outcome is ambiguous -> PUBLISH_UNKNOWN
+    await expect(page.getByText(/couldn.t confirm whether this post was created/i)).toBeVisible();
+
+    // Tab B: a second page in the SAME browser context — `mock.install` must be registered on it
+    // explicitly too (Playwright route interception is per-page, not per-context; the underlying `mock`
+    // object and its state ARE shared, same as two real tabs hitting the same real backend). Opened
+    // before Tab A's publish and never reloaded, its own React state still believes the post is
+    // APPROVED; it sends approve() directly (bypassing its own stale UI, which would have hidden the
+    // button anyway) and must be rejected based on the backend's CURRENT persisted state, not Tab B's.
+    const tabB = await context.newPage();
+    await mock.install(tabB);
+    await tabB.goto(POST("loc-1", "p1"));
+    const staleApprove = await tabB.evaluate(async () => {
+      const r = await fetch("/api/v1/gmb/posts/p1/approve", { method: "POST", headers: { Authorization: "Bearer e2e-refresh" } });
+      return { status: r.status, body: await r.json() };
+    });
+
+    expect(staleApprove.status).toBe(409);
+    expect(mock.posts.find((p) => p.id === "p1")?.workflow_status).toBe("PUBLISH_UNKNOWN");
+    await tabB.close();
   });
 });
 
@@ -1401,11 +1695,19 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     test("reviews list, reply editor, PUBLISH_FAILED and CONFLICT", async ({ page }) => {
       const s = await start(page);
-      s.mock.seedReviews("loc-1", 2, { google_reply_comment: null });
+      s.mock.seedReviews("loc-1", 3, { google_reply_comment: null });
       s.mock.queueReplyOutcome("rev-1", "fail", "conflict");
+      // GMB-9H/9I: a third row with a held-automation summary — proves the new list badges (workflow
+      // status, origin, "Needs attention") are accessible, not just present.
+      s.mock.seedReply("rev-3", { workflow_status: "APPROVED", origin: "AUTOMATION", approved_by: "AUTOMATION_RULE", hold_reason: "CONSENT_REVOKED" });
       await page.goto(LOC("loc-1", "reviews"));
       await expect(page.getByText("Reviewer 1")).toBeVisible();
+      await expect(page.getByText("Needs attention")).toBeVisible();
       await axeClean(page, "reviews list");
+
+      await page.goto(REVIEW("loc-1", "rev-3"));
+      await expect(page.getByText(/couldn't publish this automatically/i)).toBeVisible();
+      await axeClean(page, "reply held by automation notice");
 
       await page.goto(REVIEW("loc-1", "rev-1"));
       await btn(page, "Generate AI reply").click();

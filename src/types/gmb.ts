@@ -1,15 +1,26 @@
 /**
  * Hand-written DTOs for `gmb-service` (Google Business Profile review-reply + Local Post
  * automation), transcribed from the authoritative contract at
- * `products/sendlo-backend/sendlo/docs/GMB_FRONTEND_INTEGRATION.md` (backend frozen at
- * commit 7b811c82955c87448f99c353b9f9b37fc78fee65).
+ * `products/sendlo-backend/sendlo/docs/GMB_FRONTEND_INTEGRATION.md`.
  *
  * Self-contained — no cross-import from `types/review.ts`, matching the existing
  * per-module convention (see `src/api/review.ts`'s own header comment).
  *
  * Defined so far: accounts/locations (Checkpoint 1-2), business context / automation settings
- * (Checkpoint 3), reviews + the AI reply workflow (Checkpoint 4), and Local Posts + the structured CTA
- * (Checkpoint 5).
+ * (Checkpoint 3), reviews + the AI reply workflow (Checkpoint 4), Local Posts + the structured CTA
+ * (Checkpoint 5), GMB-9G: review media/reviewer photo (backend GMB-9A), reply provenance (GMB-9C),
+ * and explicit automation consent + `reply_mode` (GMB-9D); and GMB-9I: the four GMB-9H backend
+ * additions — `current_consent_text_version`, the list/detail `reply` summary
+ * (`GmbReviewReplySummary`), `hold_reason`, and `revoked_by_user_id`. `origin`/`approved_by` are
+ * plain strings on the wire (the backend's own enum may grow), typed here as a closed union of the
+ * two values that exist today — an unrecognised value still round-trips through `string`-compatible
+ * code paths, but rendering helpers fall back to the raw value rather than throwing.
+ *
+ * GMB-10H-1: the data-layer-only additions for GMB-10D (AI thumbnail), 10E (media publication), 10F
+ * (one-time post scheduling) and 10G (recurring post series) — `image_status`/`image_url`/
+ * `google_media_status` on `GmbPost`, the new `GmbPostSchedule`/`GmbPostSeries`/
+ * `GmbPostSeriesOccurrence` families, and `time_zone`/`has_logo` on business context. No UI consumes
+ * these yet (see GMB-10H-1's own scope boundary) — this phase is types/API/cache only.
  */
 
 /* ------------------------------------------------------------------------- OAuth / accounts */
@@ -101,6 +112,16 @@ export interface GmbBusinessContext {
   /** Always null in the current backend phase (contract §6) — nothing is built around it. */
   created_by_admin_id: string | null;
   updated_at: string;
+  /** GMB-10F (additive): the owner's default IANA timezone for this location (e.g. "Asia/Kolkata"), or
+   * `null` if never set. The default for new one-time schedules and new recurring series — never
+   * inferred from the address, an offset, or the browser's own timezone. Existing schedules/series keep
+   * whatever zone they were created under even if this later changes. */
+  time_zone: string | null;
+  /** GMB-10D.2 (additive): whether this location has an owner logo. The raw logo is NEVER served — no
+   * URL exists for it anywhere in this API, by design (private bucket; used server-side only, to
+   * watermark generated post thumbnails). Never invent a `logo_url`/`logo_object_key` field — the
+   * backend deliberately excludes both from every response. */
+  has_logo: boolean;
 }
 
 /**
@@ -120,28 +141,94 @@ export interface GmbBusinessContextInput {
   preferred_phrases?: string[] | null;
   sign_off?: string | null;
   escalation_contact?: string | null;
+  /** GMB-10F (additive): omitted leaves the stored zone unchanged; `null` clears it. Only a real IANA
+   * tz-database name is accepted (the backend 422s anything else) — never an offset or abbreviation. */
+  time_zone?: string | null;
 }
 
 /* --------------------------------------------------------------- Automation settings (§5, §6) */
 
 export type GmbAutomationStatus = "AUTOMATION_ENABLED" | "AUTOMATION_DISABLED";
 
+/**
+ * GMB-9D: the explicit, three-way automation authorization state — entirely separate from the
+ * legacy `status` kill switch above (both exist; `reply_mode` is the one that actually governs
+ * unattended generation/publishing).
+ *
+ *   - `DISABLED` — automation never runs for this location.
+ *   - `APPROVAL_REQUIRED` — the default. AI may draft a reply (the existing manual flow already does
+ *     this), but nothing is ever auto-approved or auto-published.
+ *   - `AUTO_4_5` — 4-5★ reviews (with or without written text) may be automatically generated,
+ *     approved and published, ONLY while an ACTIVE consent grant also exists (see
+ *     `GmbAutomationConsent` below) — `reply_mode` alone is never sufficient. 1-3★ reviews are still
+ *     only ever generated as a suggestion for owner review, never auto-published, regardless of
+ *     `reply_mode`.
+ */
+export type GmbReplyMode = "DISABLED" | "APPROVAL_REQUIRED" | "AUTO_4_5";
+
+/**
+ * GMB-9D: one explicit consent grant (or, once revoked, its historical record) for one location.
+ * Safe metadata only — never a secret. `mode`/`min_rating` are deliberately not part of this
+ * response (the only mode a consent can have today is implied by its existence at all).
+ */
+export interface GmbAutomationConsent {
+  granted_at: string;
+  granted_by_user_id: string;
+  /** When this grant actually takes effect — today always equal to `granted_at`, but checked
+   * independently server-side, so treat it as the authoritative "is this live yet" instant. */
+  effective_from: string;
+  /** `null` means "not revoked" (or never granted at all, when this whole object is itself `null`). */
+  revoked_at: string | null;
+  /** GMB-9H: symmetric with `granted_by_user_id` above — `null` until revoked, then the id of
+   * whoever revoked it (always the same single owner under this product's current single-owner-
+   * per-location model; this field does not imply or enable multi-user collaboration). Never confuse
+   * this with `granted_by_user_id` — one records who turned automation ON, the other who turned it
+   * back OFF, and they can legitimately be the same person. */
+  revoked_by_user_id: string | null;
+  /** The exact consent-text version THIS grant acknowledged, frozen at grant time — a HISTORICAL
+   * record that never changes afterward, even once the backend's live required version moves on.
+   * Distinct from `GmbAutomationSettings.current_consent_text_version` (the LIVE value a NEW grant
+   * must match right now) — the two coincide only for a grant that happened to use the
+   * still-current version. Never use this field as "the version to submit for a new grant." */
+  consent_text_version: string;
+}
+
 export interface GmbAutomationSettings {
   gmb_location_id: string;
   status: GmbAutomationStatus;
   auto_reply_min_rating: number;
   auto_reply_max_rating: number;
+  /** GMB-9D: never inferred from `status` or anything else — always the row's own persisted value. */
+  reply_mode: GmbReplyMode;
+  /** GMB-9D: the location's CURRENT (unrevoked) consent, or its most recently revoked one if none is
+   * active, or `null` if consent was never granted at all. */
+  automation_consent: GmbAutomationConsent | null;
+  /** GMB-9H: the CURRENTLY REQUIRED consent-text version — always the backend's live constant,
+   * present on every response whether or not any consent has ever been granted for this location.
+   * THIS is the value a grant request must submit (see `grantAutomationConsent`) — never a
+   * frontend-held literal, and never `automation_consent.consent_text_version` (that one is frozen
+   * history, not the current requirement; see that field's own docstring for the full distinction). */
+  current_consent_text_version: string;
 }
 
 /**
  * `PUT /gmb/locations/{id}/automation` is FULL REPLACEMENT with server defaults (contract §5): a bare
  * `{}` silently resets status to AUTOMATION_ENABLED and the range to 3–5. So every field is required
  * here — deliberately not `Partial<>` — and a caller must always send the complete intended state.
+ *
+ * GMB-9D: this request type deliberately has NO `reply_mode` field — the backend rejects one with a
+ * 422 (`extra: "forbid"`) if sent. `AUTO_4_5` is reachable ONLY through the dedicated consent
+ * endpoints below (`grantAutomationConsent`/`revokeAutomationConsent`), never through this PUT.
  */
 export interface GmbAutomationSettingsInput {
   status: GmbAutomationStatus;
   auto_reply_min_rating: number;
   auto_reply_max_rating: number;
+}
+
+/** `POST /gmb/locations/{id}/automation/consent` request body — see `GMB_CONSENT_TEXT_VERSION`. */
+export interface GrantAutomationConsentInput {
+  consent_text_version: string;
 }
 
 /* ------------------------------------------------------------------------- Reviews (§6) */
@@ -158,11 +245,45 @@ export interface GmbPagedResult<T> {
   meta: GmbPageMeta;
 }
 
+/** GMB-9A: one photo/video attached to a review by its author. `thumbnail_url`/`video_url` are
+ * Google-hosted URLs of undocumented lifetime — always render with a load-failure fallback, never
+ * assume they stay valid. `type === "VIDEO"` iff Google supplied a `video_url`. */
+export interface GmbReviewMediaItem {
+  type: "IMAGE" | "VIDEO";
+  thumbnail_url: string;
+  video_url: string | null;
+  label: string | null;
+}
+
+/**
+ * GMB-9H: a SUMMARY of the review's CURRENT reply attempt — the exact same `is_current` row (and
+ * exact same field semantics) `GmbReply` exposes in full via `GET /gmb/reviews/{id}/reply`, never a
+ * second, competing computation of "what is the current reply state." Deliberately excludes
+ * `reply_text`/`approved_text` (attempt content, not workflow state — keeps every list response
+ * bounded regardless of page size) and `attempt`/`provider`/`model`/`created_at`/`edited_at`/
+ * `approved_at` (only available via the full detail endpoint, for a review the owner actually opens).
+ */
+export interface GmbReviewReplySummary {
+  workflow_status: GmbReplyWorkflowStatus | null;
+  origin: GmbReplyOrigin | null;
+  approved_by: GmbReplyApprovedBy | null;
+  published_text: string | null;
+  published_at: string | null;
+  publish_error: string | null;
+  /** GMB-9H: see `GmbReply.hold_reason`'s own docstring for the full persisted-vs-ephemeral
+   * distinction — identical semantics here, just attached to the list/detail review row instead of
+   * the reply-workflow endpoint. */
+  hold_reason: string | null;
+}
+
 export interface GmbReview {
   id: string;
   gmb_location_id: string;
   google_review_id: string;
   reviewer_display_name: string | null;
+  /** GMB-9A: null for an anonymous reviewer (also true whenever Google supplied none). Never shown
+   * alongside an anonymous reviewer's name — the backend already enforces this server-side too. */
+  reviewer_profile_photo_url: string | null;
   reviewer_anonymous: boolean | null;
   /** 1–5; null when Google reported STAR_RATING_UNSPECIFIED. */
   star_rating: number | null;
@@ -174,9 +295,17 @@ export interface GmbReview {
   /** Plain string — Google's own growing enum (PENDING/REJECTED/APPROVED/…). Never switch exhaustively. */
   google_reply_state: string | null;
   google_review_reply_url: string | null;
+  /** GMB-9A: always present, `[]` when the review has no media. Deleted with the review row at
+   * Content-retention expiry — never cached or re-hosted by Sendlo. */
+  media: GmbReviewMediaItem[];
   /** Sendlo's own lifecycle marker (currently always "DISCOVERED"). NOT the AI reply workflow status. */
   reply_state: string;
   last_synced_at: string;
+  /** GMB-9H: `null` means no reply attempt has ever been generated for this review yet (mirroring
+   * `GmbReplyStatus`'s own `status: "none"` case) — present on BOTH the list (`GET
+   * /gmb/locations/{id}/reviews`, populated via ONE batched query for the whole page — never one
+   * query per row) and the detail (`GET /gmb/reviews/{id}`) response. */
+  reply: GmbReviewReplySummary | null;
 }
 
 /* ------------------------------------------------------------------ Reply workflow (§6, §7) */
@@ -188,6 +317,13 @@ export type GmbReplyWorkflowStatus =
   | "PUBLISHED"
   | "PUBLISH_FAILED"
   | "CONFLICT";
+
+/** GMB-9C: who/what created the attempt. `"AUTOMATION"` only appears once GMB-9F's automation
+ * worker exists server-side; a legacy/manual reply is always `"OWNER"`. */
+export type GmbReplyOrigin = "OWNER" | "AUTOMATION";
+/** GMB-9C: who/what approved the CURRENT text. `null` means "never approved" — not "approved by
+ * nobody in particular". */
+export type GmbReplyApprovedBy = "OWNER" | "AUTOMATION_RULE";
 
 export interface GmbReply {
   attempt: number;
@@ -206,6 +342,22 @@ export interface GmbReply {
   published_at: string | null;
   /** Sanitized message, safe to display. */
   publish_error: string | null;
+  /** GMB-9C: set once, at generation time, never changed afterward. */
+  origin: GmbReplyOrigin | null;
+  /** GMB-9C: set only by an approval; frozen alongside `approved_text`/`approved_at`. */
+  approved_by: GmbReplyApprovedBy | null;
+  /** GMB-9C: the exact text of this attempt's own last CONFIRMED successful publish — survives a
+   * later edit/re-approve untouched until the NEXT confirmed publish. Distinct from `approved_text`,
+   * which changes on every approval. `null` means this attempt has never been successfully published. */
+  published_text: string | null;
+  /** GMB-9H: why an AUTOMATION-origin attempt did not (yet, or ever) auto-publish — a closed,
+   * sanitized vocabulary (see `holdReasonLabel` in `src/lib/gmbReply.ts` for the values this frontend
+   * actually renders labels for). `null` for every manually-created (`origin === "OWNER"`) reply and
+   * for a successfully `PUBLISHED` automation reply. NEVER set for a pre-generation hold (nothing to
+   * persist onto yet) — only ever reflects a value actually written to this attempt's own row, so its
+   * absence does not mean "nothing happened," only "nothing was recorded on this attempt." Never a
+   * raw exception or internal diagnostic — always safe to render directly. */
+  hold_reason: string | null;
 }
 
 /** `status` describes the RESPONSE ("ready" | "none" | "failed"); it is not the workflow status. */
@@ -262,6 +414,261 @@ export interface GmbPost {
   approved_cta_action_type: GmbCtaActionType | null;
   approved_cta_url: string | null;
   // `google_post_resource_id` is deliberately NOT part of the API response.
+
+  /** GMB-10D (additive, read-only): lifecycle of this attempt's AI-generated thumbnail. `null` means no
+   * image was ever considered for this post (image generation off, or the post predates GMB-10D) — NOT
+   * the same as `SKIPPED` (a deliberate, considered decision not to generate one). */
+  image_status: GmbPostImageStatus | null;
+  /** GMB-10D (additive, read-only, computed): the public URL of the stored thumbnail, present ONLY when
+   * `image_status === "SUCCEEDED"`. The storage key itself is never exposed by this API at all — never
+   * derive or guess one client-side. */
+  image_url: string | null;
+  /** GMB-10E (additive, read-only): what happened to the thumbnail at Google publication time. `null`
+   * until a publish outcome is recorded. A `TEXT_ONLY_*` value is a deliberate, informational outcome —
+   * NOT necessarily a rejection or a failure; never present it as "Google rejected the post" without
+   * checking `workflow_status`/`publish_error` too. */
+  google_media_status: GmbGoogleMediaStatus | null;
+
+  /** GMB-10F (additive, read-only): this post's most recent one-time schedule. `null` for a post that
+   * was never scheduled, and also once its latest schedule is CANCELLED (an already-cancelled schedule
+   * is not surfaced here — the response that cancelled it already told the caller). Filled by the route
+   * layer on every read, never a database column. */
+  schedule: GmbPostSchedule | null;
+  /** GMB-10G (additive, read-only): the recurring-series slot this post was generated for, or `null` for
+   * an ordinary (non-recurring) post. */
+  series: GmbPostSeriesRef | null;
+}
+
+/* ------------------------------------------------------------ GMB-10D/10E: thumbnail + media status */
+
+/** GMB-10D: lifecycle of a post attempt's AI-generated thumbnail (`GmbPostResponse.image_status`). */
+export type GmbPostImageStatus = "SKIPPED" | "PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED";
+
+/** GMB-10E: what happened to the thumbnail when the post was published to Google
+ * (`GmbPostResponse.google_media_status`). The four `TEXT_ONLY_*` values are all "published without
+ * media, for a documented reason" — none of them alone means Google rejected anything. */
+export type GmbGoogleMediaStatus =
+  | "ATTACHED"
+  | "UNCONFIRMED"
+  | "TEXT_ONLY_NO_IMAGE"
+  | "TEXT_ONLY_OBJECT_MISSING"
+  | "TEXT_ONLY_INELIGIBLE"
+  | "TEXT_ONLY_MEDIA_REJECTED";
+
+/* ------------------------------------------------------------------------ GMB-10F: one-time scheduling */
+
+/** GMB-10F: lifecycle of one `GmbPostSchedule` row — entirely separate from `GmbPostWorkflowStatus` and
+ * from `GmbPostSeriesOccurrenceStatus` (see that type's own docstring for why these three are kept as
+ * distinct unions rather than merged). */
+export type GmbPostScheduleStatus = "SCHEDULED" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "UNKNOWN" | "CANCELLED" | "MISSED";
+
+/** `POST /gmb/posts/{id}/schedule`. `time_zone` omitted uses the location's own business-context
+ * default; if the location has none either, the request is rejected — never inferred from the address,
+ * an offset, or the browser's timezone. */
+export interface GmbPostScheduleInput {
+  /** The owner's LOCAL wall time, exactly `YYYY-MM-DDTHH:MM` — no offset, no trailing `Z`. */
+  scheduled_for_local: string;
+  time_zone?: string | null;
+}
+
+/** `PUT /gmb/posts/{id}/schedule`. `version` is the optimistic-concurrency token from the schedule the
+ * client last read — a stale value is a 409, never silently retried. */
+export interface GmbPostRescheduleInput extends GmbPostScheduleInput {
+  version: number;
+}
+
+export interface GmbPostSchedule {
+  id: string;
+  post_id: string;
+  status: GmbPostScheduleStatus;
+  /** The authoritative execution instant, UTC. */
+  scheduled_for: string;
+  time_zone: string;
+  /** Snapshot of the owner's local wall time at scheduling time — display only, never re-derive a new
+   * local time from `scheduled_for`/`time_zone` instead of using this. */
+  scheduled_for_local: string;
+  version: number;
+  created_at: string;
+  cancelled_at: string | null;
+  published_at: string | null;
+  /** Short machine code for a non-success terminal state (e.g. from a fire-time precondition failure). */
+  failure_reason: string | null;
+  /** Sanitized message, safe to display; paired with `failure_reason`. */
+  failure_message: string | null;
+  /** The UTC offset that applied at `scheduled_for` in `time_zone` (e.g. "-04:00"); for an ambiguous
+   * fall-back local time this is the resolved (first-occurrence) offset. Backend-computed — never
+   * recompute DST/offset math client-side. */
+  utc_offset: string;
+}
+
+/* --------------------------------------------------------------------- GMB-10G: recurring post series */
+
+/** GMB-10G: lifecycle of a recurring SERIES (the recurrence definition itself, not one occurrence).
+ * `ACTIVE <-> PAUSED`; `COMPLETED`/`CANCELLED` are terminal. There is deliberately no ERROR state — a
+ * cause is always a `paused_reason` code instead. */
+export type GmbPostSeriesStatus = "ACTIVE" | "PAUSED" | "COMPLETED" | "CANCELLED";
+
+/** GMB-10G: why a series is currently PAUSED. `null` whenever `status !== "PAUSED"`. A closed,
+ * Sendlo-owned vocabulary (unlike e.g. `GmbLocation.business_status`, which is Google's own growing
+ * enum) — never render one of these raw; map each to a friendly label. */
+export type GmbPostSeriesPausedReason =
+  | "OWNER"
+  | "LOCATION_CONTENT_EXPIRED"
+  | "LOCATION_DISABLED"
+  | "ACCOUNT_DISCONNECTED"
+  | "CONSECUTIVE_FAILURES"
+  | "NO_APPROVALS";
+
+/** GMB-10G: lifecycle of ONE occurrence (one slot of one series). The scheduling/publishing states
+ * (`SCHEDULED`/`PUBLISHING`/`PUBLISHED`/`FAILED`/`UNKNOWN`/`MISSED`) mirror `GmbPostScheduleStatus`
+ * exactly, but this is a DELIBERATELY SEPARATE union — an occurrence has its own pre-schedule states
+ * (`PENDING_GENERATION`/`GENERATING`/`AWAITING_APPROVAL`) and its own side-exit states
+ * (`GENERATION_FAILED`/`EXPIRED`/`SKIPPED`/`CANCELLED`) that a schedule can never be in, and several
+ * string values (`CANCELLED`, `FAILED`, `PUBLISHED`, `PUBLISHING`) intentionally collide in spelling but
+ * NOT in meaning across `GmbPostWorkflowStatus`/`GmbPostScheduleStatus`/this type — never merge these
+ * three state machines into one shared enum or one shared status-badge presentation map. */
+export type GmbPostSeriesOccurrenceStatus =
+  | "PENDING_GENERATION"
+  | "GENERATING"
+  | "AWAITING_APPROVAL"
+  | "SCHEDULED"
+  | "PUBLISHING"
+  | "PUBLISHED"
+  | "FAILED"
+  | "UNKNOWN"
+  | "GENERATION_FAILED"
+  | "EXPIRED"
+  | "SKIPPED"
+  | "CANCELLED"
+  | "MISSED";
+
+export type GmbPostSeriesFrequencyUnit = "DAY" | "WEEK";
+/** Three-letter, uppercase — exactly what the backend's `Weekday` literal and `weekday_labels()` use.
+ * NOT the same spelling as `GmbLocation.regular_hours`'s Google-derived full weekday names. */
+export type GmbPostSeriesWeekday = "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN";
+export type GmbPostSeriesTopicMode = "AUTO" | "MANUAL";
+
+/** Input to EVERY future generation this series produces — never content itself. Shared shape for create
+ * (`SeriesTemplate`, all fields meaningful) and the request builder below converts a patch from it. */
+export interface GmbPostSeriesTemplate {
+  topic_mode: GmbPostSeriesTopicMode;
+  /** MANUAL only — required when `topic_mode === "MANUAL"`, forbidden (422) otherwise. */
+  topic: string | null;
+  details: string | null;
+  cta_text: string | null;
+  /** OWNER-INPUT-ONLY structured CTA, same rules as `GmbPost`'s own CTA fields. */
+  cta_action_type: GmbCtaActionType | null;
+  cta_url: string | null;
+}
+
+/** `PUT /gmb/post-series/{id}` request's `template` key: every field optional, `exclude_unset` merge —
+ * an omitted key leaves that template field unchanged; a key sent as `null` clears it. Distinct from
+ * `GmbPostSeriesTemplate` (create) the same way `GmbBusinessContextInput` differs from
+ * `GmbBusinessContext`: optional-and-nullable are two different things here. */
+export interface GmbPostSeriesTemplatePatch {
+  topic_mode?: GmbPostSeriesTopicMode;
+  topic?: string | null;
+  details?: string | null;
+  cta_text?: string | null;
+  cta_action_type?: GmbCtaActionType | null;
+  cta_url?: string | null;
+}
+
+/** `POST /gmb/locations/{id}/post-series`. `weekdays` is required (non-empty) when
+ * `frequency_unit === "WEEK"`; `time_zone` omitted uses the location's context default (rejected if it
+ * has none). Exactly one of `end_date`/`max_occurrences` is typically set, but the backend does not
+ * itself require mutual exclusion — pass what the owner chose. */
+export interface GmbPostSeriesCreateInput {
+  frequency_unit: GmbPostSeriesFrequencyUnit;
+  /** 1–30. */
+  interval: number;
+  weekdays: GmbPostSeriesWeekday[];
+  /** Exactly `HH:MM`, 24-hour. */
+  local_time: string;
+  time_zone?: string | null;
+  /** `YYYY-MM-DD`, the series' own local zone — today or later; immutable after creation. */
+  start_date: string;
+  end_date?: string | null;
+  /** 1–366. */
+  max_occurrences?: number | null;
+  template?: GmbPostSeriesTemplate;
+}
+
+/** `PUT /gmb/post-series/{id}`. Partial: only the keys present are changed (`exclude_unset`).
+ * `start_date` is not editable (sending it is a 422 — the request forbids extra fields). `version` is
+ * always required — the optimistic-concurrency token from the series the client last read. */
+export interface GmbPostSeriesUpdateInput {
+  version: number;
+  frequency_unit?: GmbPostSeriesFrequencyUnit;
+  interval?: number;
+  weekdays?: GmbPostSeriesWeekday[];
+  local_time?: string;
+  time_zone?: string | null;
+  end_date?: string | null;
+  max_occurrences?: number | null;
+  template?: GmbPostSeriesTemplatePatch;
+}
+
+export interface GmbPostSeries {
+  id: string;
+  gmb_location_id: string;
+  status: GmbPostSeriesStatus;
+  paused_reason: GmbPostSeriesPausedReason | null;
+  frequency_unit: GmbPostSeriesFrequencyUnit;
+  interval: number;
+  /** Three-letter weekday codes, ascending — e.g. `["MON", "WED", "FRI"]`. Meaningful only for
+   * `frequency_unit === "WEEK"`. */
+  weekdays: GmbPostSeriesWeekday[];
+  local_time: string;
+  time_zone: string;
+  start_date: string;
+  end_date: string | null;
+  max_occurrences: number | null;
+  template: GmbPostSeriesTemplate;
+  version: number;
+  /** Bumped whenever a PATTERN field changes (frequency/interval/weekdays/local_time/time_zone) —
+   * future, not-yet-materialized occurrences are re-derived when this moves. Informational; never sent
+   * on a request (the request's own `version` is the CAS token, not this one). */
+  pattern_version: number;
+  consecutive_failures: number;
+  consecutive_unapproved: number;
+  created_at: string;
+  updated_at: string;
+  paused_at: string | null;
+  cancelled_at: string | null;
+  completed_at: string | null;
+}
+
+export interface GmbPostSeriesOccurrence {
+  id: string;
+  series_id: string;
+  /** The LOCAL date — this occurrence's identity within the series (never two occurrences share one). */
+  occurrence_date: string;
+  scheduled_local: string;
+  /** UTC — the only execution instant that matters operationally. */
+  scheduled_for: string;
+  time_zone: string;
+  /** Whether this slot's local time landed on a DST transition and had to be adjusted — display only. */
+  dst_adjusted: boolean;
+  status: GmbPostSeriesOccurrenceStatus;
+  /** `null` until a draft has been generated for this slot (e.g. still `PENDING_GENERATION`). */
+  post_id: string | null;
+  /** `null` until this occurrence has an active one-time schedule (e.g. before approval). */
+  schedule_id: string | null;
+  failure_reason: string | null;
+  failure_message: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Backend-computed, same meaning as `GmbPostSchedule.utc_offset`. */
+  utc_offset: string;
+}
+
+/** The minimal `series` ref embedded on `GmbPostResponse` — deliberately NOT the full `GmbPostSeries`;
+ * fetch the series separately (`getPostSeries`) if more is needed. */
+export interface GmbPostSeriesRef {
+  series_id: string;
+  occurrence_id: string;
+  occurrence_date: string;
 }
 
 /** `POST /gmb/locations/{id}/posts/generate`. `offer_details` / `event_details` are required (non-empty)

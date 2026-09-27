@@ -21,7 +21,24 @@ export interface Fixture {
   id: string;
   kind: string;
   derivedFrom: string[];
-  seed?: { posts?: Array<{ id: string; gmb_location_id: string; workflow_status?: string }>; reviews?: Array<{ location: string; count: number; over?: Json }> };
+  seed?: {
+    /** `id`/`gmb_location_id` are required; any other `MockPost` field (e.g. `workflow_status`, `approved_at`,
+     * `edited_body`, `publish_error`) may be set directly — passed straight to `model.seedPost`. */
+    posts?: Array<{ id: string; gmb_location_id: string } & Record<string, Json>>;
+    reviews?: Array<{ location: string; count: number; over?: Json }>;
+    /** GMB-I3-PHASE-4: seeds (or replaces) a review's current reply attempt directly via `model.seedReply` — the
+     * only way to arrange a reply into `APPROVED`/`PUBLISHED`/`PUBLISH_FAILED`/`CONFLICT` for an approve-rejection
+     * fixture, since there is no HTTP path from a fresh fixture-model straight to those states. `review_id` must
+     * already exist (seed it via `reviews` first, in the SAME fixture, before this key). */
+    replies?: Array<{ review_id: string } & Record<string, Json>>;
+    /** GMB-10H-1: seeds a one-time schedule directly (e.g. a PUBLISHING/MISSED/CANCELLED one, none of
+     * which are reachable via the fixture's own `before` HTTP steps). `post_id` must already exist. */
+    schedules?: Array<{ post_id: string } & Record<string, Json>>;
+    /** GMB-10H-1: seeds a recurring series directly. `id`/`gmb_location_id` required. */
+    series?: Array<{ id: string; gmb_location_id: string } & Record<string, Json>>;
+    /** GMB-10H-1: seeds one occurrence of an already-seeded series. `id`/`series_id` required. */
+    occurrences?: Array<{ id: string; series_id: string } & Record<string, Json>>;
+  };
   /** Merged directly onto the default `loc-1`/`acc-1` BEFORE `before`/`request` run — for a fixture that needs an
    * INELIGIBLE location (disabled, a disconnected account, no Google resource) rather than seeded resources. */
   arrange?: { location?: Record<string, unknown>; account?: Record<string, unknown> };
@@ -38,6 +55,16 @@ export interface Fixture {
   /** Asserted against `loc-1` AFTER the request — for a side effect the response envelope itself doesn't show
    * (e.g. `data: null` looks the same whether or not `review_sync_status` actually changed underneath it). */
   expectLocationAfter?: Record<string, Json>;
+  /** GMB-I3-PHASE-4: asserted (as a SUBSET, regardless of the fixture's own top-level `match`) against
+   * `model.posts.find(p => p.id === id)` AFTER the request — proves a rejected approve left the post's own state
+   * completely untouched, not merely that the response envelope looked right. */
+  expectPostAfter?: { id: string; state: Record<string, Json> };
+  /** GMB-I3-PHASE-4: same as `expectPostAfter`, for `model.replies[reviewId]`. */
+  expectReplyAfter?: { reviewId: string; state: Record<string, Json> };
+  /** GMB-10H-1: same as `expectPostAfter`, for a post's latest schedule (`model.latestScheduleForPost`). */
+  expectScheduleAfter?: { postId: string; state: Record<string, Json> };
+  /** GMB-10H-1: same as `expectPostAfter`, for `model.series.find(s => s.id === id)`. */
+  expectSeriesAfter?: { id: string; state: Record<string, Json> };
 }
 
 export interface FixtureFile {
@@ -78,8 +105,18 @@ export function runFixture(f: Fixture): { model: GmbBackendModel; response: Retu
   if (f.arrange?.account) Object.assign(model.accounts[0], f.arrange.account);
   if (f.arrange?.location) Object.assign(model.locations[0], f.arrange.location);
 
-  for (const post of f.seed?.posts ?? []) model.seedPost({ ...post, workflow_status: post.workflow_status ?? "GENERATED" });
+  for (const post of f.seed?.posts ?? []) {
+    const expanded = expand(post) as { id: string; gmb_location_id: string } & Record<string, unknown>;
+    model.seedPost({ ...expanded, workflow_status: (expanded.workflow_status as string | undefined) ?? "GENERATED" });
+  }
   for (const r of f.seed?.reviews ?? []) model.seedReviews(r.location, r.count, (expand(r.over ?? {}) as Record<string, unknown>) ?? {});
+  for (const r of f.seed?.replies ?? []) {
+    const { review_id, ...over } = r;
+    model.seedReply(review_id, expand(over) as Record<string, unknown>);
+  }
+  for (const s of f.seed?.schedules ?? []) model.seedSchedule(expand(s) as never);
+  for (const s of f.seed?.series ?? []) model.seedSeries(expand(s) as never);
+  for (const o of f.seed?.occurrences ?? []) model.seedOccurrence(expand(o) as never);
 
   const auth = f.noAuth ? undefined : "Bearer test-token";
   const send = (r: FixtureRequest) => model.respond({ method: r.method, path: r.path, rawBody: r.body !== undefined ? JSON.stringify(expand(r.body)) : "", authorization: auth } satisfies ModelRequest);
@@ -143,5 +180,28 @@ export function assertFixture(f: Fixture, model: GmbBackendModel, response: Retu
     const loc = model.locations.find((l) => l.id === "loc-1");
     const diffs = compare(expand(f.expectLocationAfter), loc, true, "$.loc-1");
     expect(diffs, `${f.id}: location state mismatch\n${diffs.join("\n")}`).toEqual([]);
+  }
+  if (f.expectPostAfter) {
+    const post = model.posts.find((p) => p.id === f.expectPostAfter!.id);
+    const diffs = compare(expand(f.expectPostAfter.state), post, true, `$.post-${f.expectPostAfter.id}`);
+    expect(diffs, `${f.id}: post state mismatch\n${diffs.join("\n")}`).toEqual([]);
+  }
+  if (f.expectReplyAfter) {
+    const reply = model.replies[f.expectReplyAfter.reviewId];
+    const diffs = compare(expand(f.expectReplyAfter.state), reply, true, `$.reply-${f.expectReplyAfter.reviewId}`);
+    expect(diffs, `${f.id}: reply state mismatch\n${diffs.join("\n")}`).toEqual([]);
+  }
+  if (f.expectScheduleAfter) {
+    // The RAW row, not `latestScheduleForPost` (which deliberately excludes CANCELLED — see its own
+    // docstring) — a fixture asserting "the schedule ended up CANCELLED" needs the row itself, not the
+    // "what a fresh GET would embed" view.
+    const schedule = [...model.schedules].reverse().find((s) => s.post_id === f.expectScheduleAfter!.postId);
+    const diffs = compare(expand(f.expectScheduleAfter.state), schedule, true, `$.schedule-${f.expectScheduleAfter.postId}`);
+    expect(diffs, `${f.id}: schedule state mismatch\n${diffs.join("\n")}`).toEqual([]);
+  }
+  if (f.expectSeriesAfter) {
+    const series = model.series.find((s) => s.id === f.expectSeriesAfter!.id);
+    const diffs = compare(expand(f.expectSeriesAfter.state), series, true, `$.series-${f.expectSeriesAfter.id}`);
+    expect(diffs, `${f.id}: series state mismatch\n${diffs.join("\n")}`).toEqual([]);
   }
 }
