@@ -21,6 +21,11 @@ export const CONTEXT_TEXT_FIELDS = [
   "brand_instructions",
   "sign_off",
   "escalation_contact",
+  // GMB-10H-6: the location's default IANA timezone for new one-time schedules/recurring series
+  // (`GmbBusinessContext.time_zone`). Nullable, no server-side default to invent (unlike `language`'s
+  // "en") — so it behaves exactly like every other plain nullable string field here: untouched -> omitted,
+  // edited -> the new value, emptied -> explicit `null`. No special-casing needed.
+  "time_zone",
 ] as const;
 
 export const CONTEXT_LIST_FIELDS = ["forbidden_topics", "preferred_phrases"] as const;
@@ -60,6 +65,9 @@ export function contextToFormValues(context: GmbBusinessContext | null): Context
     preferred_phrases: listToLines(context?.preferred_phrases),
     sign_off: context?.sign_off ?? "",
     escalation_contact: context?.escalation_contact ?? "",
+    // GMB-10H-6: `null` (never set) maps to the same explicit-unset "" every other field uses — never
+    // the browser's zone, never a hardcoded default.
+    time_zone: context?.time_zone ?? "",
   };
 }
 

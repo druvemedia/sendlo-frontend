@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { ErrorBanner } from "@/components/shared/error-banner";
 import { FormField } from "@/components/shared/form-field";
 import { formatDateTime } from "@/components/gmb/format";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
+import { GmbTimezoneSelect } from "@/components/gmb/timezone-select";
 import { useGmbContext, useSaveGmbContext } from "@/hooks/gmb/useGmbContext";
 import { buildContextUpdate, contextToFormValues, type ContextFormValues } from "@/lib/gmbContextForm";
 import { applyGmbFieldErrors } from "@/lib/gmbFormErrors";
@@ -19,6 +20,11 @@ import type { GmbBusinessContext } from "@/types/gmb";
 
 // The contract documents no length limits on these fields, so none are invented here — the backend
 // stays the authority on what it accepts (a rejection comes back as a 422 and is shown on the field).
+// GMB-10H-6: `time_zone` gets the same treatment — `GmbTimezoneSelect` is a closed-set combobox (it can
+// only ever submit a real IANA name from its own list, see `gmbTimezone.ts`), so a second, hand-rolled
+// membership check here would just be a duplicate of validation that already can't be bypassed through
+// this UI; the backend's own `validate_time_zone` remains the one authority, exactly like every other
+// field in this form.
 const schema = z.object({
   business_name: z.string(),
   category: z.string(),
@@ -30,6 +36,7 @@ const schema = z.object({
   preferred_phrases: z.string(),
   sign_off: z.string(),
   escalation_contact: z.string(),
+  time_zone: z.string(),
 });
 
 const FIELD_NAMES = Object.keys(schema.shape);
@@ -57,6 +64,7 @@ function ContextFormInner({ locationId, baseline }: { locationId: string; baseli
     reset,
     setError,
     watch,
+    control,
     formState: { errors },
   } = useForm<ContextFormValues>({ resolver: zodResolver(schema), defaultValues: contextToFormValues(baseline) });
 
@@ -161,6 +169,37 @@ function ContextFormInner({ locationId, baseline }: { locationId: string; baseli
           <Input id="gmb-ctx-escalation" autoComplete="off" {...register("escalation_contact")} />
         </FormField>
       </div>
+
+      <FormField
+        label="Timezone"
+        htmlFor="gmb-ctx-timezone"
+        error={errors.time_zone?.message}
+        hint="The default for new one-time schedules and recurring series at this location. Leave unset to pick a timezone every time instead."
+      >
+        <Controller
+          control={control}
+          name="time_zone"
+          render={({ field }) => (
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <GmbTimezoneSelect
+                  id="gmb-ctx-timezone"
+                  value={field.value || null}
+                  onChange={field.onChange}
+                  ariaLabel="Business timezone"
+                  disabled={save.isPending}
+                  showBrowserSuggestion
+                />
+              </div>
+              {field.value && (
+                <Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={() => field.onChange("")}>
+                  Clear
+                </Button>
+              )}
+            </div>
+          )}
+        />
+      </FormField>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={save.isPending || !hasChanges}>

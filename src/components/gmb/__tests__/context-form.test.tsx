@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { useState } from "react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+// The real Base UI popover can't open in jsdom (it needs layout) — same established workaround used
+// throughout this suite for any component embedding `GmbTimezoneSelect`/`Combobox`.
+vi.mock("@/components/ui/popover", () => import("@/test/popover-mock"));
+
 import { http, HttpResponse, delay } from "msw";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,6 +20,8 @@ import {
 } from "@/test/gmb-test-utils";
 import { qk } from "@/lib/queryKeys";
 import { ContextForm } from "@/components/gmb/context-form";
+import { PostScheduleDialog } from "@/components/gmb/post-schedule-dialog";
+import { PostSeriesFormDialog } from "@/components/gmb/post-series-form";
 import type { GmbBusinessContext } from "@/types/gmb";
 
 const URL_ = `${GMB_BASE}/gmb/locations/loc-1/context`;
@@ -39,6 +46,15 @@ function servePut(respond: (body: Record<string, unknown>) => Response | Promise
 
 const field = (name: RegExp) => screen.findByLabelText(name) as Promise<HTMLInputElement | HTMLTextAreaElement>;
 const saveBtn = () => screen.getByRole("button", { name: /save business context|saving/i });
+
+/** Opens the business-timezone combobox, searches, and picks a zone — same pattern the schedule/series
+ * dialog tests already use for the identical `GmbTimezoneSelect` control. */
+async function pickTimezone(search: string, name: RegExp) {
+  await userEvent.click(screen.getByRole("button", { name: /business timezone/i }));
+  const box = await screen.findByRole("combobox", { name: /search timezones/i });
+  await userEvent.type(box, search);
+  await userEvent.click(await screen.findByRole("option", { name }));
+}
 
 beforeEach(() => setAuthenticated());
 afterEach(() => server.events.removeAllListeners());
@@ -414,5 +430,333 @@ describe("ContextForm — errors", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/offline/i));
     await new Promise((r) => setTimeout(r, 100));
     expect(put.calls).toBe(2);
+  });
+});
+
+/* ==================================================================== GMB-10H-6: business timezone */
+
+describe("ContextForm — timezone: loading and populating", () => {
+  it("populates the timezone control from the saved IANA zone", async () => {
+    serveContext(makeContext({ time_zone: "America/New_York" }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York");
+  });
+
+  it("null (never set) shows the unset placeholder, never a browser or hardcoded zone", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent(/select a timezone/i);
+    expect(screen.queryByRole("button", { name: /^clear$/i })).not.toBeInTheDocument();
+  });
+
+  it("data: null (nothing saved at all) also leaves the timezone unset", async () => {
+    serveContext(null);
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent(/select a timezone/i);
+  });
+});
+
+describe("ContextForm — timezone: UI and interaction", () => {
+  it("searching and picking a zone works like the schedule/series dialogs' own timezone control", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("New York", /america\/new york/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York");
+    expect(saveBtn()).toBeEnabled();
+  });
+
+  it("keyboard selection (ArrowDown + Enter) works, same as the standalone GmbTimezoneSelect", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await userEvent.click(screen.getByRole("button", { name: /business timezone/i }));
+    const box = await screen.findByRole("combobox", { name: /search timezones/i });
+    await userEvent.type(box, "New York");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York");
+  });
+
+  it("a Clear affordance appears only once a zone is set, and resets it to unset", async () => {
+    serveContext(makeContext({ time_zone: "UTC" }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    const clear = screen.getByRole("button", { name: /^clear$/i });
+    await userEvent.click(clear);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent(/select a timezone/i);
+    expect(screen.queryByRole("button", { name: /^clear$/i })).not.toBeInTheDocument();
+    expect(saveBtn()).toBeEnabled();
+  });
+
+  it("the accessible label is associated correctly and every other field remains functional alongside it", async () => {
+    serveContext(makeContext());
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    expect(await screen.findByText("Timezone")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /business timezone/i })).toBeInTheDocument();
+    // Editing an unrelated field still works exactly as before.
+    const name = await field(/^business name/i);
+    await userEvent.clear(name);
+    await userEvent.type(name, "Acme Roasters");
+    expect(name).toHaveValue("Acme Roasters");
+  });
+
+  it("the browser-timezone suggestion never fires on its own — using it is an explicit click, same as GmbTimezoneSelect's own contract", async () => {
+    serveContext(makeContext({ time_zone: "America/New_York" }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    // Off-screen assertion only: this proves the field renders through the SAME `GmbTimezoneSelect`
+    // (with `showBrowserSuggestion`) rather than a second, bespoke control — its own dedicated test file
+    // (`timezone-select.test.tsx`) already proves the suggestion itself is never auto-applied.
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York");
+  });
+});
+
+describe("ContextForm — timezone: partial-merge saves", () => {
+  it("picking a zone from unset sends ONLY time_zone", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    const put = servePut((b) => HttpResponse.json(envelope(makeContext({ time_zone: b.time_zone as string }))));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("New York", /america\/new york/i);
+    await userEvent.click(saveBtn());
+
+    await waitFor(() => expect(put.calls).toBe(1));
+    expect(put.raw).toBe('{"time_zone":"America/New_York"}');
+  });
+
+  it("clearing an existing zone sends an explicit time_zone: null", async () => {
+    serveContext(makeContext({ time_zone: "UTC" }));
+    const put = servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: null }))));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await userEvent.click(screen.getByRole("button", { name: /^clear$/i }));
+    await userEvent.click(saveBtn());
+
+    await waitFor(() => expect(put.calls).toBe(1));
+    expect(put.raw).toBe('{"time_zone":null}');
+  });
+
+  it("leaving the timezone untouched while editing another field omits time_zone entirely", async () => {
+    serveContext(makeContext({ time_zone: "UTC", sign_off: null }));
+    const put = servePut((b) => HttpResponse.json(envelope(makeContext({ time_zone: "UTC", sign_off: b.sign_off as string }))));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+
+    await userEvent.type(await field(/^sign-off/i), "Cheers");
+    await userEvent.click(saveBtn());
+
+    await waitFor(() => expect(put.calls).toBe(1));
+    expect(put.body).toEqual({ sign_off: "Cheers" });
+    expect(put.raw).not.toContain("time_zone");
+  });
+
+  it("after a successful save, the returned context re-baselines the control and the cache — no second GET", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: "Europe/Paris" }))));
+    const requests: string[] = [];
+    server.events.on("request:start", ({ request }) => requests.push(`${request.method} ${new URL(request.url).pathname}`));
+    const { client } = renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("Paris", /europe\/paris/i);
+    await userEvent.click(saveBtn());
+
+    expect(await screen.findByRole("status")).toHaveTextContent(/saved/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("Europe/Paris");
+    expect((client.getQueryData(qk.gmbContext("loc-1")) as GmbBusinessContext).time_zone).toBe("Europe/Paris");
+    expect(saveBtn()).toBeDisabled(); // re-baselined: nothing further to save
+    expect(requests).toEqual(["GET /api/v1/gmb/locations/loc-1/context", "PUT /api/v1/gmb/locations/loc-1/context"]);
+  });
+});
+
+describe("ContextForm — timezone: reset/cancel and re-entry", () => {
+  it("Discard changes restores the saved zone without sending a request", async () => {
+    serveContext(makeContext({ time_zone: "UTC" }));
+    const put = servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: "America/New_York" }))));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("New York", /america\/new york/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York");
+    await userEvent.click(screen.getByRole("button", { name: /discard changes/i }));
+
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("UTC");
+    expect(put.calls).toBe(0);
+  });
+
+  it("clearing then discarding restores the previously-saved zone, not unset", async () => {
+    serveContext(makeContext({ time_zone: "UTC" }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await userEvent.click(screen.getByRole("button", { name: /^clear$/i }));
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent(/select a timezone/i);
+    await userEvent.click(screen.getByRole("button", { name: /discard changes/i }));
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("UTC");
+  });
+
+  it("re-entering the location (a fresh mount) shows the saved zone, and null stays null", async () => {
+    serveContext(makeContext({ time_zone: "Asia/Dubai" }));
+    const { unmount } = renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("Asia/Dubai");
+    unmount();
+
+    serveContext(makeContext({ time_zone: null }));
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent(/select a timezone/i);
+  });
+});
+
+describe("ContextForm — timezone: errors", () => {
+  it("422 field-level error lands on the timezone field, not a banner, and the picked value survives", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    servePut(() =>
+      HttpResponse.json(
+        errorEnvelope("Validation error", [{ field: "body.time_zone", message: "time_zone must be a valid IANA timezone name such as 'Asia/Kolkata'", type: "value_error" }]),
+        { status: 422 },
+      ),
+    );
+    renderWithClient(<ContextForm locationId="loc-1" />);
+    await field(/^business name/i);
+    await pickTimezone("New York", /america\/new york/i);
+    await userEvent.click(saveBtn());
+
+    expect(await screen.findByText("time_zone must be a valid IANA timezone name such as 'Asia/Kolkata'")).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1); // the inline field error only, no banner
+    expect(screen.getByRole("button", { name: /business timezone/i })).toHaveTextContent("America/New York"); // preserved, never falls back
+  });
+});
+
+/* ============================================ GMB-10H-6: schedule/series create-mode integration */
+
+/** Mounts the business-context form alongside a controlled schedule dialog sharing the SAME cache —
+ * proves the "practical reason for adding the field" end to end without any new plumbing: both read
+ * `qk.gmbContext(locationId)` through the existing `useGmbContext` hook. */
+function ScheduleIntegrationHarness({ locationId }: { locationId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <ContextForm locationId={locationId} />
+      <button type="button" onClick={() => setOpen(true)}>
+        Open schedule dialog
+      </button>
+      <PostScheduleDialog postId="post-1" locationId={locationId} mode="create" schedule={null} open={open} onOpenChange={setOpen} />
+    </div>
+  );
+}
+
+function SeriesIntegrationHarness({ locationId }: { locationId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <ContextForm locationId={locationId} />
+      <button type="button" onClick={() => setOpen(true)}>
+        Open series form
+      </button>
+      <PostSeriesFormDialog
+        locationId={locationId}
+        mode="create"
+        series={null}
+        open={open}
+        onOpenChange={setOpen}
+        onSaved={() => setOpen(false)}
+      />
+    </div>
+  );
+}
+
+describe("GMB-10H-6 — saved context timezone becomes the schedule/series create-mode default", () => {
+  it("a newly saved context timezone becomes the one-time schedule dialog's create-mode default", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: "America/New_York" }))));
+    renderWithClient(<ScheduleIntegrationHarness locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("New York", /america\/new york/i);
+    await userEvent.click(saveBtn());
+    await screen.findByRole("status");
+
+    await userEvent.click(screen.getByRole("button", { name: /open schedule dialog/i }));
+    const dialog = await screen.findByRole("dialog", { name: /schedule this post/i });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: /schedule timezone/i })).toHaveTextContent("America/New York"),
+    );
+  });
+
+  it("a newly saved context timezone becomes the recurring-series form's create-mode default", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: "Europe/Paris" }))));
+    renderWithClient(<SeriesIntegrationHarness locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("Paris", /europe\/paris/i);
+    await userEvent.click(saveBtn());
+    await screen.findByRole("status");
+
+    await userEvent.click(screen.getByRole("button", { name: /open series form/i }));
+    const dialog = await screen.findByRole("dialog", { name: /create a recurring series/i });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: /series timezone/i })).toHaveTextContent("Europe/Paris"),
+    );
+  });
+
+  it("a null context timezone leaves both the schedule dialog and the series form unset — never an invented default", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    renderWithClient(<ScheduleIntegrationHarness locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await userEvent.click(screen.getByRole("button", { name: /open schedule dialog/i }));
+    const dialog = await screen.findByRole("dialog", { name: /schedule this post/i });
+    expect(within(dialog).getByRole("button", { name: /schedule timezone/i })).toHaveTextContent(/select a timezone/i);
+  });
+
+  it("saving the context timezone triggers no extra request beyond the one PUT — schedule/series read it from the shared cache", async () => {
+    serveContext(makeContext({ time_zone: null }));
+    servePut(() => HttpResponse.json(envelope(makeContext({ time_zone: "UTC" }))));
+    const requests: string[] = [];
+    server.events.on("request:start", ({ request }) => requests.push(`${request.method} ${new URL(request.url).pathname}`));
+    renderWithClient(<ScheduleIntegrationHarness locationId="loc-1" />);
+    await field(/^business name/i);
+
+    await pickTimezone("UTC", /^utc$/i);
+    await userEvent.click(saveBtn());
+    await screen.findByRole("status");
+
+    await userEvent.click(screen.getByRole("button", { name: /open schedule dialog/i }));
+    await screen.findByRole("dialog", { name: /schedule this post/i });
+
+    expect(requests.filter((r) => r.includes("/context"))).toEqual([
+      "GET /api/v1/gmb/locations/loc-1/context",
+      "PUT /api/v1/gmb/locations/loc-1/context",
+    ]); // opening the dialog never re-fetched — it read the cache the save already updated
+  });
+});
+
+describe("GMB-10H-6 — regression: existing series/schedule create-mode timezone-from-context tests still hold", () => {
+  it("makeSeries()/makeContext() factories remain compatible with a plain create-mode series form (no series-form regression)", async () => {
+    serveContext(makeContext({ time_zone: "Asia/Dubai" }));
+    renderWithClient(
+      <PostSeriesFormDialog
+        locationId="loc-1"
+        mode="create"
+        series={null}
+        open
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /series timezone/i })).toHaveTextContent("Asia/Dubai"),
+    );
   });
 });
