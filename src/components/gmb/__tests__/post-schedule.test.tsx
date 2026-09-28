@@ -3,6 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // `gmb-location-switcher.test.tsx`/`timezone-select.test.tsx` already use, needed here because the
 // schedule dialog's timezone field is `GmbTimezoneSelect`, built on the same `Combobox`/`Popover`.
 vi.mock("@/components/ui/popover", () => import("@/test/popover-mock"));
+// GMB-10H-4: `PostView` (rendered by the "through the real PostDetail" describe block below) now reads
+// `useGmbParams()`, which needs a real Next.js App Router context — same established mock
+// `gmb-posts.test.tsx`/`post-detail.test.tsx` already use for the same reason.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/gmb",
+  useSearchParams: () => new URLSearchParams("account=acc-1&section=posts&location=loc-1"),
+}));
 
 import { http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor } from "@testing-library/react";

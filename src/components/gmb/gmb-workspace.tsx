@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { FileText, Link2, MapPin, Star } from "lucide-react";
+import { CalendarClock, FileText, Link2, MapPin, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/shared/error-banner";
@@ -14,6 +14,7 @@ import { ConnectionPanel } from "@/components/gmb/connection-panel";
 import { GmbEmptyState, GmbErrorState } from "@/components/gmb/gmb-states";
 import { GmbLocationSwitcher } from "@/components/gmb/location-switcher";
 import { LocationsPanel } from "@/components/gmb/locations-panel";
+import { PostSeriesPanel } from "@/components/gmb/post-series-panel";
 import { PostsPanel } from "@/components/gmb/posts-panel";
 import { ReviewsPanel } from "@/components/gmb/reviews-panel";
 import { useActiveGmbLocation } from "@/components/gmb/use-active-gmb-location";
@@ -153,6 +154,12 @@ export function GmbWorkspace() {
       label: "Posts",
       icon: FileText,
       content: <PostsPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
+    },
+    {
+      id: "post-series",
+      label: "Post series",
+      icon: CalendarClock,
+      content: <PostSeriesPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
     },
     {
       id: "connection",

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Inbox } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, Inbox } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { GoogleMediaStatusBadge, ImageStatusBadge } from "@/components/gmb/post-media-status-badge";
@@ -10,6 +10,7 @@ import { PostEditor } from "@/components/gmb/post-editor";
 import { PostSchedule } from "@/components/gmb/post-schedule";
 import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
+import { useGmbParams } from "@/components/gmb/use-gmb-params";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
 import { useGmbPost } from "@/hooks/gmb/useGmbPosts";
@@ -132,6 +133,7 @@ export function PostDetail({
 
 function PostView({ post }: { post: GmbPost }) {
   const [editing, setEditing] = useState(false);
+  const { buildHref } = useGmbParams();
   const status = post.workflow_status;
   const guards = postGuards(post);
   const supported = isPublishSupported(post);
@@ -150,6 +152,19 @@ function PostView({ post }: { post: GmbPost }) {
           <WorkflowStatusBadge status={status} />
         </span>
       </div>
+
+      {/* GMB-10H-4: a lightweight association only — this post IS a normal generated post (see
+          `post-schedule.tsx`'s own workflow, unchanged); nothing about approval/publish is duplicated
+          here, just a link back to the series that produced it. */}
+      {post.series && (
+        <Link
+          href={buildHref({ section: "post-series", location: post.gmb_location_id, series: post.series.series_id })}
+          className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-border bg-secondary/40 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <CalendarClock className="size-3.5" aria-hidden="true" />
+          Part of a recurring series · {post.series.occurrence_date}
+        </Link>
+      )}
 
       {post.image_status && (
         <div className="flex flex-wrap items-start gap-3">

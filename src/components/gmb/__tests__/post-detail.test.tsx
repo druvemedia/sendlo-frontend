@@ -4,8 +4,18 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../../../test/msw/server";
 import { GMB_BASE, envelope, errorEnvelope, makePost, renderWithClient, setAuthenticated } from "@/test/gmb-test-utils";
-import { PostDetail } from "@/components/gmb/post-detail";
 import type { GmbPost, GmbPostType, GmbPostWorkflowStatus } from "@/types/gmb";
+
+// GMB-10H-4: `PostView` now reads `useGmbParams()` (for the "part of a recurring series" link), which
+// needs a real Next.js App Router context this suite never provided before — same established mock
+// `gmb-posts.test.tsx` already uses for the same reason.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/gmb",
+  useSearchParams: () => new URLSearchParams("account=acc-1&section=posts&location=loc-1"),
+}));
+
+import { PostDetail } from "@/components/gmb/post-detail";
 
 const P = `${GMB_BASE}/gmb/posts/post-1`;
 const seen: string[] = [];

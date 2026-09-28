@@ -7,10 +7,11 @@ import { getDisplayMessage } from "@/services/errorMessages";
  * Most follow one of two exact shapes, transcribed from the gmb-service source (backend
  * cb7f729/746f7ad, `services/gmb_reply_generation_service.py`, `services/gmb_post_publishing_service.py`,
  * `services/automation_settings_service.py`, `services/gmb_post_generation_service.py`, and — added
- * GMB-10H-3 — `services/gmb_post_schedule_service.py`'s STATIC (non-dynamic-content) messages only; see
- * that STANDALONE_MESSAGES entry below for which ones and why the dynamic ones are deliberately NOT
- * added — every `raise ValidationException(...)` call site in gmb-service, confirmed by grep, none
- * omitted):
+ * GMB-10H-3 — `services/gmb_post_schedule_service.py`'s, and — added GMB-10H-4 —
+ * `services/gmb_post_series_service.py`'s / `services/series_recurrence.py`'s — STATIC (non-dynamic-
+ * content) messages only; see the STANDALONE_MESSAGES entries below for which ones and why the dynamic
+ * ones are deliberately NOT added — every `raise ValidationException(...)` call site in gmb-service,
+ * confirmed by grep, none omitted):
  *
  *   1. "<prefix> (<reason>)"  — reason is one of the tokens `_validate_basic_shape` /
  *      `validate_edited_optional_field` / `validate_structured_cta` (services/ai/{reply,post}_validation.py)
@@ -104,6 +105,23 @@ const STANDALONE_MESSAGES: Record<string, string> = {
   "This post's image cannot currently be published, so it cannot be scheduled with it": "This post's image can't currently be published, so it can't be scheduled with it.",
   "The scheduled time must be at least 5 minutes in the future": "The scheduled time must be at least 5 minutes in the future.",
   "The scheduled time is too far ahead; the maximum is 30 days": "The scheduled time is too far ahead — the maximum is 30 days.",
+  // GMB-10H-4: `gmb_post_series_service.py`/`series_recurrence.py::validate_pattern`'s STATIC messages
+  // only, same "deterministic under this deployment's own default settings" rule as the 10H-3 entries
+  // above (`DAY_INTERVAL_MAX=30`, `WEEK_INTERVAL_MAX=4`, `MAX_OCCURRENCES=366`). The series form's own
+  // client-side validation already keeps an owner from reaching most of these through the UI — they
+  // remain here as the correct, safe copy for the round trip that still validates regardless.
+  "topic is required when topic_mode is MANUAL": "Enter a topic, or switch to automatic topics.",
+  "topic is only allowed when topic_mode is MANUAL (AUTO rotates services)": "Automatic topics can't have a fixed topic — switch to Manual to set one.",
+  "weekdays are only allowed for WEEK recurrence": "Days of the week only apply to weekly recurrence.",
+  "interval must be between 1 and 30 days": "Enter a whole number between 1 and 30 days.",
+  "interval must be between 1 and 4 weeks": "Enter a whole number between 1 and 4 weeks.",
+  "at least one weekday is required for WEEK recurrence": "Choose at least one day of the week.",
+  "weekdays must be drawn from MON..SUN": "Choose valid days of the week.",
+  "frequency_unit must be DAY or WEEK": "Choose a valid recurrence unit.",
+  "end_date and max_occurrences are mutually exclusive": "Choose either an end date or a number of posts, not both.",
+  "max_occurrences must be between 1 and 366": "Enter a whole number between 1 and 366.",
+  "end_date must not be before start_date": "The end date can't be before the start date.",
+  "start_date must be today or a future date in the series timezone": "The start date must be today or later.",
 };
 
 const GENERIC_VALIDATION_MESSAGE = "Some details weren't accepted. Please review and try again.";

@@ -212,6 +212,7 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
                   {button && <span>Button: {button}</span>}
                   {google && <span>On Google: {google}</span>}
                   {!isPublishSupported(p) && <span>Can&apos;t be published from Sendlo yet</span>}
+                  {p.series && <span>From a recurring series</span>}
                 </span>
               </span>
             </Link>

@@ -3,16 +3,20 @@
 import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-export type GmbSection = "connection" | "locations" | "reviews" | "posts";
-export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts"];
+export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series";
+export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series"];
 
 /**
  * The `/gmb` workspace state lives entirely in the URL query
- * (`?account=&section=&location=&review=&post=&page=`), the same pattern as `/reviews` (`useReviewParams`).
- * Ids here are only ever routing hints — the server decides what exists (a `?location=` that isn't on the
- * account falls back to a valid one, see `useActiveGmbLocation`; a stale `?review=` or `?post=` resolves to
- * "no longer available"). The only thing ever kept in browser storage is the last-used location id per
- * Google account — never a review, post or reply.
+ * (`?account=&section=&location=&review=&post=&series=&page=`), the same pattern as `/reviews`
+ * (`useReviewParams`). Ids here are only ever routing hints — the server decides what exists (a
+ * `?location=` that isn't on the account falls back to a valid one, see `useActiveGmbLocation`; a stale
+ * `?review=`/`?post=`/`?series=` resolves to "no longer available"). The only thing ever kept in browser
+ * storage is the last-used location id per Google account — never a review, post, reply or series.
+ *
+ * GMB-10H-4: `series` (which recurring series is open, for the `post-series` section's detail view) is
+ * added alongside the existing `review`/`post` drill-down params, with the exact same clearing rules —
+ * a section/account/location change or a page turn closes it, just like the other two.
  */
 export function useGmbParams() {
   const router = useRouter();
@@ -25,6 +29,7 @@ export function useGmbParams() {
   const location = params.get("location") ?? undefined;
   const review = params.get("review") ?? undefined;
   const post = params.get("post") ?? undefined;
+  const series = params.get("series") ?? undefined;
   const rawPage = Number(params.get("page"));
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
@@ -36,6 +41,7 @@ export function useGmbParams() {
         location: string | null;
         review: string | null;
         post: string | null;
+        series: string | null;
         page: number | null;
       }>,
     ) => {
@@ -48,6 +54,8 @@ export function useGmbParams() {
       else if (next.review !== undefined) sp.set("review", next.review);
       if (next.post === null) sp.delete("post");
       else if (next.post !== undefined) sp.set("post", next.post);
+      if (next.series === null) sp.delete("series");
+      else if (next.series !== undefined) sp.set("series", next.series);
       if (next.page === null || next.page === 1) sp.delete("page");
       else if (next.page !== undefined) sp.set("page", String(next.page));
 
@@ -55,16 +63,18 @@ export function useGmbParams() {
       if ((next.account !== undefined || next.section !== undefined) && next.location === undefined) {
         sp.delete("location");
       }
-      // Changing account, section or location starts a fresh list: no open review/post, first page.
+      // Changing account, section or location starts a fresh list: no open review/post/series, first page.
       if (next.account !== undefined || next.section !== undefined || next.location !== undefined) {
         if (next.review === undefined) sp.delete("review");
         if (next.post === undefined) sp.delete("post");
+        if (next.series === undefined) sp.delete("series");
         if (next.page === undefined) sp.delete("page");
       }
-      // Turning the page closes any open review or post.
+      // Turning the page closes any open review, post or series.
       if (next.page !== undefined) {
         if (next.review === undefined) sp.delete("review");
         if (next.post === undefined) sp.delete("post");
+        if (next.series === undefined) sp.delete("series");
       }
 
       const qs = sp.toString();
@@ -78,5 +88,5 @@ export function useGmbParams() {
     [buildHref, router],
   );
 
-  return { account, section, location, review, post, page, buildHref, go };
+  return { account, section, location, review, post, series, page, buildHref, go };
 }
