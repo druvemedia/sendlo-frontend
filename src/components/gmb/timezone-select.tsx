@@ -25,11 +25,11 @@ export interface GmbTimezoneSelectProps {
 }
 
 /**
- * Reusable IANA timezone field — foundation for the GMB-10H-3 one-time schedule dialog and GMB-10H-4
- * recurring-series form (this phase wires up neither). Backend is authoritative for what a zone means
- * for scheduling; this component only lets the owner PICK one from the real IANA set and displays
- * whatever is already selected — no offset/DST math happens here (see `src/lib/gmbTimezone.ts`'s own
- * header for the full reasoning).
+ * Reusable IANA timezone field, used by the business-context form, the GMB-10H-3 one-time schedule
+ * dialog and the GMB-10H-4 recurring-series form. Backend is authoritative for what a zone means for
+ * scheduling; this component only lets the owner PICK one from the real IANA set and displays whatever
+ * is already selected — no offset/DST math happens here (see `src/lib/gmbTimezone.ts`'s own header for
+ * the full reasoning).
  */
 export function GmbTimezoneSelect({
   value,

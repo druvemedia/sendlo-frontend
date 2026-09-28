@@ -47,6 +47,24 @@ const switcher = (page: Page) => page.getByRole("button", { name: /^switch locat
 /** Alerts that actually say something — Next's own (empty) route announcer is also `role="alert"`. */
 const alerts = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
 
+/** Real, comfortably-future date relative to the machine's actual clock (GMB-10H-5: the schedule/series
+ * dialogs' own advisory "is this too soon / too far" hints are based on `new Date()`, not the mock's
+ * fixed `NOW`) — shared by the one-time-scheduling and recurring-series describe blocks below. */
+const futureDate = (daysAhead: number): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Opens a `GmbTimezoneSelect` trigger, searches, and picks a zone — shared by every dialog that embeds
+ * one (the one-time schedule dialog and the recurring-series form). */
+async function pickTimezone(page: Page, triggerName: RegExp, zoneSearch: string, zoneName: RegExp) {
+  await page.getByRole("button", { name: triggerName }).click();
+  const search = page.getByRole("combobox", { name: /search timezones/i });
+  await search.fill(zoneSearch);
+  await page.getByRole("option", { name: zoneName }).click();
+}
+
 /* ==================================================================== A. route guard */
 
 test.describe("GMB routes — protected", () => {
@@ -1086,6 +1104,384 @@ test.describe("local posts", () => {
   });
 });
 
+/* ================================================== H1. one-time scheduling (GMB-10H-5 integration) */
+
+test.describe("one-time scheduling", () => {
+  test.slow();
+
+  test("create → SCHEDULED is shown; reschedule prefills the current schedule and bumps its version; cancel needs confirmation", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    mock.seedPost({ id: "post-sched", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    await page.goto(POST("loc-1", "post-sched"));
+
+    await btn(page, "Schedule for later").click();
+    const dialog = page.getByRole("dialog", { name: /schedule this post/i });
+    await dialog.getByLabel(/^date$/i).fill(futureDate(10));
+    await dialog.getByLabel(/^time$/i).fill("09:00");
+    await pickTimezone(page, /schedule timezone/i, "New York", /america\/new york/i);
+    await dialog.getByRole("button", { name: /^schedule$/i }).click();
+
+    await expect(page.getByText("Scheduled")).toBeVisible();
+    // Scoped to the schedule's own <dl> — the (still-mounted-but-closed) dialog's confirmation preview
+    // text renders the same "…at 09:00" string alongside it and would otherwise collide.
+    await expect(page.locator("dl").filter({ hasText: "Local time" })).toContainText("09:00");
+    expect(JSON.parse(mock.requests(/POST \/gmb\/posts\/post-sched\/schedule/)[0].raw)).toMatchObject({ time_zone: "America/New_York" });
+
+    // Reschedule: the dialog starts from the schedule that already exists.
+    await btn(page, "Reschedule").click();
+    const reDialog = page.getByRole("dialog", { name: /reschedule this post/i });
+    await expect(reDialog.getByLabel(/^time$/i)).toHaveValue("09:00");
+    await reDialog.getByLabel(/^time$/i).fill("11:00");
+    await reDialog.getByRole("button", { name: /^reschedule$/i }).click();
+    // Scoped to the schedule's own <dl> — the (still-mounted-but-closed) dialog's confirmation preview
+    // text renders the same "…at 11:00" string alongside it and would otherwise collide.
+    await expect(page.locator("dl").filter({ hasText: "Local time" })).toContainText("11:00");
+    expect(JSON.parse(mock.requests(/PUT \/gmb\/posts\/post-sched\/schedule/)[0].raw)).toMatchObject({ version: 1 });
+
+    // Cancel: explicit confirmation, no DELETE before it.
+    await btn(page, "Cancel schedule").click();
+    const confirmDialog = page.getByRole("alertdialog");
+    await expect(confirmDialog).toBeVisible();
+    expect(mock.count(/DELETE \/gmb\/posts\/post-sched\/schedule/)).toBe(0);
+    await confirmDialog.getByRole("button", { name: /^cancel schedule$/i }).click();
+    await expect(page.getByText("Schedule for later")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a stale reschedule (409) shows the conflict message, disables resubmission, and is never blindly retried", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "post-conflict", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.seedSchedule({ id: "sched-c", post_id: "post-conflict", version: 5, scheduled_for_local: `${futureDate(20)}T09:00`, time_zone: "America/New_York" });
+    await page.goto(POST("loc-1", "post-conflict"));
+
+    let calls = 0;
+    await page.route("**/api/v1/gmb/posts/post-conflict/schedule", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      calls++;
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: false,
+          message: "The schedule was changed by someone else; reload it and try again",
+          data: null,
+          errors: [{ code: "CONFLICT", message: "The schedule was changed by someone else; reload it and try again" }],
+          metadata: { request_id: "r", page: null, page_size: null, total: null },
+        }),
+      });
+    });
+
+    await btn(page, "Reschedule").click();
+    const dialog = page.getByRole("dialog", { name: /reschedule this post/i });
+    await dialog.getByLabel(/^time$/i).fill("13:00");
+    await dialog.getByRole("button", { name: /^reschedule$/i }).click();
+    await expect(page.getByText(/schedule changed since you opened this dialog/i)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^reschedule$/i })).toBeDisabled();
+    expect(calls).toBe(1);
+  });
+
+  test("publish now supersedes the active schedule server-side: no separate cancel request, no stale schedule left showing", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "post-pubnow", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.seedSchedule({ id: "sched-pn", post_id: "post-pubnow", scheduled_for_local: `${futureDate(15)}T09:00`, time_zone: "America/New_York" });
+    await page.goto(POST("loc-1", "post-pubnow"));
+    await expect(page.getByText("Scheduled")).toBeVisible();
+
+    await btn(page, "Publish to Google").click();
+    await expect(page.getByText(/published to google/i)).toBeVisible();
+    await expect(page.getByText("Scheduled")).toHaveCount(0);
+    expect(mock.count(/DELETE \/gmb\/posts\/post-pubnow\/schedule/)).toBe(0);
+    expect(mock.schedules.find((s) => s.id === "sched-pn")!.status).toBe("CANCELLED");
+  });
+
+  test("editing a post with an active schedule cancels it (no duplicate cancel request from the UI)", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "post-edit-sched", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    mock.seedSchedule({ id: "sched-edit", post_id: "post-edit-sched", scheduled_for_local: `${futureDate(15)}T09:00`, time_zone: "America/New_York" });
+    await page.goto(POST("loc-1", "post-edit-sched"));
+    await expect(page.getByText("Scheduled")).toBeVisible();
+
+    await btn(page, "Edit post").click();
+    await page.getByLabel(/^post text$/i).fill("A brand new body, long enough to save and to cancel the schedule.");
+    await btn(page, "Save edit").click();
+    await expect(page.getByText("A brand new body, long enough to save and to cancel the schedule.")).toBeVisible();
+    await expect(page.getByText("Scheduled")).toHaveCount(0);
+    expect(mock.count(/DELETE \/gmb\/posts\/post-edit-sched\/schedule/)).toBe(0); // cancelled server-side by the edit itself
+    expect(mock.schedules.find((s) => s.id === "sched-edit")!.status).toBe("CANCELLED");
+  });
+});
+
+/* ===================================================== H2. recurring post series (GMB-10H-5 integration) */
+
+test.describe("recurring post series", () => {
+  test.slow();
+
+  const SERIES = (loc: string, series: string) => `${LOC(loc, "post-series")}&series=${series}`;
+
+  test("list: empty state, then a created series' recurrence/status/timezone/end-condition on the list row", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    await page.goto(LOC("loc-1", "post-series"));
+    await expect(page.getByText(/no recurring series yet/i)).toBeVisible();
+
+    mock.seedSeries({ id: "series-row", gmb_location_id: "loc-1", frequency_unit: "WEEK", interval: 1, weekdays: ["MON", "WED"], local_time: "09:00", time_zone: "America/New_York", status: "ACTIVE" });
+    await page.reload();
+    const row = page.getByRole("listitem").filter({ hasText: /weekly on mon, wed/i });
+    await expect(row).toContainText("Active");
+    await expect(row).toContainText("America/New York");
+    await expect(row).toContainText("No end date");
+    expect(errors).toEqual([]);
+  });
+
+  test("no per-row occurrence or post fetch while the series list is showing", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedSeries({ id: "series-a", gmb_location_id: "loc-1" });
+    mock.seedSeries({ id: "series-b", gmb_location_id: "loc-1" });
+    await page.goto(LOC("loc-1", "post-series"));
+    await expect(page.getByRole("listitem")).toHaveCount(2);
+    await page.waitForTimeout(500);
+    expect(mock.count(/\/occurrences/)).toBe(0);
+    expect(mock.count(/GET \/gmb\/post-series\/series-[ab]$/)).toBe(0);
+  });
+
+  test("create a DAILY series → its detail page shows the returned server state, never an invented occurrence", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    await page.goto(LOC("loc-1", "post-series"));
+    await btn(page, "Create series").click();
+
+    const dialog = page.getByRole("dialog", { name: /create a recurring series/i });
+    // DAILY is the default recurrence mode and 09:00 the default time — only timezone and start date are required.
+    await pickTimezone(page, /series timezone/i, "New York", /america\/new york/i);
+    await dialog.getByLabel(/start date/i).fill(futureDate(5));
+    await dialog.getByRole("button", { name: /^create series$/i }).click();
+
+    await expect(page).toHaveURL(/series=series-\d+/);
+    const heading = page.getByRole("heading", { name: /every day at 09:00/i });
+    await expect(heading).toBeVisible();
+    await expect(heading.locator("..").getByText("Active", { exact: true })).toBeVisible();
+    const body = JSON.parse(mock.requests(/POST \/gmb\/locations\/loc-1\/post-series/)[0].raw);
+    expect(body).toMatchObject({ frequency_unit: "DAY", interval: 1, weekdays: [], local_time: "09:00", time_zone: "America/New_York" });
+    await expect(page.getByText(/no occurrences yet/i)).toBeVisible(); // the mock never auto-materialises one
+    expect(errors).toEqual([]);
+  });
+
+  test("create a WEEKLY series with selected weekdays sends the exact backend day codes", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1", "post-series"));
+    await btn(page, "Create series").click();
+
+    const dialog = page.getByRole("dialog", { name: /create a recurring series/i });
+    await dialog.getByRole("radio", { name: "Weekly on selected days" }).click();
+    await dialog.getByRole("checkbox", { name: "Mon" }).click();
+    await dialog.getByRole("checkbox", { name: "Fri" }).click();
+    await pickTimezone(page, /series timezone/i, "New York", /america\/new york/i);
+    await dialog.getByLabel(/start date/i).fill(futureDate(5));
+    await dialog.getByRole("button", { name: /^create series$/i }).click();
+
+    await expect(page).toHaveURL(/series=series-\d+/);
+    const body = JSON.parse(mock.requests(/POST \/gmb\/locations\/loc-1\/post-series/)[0].raw);
+    expect(body).toMatchObject({ frequency_unit: "WEEK", interval: 1, weekdays: ["MON", "FRI"] });
+  });
+
+  test("end condition: Never / a date / a post count are mutually exclusive on submit", async ({ page }) => {
+    const { mock } = await start(page);
+    await page.goto(LOC("loc-1", "post-series"));
+    await btn(page, "Create series").click();
+    const dialog = page.getByRole("dialog", { name: /create a recurring series/i });
+    await pickTimezone(page, /series timezone/i, "New York", /america\/new york/i);
+    await dialog.getByLabel(/start date/i).fill(futureDate(5));
+
+    await dialog.getByRole("radio", { name: "After a number of posts" }).click();
+    await dialog.getByRole("spinbutton", { name: /^number of posts$/i }).fill("10");
+    await dialog.getByRole("button", { name: /^create series$/i }).click();
+    await expect(page).toHaveURL(/series=series-\d+/);
+    const body = JSON.parse(mock.requests(/POST \/gmb\/locations\/loc-1\/post-series/)[0].raw);
+    expect(body.max_occurrences).toBe(10);
+    expect(body.end_date == null).toBe(true);
+  });
+
+  test("a 409 on create (active-series-limit) is explained and preserves the entered input, never blindly retried", async ({ page }) => {
+    const { mock } = await start(page);
+    for (let i = 0; i < 3; i++) mock.seedSeries({ id: `existing-${i}`, gmb_location_id: "loc-1" });
+    let calls = 0;
+    await page.route("**/api/v1/gmb/locations/loc-1/post-series", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      calls++;
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: false,
+          message: "This location already has the maximum of 3 active recurring series",
+          data: null,
+          errors: [{ code: "CONFLICT", message: "This location already has the maximum of 3 active recurring series" }],
+          metadata: { request_id: "r", page: null, page_size: null, total: null },
+        }),
+      });
+    });
+    await page.goto(LOC("loc-1", "post-series"));
+    await btn(page, "Create series").click();
+    const dialog = page.getByRole("dialog", { name: /create a recurring series/i });
+    await pickTimezone(page, /series timezone/i, "New York", /america\/new york/i);
+    await dialog.getByLabel(/start date/i).fill(futureDate(5));
+    await dialog.getByRole("button", { name: /^create series$/i }).click();
+
+    await expect(page.getByText(/maximum of 3 active recurring series/i)).toBeVisible();
+    await expect(dialog).toBeVisible(); // the dialog stays open with the input intact, never silently closes
+    await expect(dialog.getByLabel(/start date/i)).toHaveValue(futureDate(5));
+    expect(calls).toBe(1);
+  });
+
+  test("detail: full configuration renders; edit sends only the changed field plus version; pause/resume/cancel render the returned state", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    mock.seedSeries({ id: "series-full", gmb_location_id: "loc-1", frequency_unit: "DAY", interval: 1, local_time: "09:00", time_zone: "America/New_York", start_date: "2026-10-01", version: 1, status: "ACTIVE" });
+    await page.goto(SERIES("loc-1", "series-full"));
+    await expect(page.getByText("2026-10-01")).toBeVisible();
+    await expect(page.getByText("America/New York")).toBeVisible();
+
+    // Edit — only the field actually changed goes over the wire, plus the required version.
+    await btn(page, "Edit").click();
+    const editDialog = page.getByRole("dialog", { name: /edit recurring series/i });
+    await editDialog.getByLabel(/^time$/i).fill("14:00");
+    await editDialog.getByRole("button", { name: /^save changes$/i }).click();
+    // Scoped to the title+badges row: the Configuration section below renders its own "Paused"/"Cancelled"
+    // *timestamp* row labels once those fields are set, which would otherwise collide with the status badge.
+    const header = page.getByRole("heading", { name: /every day at 14:00/i }).locator("..");
+    await expect(header).toBeVisible();
+    const editBody = JSON.parse(mock.requests(/PUT \/gmb\/post-series\/series-full/)[0].raw);
+    expect(editBody).toEqual({ version: 1, local_time: "14:00" });
+
+    // Pause
+    await btn(page, "Pause").click();
+    await expect(header.getByText("Paused", { exact: true })).toBeVisible();
+    await expect(header.getByText(/paused by you/i)).toBeVisible();
+    await expect(btn(page, "Edit")).toHaveCount(0); // a paused series can't be edited
+
+    // Resume
+    await btn(page, "Resume").click();
+    await expect(header.getByText("Active", { exact: true })).toBeVisible();
+    await expect(header.getByText(/paused by you/i)).toHaveCount(0);
+
+    // Cancel — explicit confirmation
+    await btn(page, "Cancel series").click();
+    const confirm = page.getByRole("alertdialog");
+    expect(mock.count(/DELETE \/gmb\/post-series\/series-full/)).toBe(0);
+    await confirm.getByRole("button", { name: /^cancel series$/i }).click();
+    await expect(header.getByText("Cancelled", { exact: true })).toBeVisible();
+    await expect(btn(page, "Pause")).toHaveCount(0);
+    // `canCancelSeries` deliberately still offers Cancel on an already-CANCELLED series (idempotent — see
+    // its own comment in gmbPostSeries.ts); only COMPLETED hides it. Not a second confirmation loop: it's
+    // still gated behind the same explicit ConfirmDialog — scoped to "main" since the (still-mounted-but-
+    // closed) confirmation dialog's own action button shares the exact same accessible name.
+    await expect(page.getByRole("main").getByRole("button", { name: "Cancel series" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a 409 on edit (stale version) is explained, disables resubmission, and never blindly retries", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedSeries({ id: "series-stale", gmb_location_id: "loc-1", version: 4 });
+    let calls = 0;
+    await page.route("**/api/v1/gmb/post-series/series-stale", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      calls++;
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: false,
+          message: "The series was changed by someone else; reload it and try again",
+          data: null,
+          errors: [{ code: "CONFLICT", message: "The series was changed by someone else; reload it and try again" }],
+          metadata: { request_id: "r", page: null, page_size: null, total: null },
+        }),
+      });
+    });
+    await page.goto(SERIES("loc-1", "series-stale"));
+    await btn(page, "Edit").click();
+    const dialog = page.getByRole("dialog", { name: /edit recurring series/i });
+    await dialog.getByLabel(/^time$/i).fill("16:00");
+    await dialog.getByRole("button", { name: /^save changes$/i }).click();
+    await expect(page.getByText(/series changed since you opened this dialog/i)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^save changes$/i })).toBeDisabled();
+    expect(calls).toBe(1);
+  });
+
+  test("a stale deep link to a cancelled/missing series falls back to the list instead of an error", async ({ page }) => {
+    await start(page);
+    await page.goto(SERIES("loc-1", "gone"));
+    await expect(page.getByText("This recurring series is no longer available.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /create series/i })).toBeVisible(); // back on the list
+  });
+
+  test("occurrences: exact statuses render, pagination never fetches every page at once, a post_id click-through works, skip eligibility is respected, skip refetches rather than fabricating a status", async ({ page }) => {
+    const { mock, errors } = await start(page);
+    mock.seedSeries({ id: "series-occ", gmb_location_id: "loc-1" });
+    mock.seedPost({ id: "post-from-occ", gmb_location_id: "loc-1", title: "Generated from a series" });
+    mock.seedOccurrence({ id: "occ-published", series_id: "series-occ", occurrence_date: "2026-09-20", status: "PUBLISHED", post_id: "post-from-occ" });
+    mock.seedOccurrence({ id: "occ-open", series_id: "series-occ", occurrence_date: "2026-09-21", status: "AWAITING_APPROVAL" });
+    for (let i = 0; i < 25; i++) {
+      mock.seedOccurrence({ id: `occ-fill-${i}`, series_id: "series-occ", occurrence_date: `2026-08-${String(i + 1).padStart(2, "0")}`, status: "MISSED" });
+    }
+    await page.goto(SERIES("loc-1", "series-occ"));
+
+    const region = page.getByRole("region", { name: /occurrence history/i });
+    await expect(region.getByText("Published")).toBeVisible();
+    await expect(region.getByText("Awaiting approval")).toBeVisible();
+    await expect(region.getByText("Missed").first()).toBeVisible();
+
+    // Pagination: 27 occurrences over 20/page → 2 pages, and only the requested page is ever fetched.
+    const nav = region.getByRole("navigation", { name: /occurrence history pagination/i });
+    await expect(nav).toContainText("Page 1 of 2 · 27 occurrences");
+    await nav.getByRole("button", { name: /^next$/i }).click();
+    await expect(nav).toContainText("Page 2 of 2");
+    expect(mock.count(/GET \/gmb\/post-series\/series-occ\/occurrences/)).toBe(2); // one request per page turn, nothing eager
+
+    await nav.getByRole("button", { name: /^previous$/i }).click();
+    await expect(nav).toContainText("Page 1 of 2");
+
+    // post_id click-through — never a per-occurrence post fetch.
+    const postsFetchedBefore = mock.count(/GET \/gmb\/posts\/post-from-occ/);
+    await region.getByRole("link", { name: /view post/i }).click();
+    await expect(page.getByRole("heading", { name: "Generated from a series" })).toBeVisible();
+    expect(mock.count(/GET \/gmb\/posts\/post-from-occ/)).toBe(postsFetchedBefore + 1); // exactly the click-through's own fetch
+
+    // Skip: only the still-open occurrence offers it; a terminal one (PUBLISHED/MISSED) never does.
+    await page.goto(SERIES("loc-1", "series-occ"));
+    const openRow = page.getByRole("row").filter({ hasText: "2026-09-21" });
+    const publishedRow = page.getByRole("row").filter({ hasText: "2026-09-20" });
+    await expect(openRow.getByRole("button", { name: /^skip$/i })).toBeVisible();
+    await expect(publishedRow.getByRole("button", { name: /^skip$/i })).toHaveCount(0);
+
+    const occGetsBefore = mock.count(/GET \/gmb\/post-series\/series-occ\/occurrences/);
+    await openRow.getByRole("button", { name: /^skip$/i }).click();
+    await expect(openRow.getByText("Skipped")).toBeVisible();
+    expect(mock.count(/GET \/gmb\/post-series\/series-occ\/occurrences/)).toBe(occGetsBefore + 1); // a plain re-GET, never a client-fabricated status
+    expect(errors).toEqual([]);
+  });
+
+  test("a 409 skip (already published) surfaces the message and does not change the row", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedSeries({ id: "series-skip409", gmb_location_id: "loc-1" });
+    mock.seedOccurrence({ id: "occ-skip409", series_id: "series-skip409", occurrence_date: "2026-09-21", status: "AWAITING_APPROVAL" });
+    await page.goto(SERIES("loc-1", "series-skip409"));
+    await page.route("**/api/v1/gmb/post-series/series-skip409/occurrences/occ-skip409/skip", (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: false,
+          message: "This occurrence has already been published",
+          data: null,
+          errors: [{ code: "CONFLICT", message: "This occurrence has already been published" }],
+          metadata: { request_id: "r", page: null, page_size: null, total: null },
+        }),
+      }),
+    );
+    await btn(page, "Skip").click();
+    await expect(alerts(page)).toContainText(/already been published/i);
+    await expect(page.getByText("Awaiting approval")).toBeVisible(); // row unchanged
+  });
+});
+
 /* ============================= G2. GMB-I3-PHASE-4: approve() state enforcement (backend contract) */
 // The frontend already hides the Approve control outside GENERATED/EDITED (proven at the unit level —
 // `post-workflow-actions.test.tsx`/`reply-workflow-actions.test.tsx`), so there is no DOM element to click
@@ -1263,6 +1659,31 @@ test.describe("deep links", () => {
     await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
   });
 
+  test("…/locations/{l}/post-series/{s} opens that series (with its account/location preserved); …/post-series opens the list; a refresh and back/forward keep working", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedSeries({ id: "series-deep", gmb_location_id: "loc-1", local_time: "09:00" });
+
+    const seriesHeading = page.getByRole("heading", { name: /every day at 09:00/i });
+
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/post-series/series-deep");
+    await expect(page).toHaveURL(/\/gmb\?account=acc-1&section=post-series&location=loc-1&series=series-deep/);
+    await expect(seriesHeading).toBeVisible();
+
+    await page.reload(); // a direct refresh on the resolved URL keeps working, not just the initial redirect
+    await expect(seriesHeading).toBeVisible();
+
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/post-series");
+    await expect(page.getByRole("listitem")).toContainText(/every day at 09:00/i);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/series=series-deep/);
+    await expect(seriesHeading).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(/section=post-series/);
+    expect(page.url()).not.toMatch(/series=series-deep/);
+    expect(mock.count(/GET \/gmb\/accounts\/acc-1\/locations/)).toBeGreaterThan(0); // sanity: discovery actually ran, not a blank shell
+  });
+
   test("a crafted id cannot smuggle a different section into the redirect", async ({ page }) => {
     await start(page);
     await page.goto("/gmb/accounts/acc-1/locations/loc-1/reviews/x%26section%3Dposts");
@@ -1270,7 +1691,7 @@ test.describe("deep links", () => {
     expect(page.url()).not.toMatch(/section=posts/);
   });
 
-  test("a stale deep link (review or post) falls back to the list instead of an error", async ({ page }) => {
+  test("a stale deep link (review, post or series) falls back to the list instead of an error", async ({ page }) => {
     const { mock } = await start(page);
     mock.seedReviews("loc-1", 1);
     mock.seedPost({ id: "p1", gmb_location_id: "loc-1", title: "Real post" });
@@ -1278,6 +1699,8 @@ test.describe("deep links", () => {
     await expect(page.getByText("This review is no longer available.")).toBeVisible();
     await page.goto("/gmb/accounts/acc-1/locations/loc-1/posts/gone");
     await expect(page.getByText("This post is no longer available.")).toBeVisible();
+    await page.goto("/gmb/accounts/acc-1/locations/loc-1/post-series/gone");
+    await expect(page.getByText("This recurring series is no longer available.")).toBeVisible();
   });
 });
 
@@ -1386,11 +1809,29 @@ test.describe("navigation and URL state", () => {
 /* ===================================== responsive: no horizontal overflow on GMB pages */
 
 test.describe("responsive", () => {
+  const SERIES = (loc: string, series: string) => `${LOC(loc, "post-series")}&series=${series}`;
+
   test("no horizontal page scroll on the main GMB screens (desktop and mobile projects)", async ({ page }) => {
     const { mock } = await start(page);
     mock.seedReviews("loc-1", 3, { comment: "A fairly long review comment that should wrap nicely on narrow screens without pushing the page wider than the viewport." });
     mock.seedPost({ id: "p1", gmb_location_id: "loc-1", workflow_status: "PUBLISH_UNKNOWN", approved_body: "Approved body text here.", title: "A rather long post title that has to wrap on a phone" });
-    const urls = [WS, LOC("loc-1"), LOC("loc-4"), LOC("loc-1", "reviews"), REVIEW("loc-1", "rev-1"), LOC("loc-1", "posts"), POST("loc-1", "p1"), "/gmb?account=acc-1&section=connection"];
+    mock.seedSeries({ id: "series-1", gmb_location_id: "loc-1", frequency_unit: "WEEK", interval: 1, weekdays: ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], time_zone: "America/New_York" });
+    for (let i = 0; i < 25; i++) mock.seedOccurrence({ id: `occ-${i}`, series_id: "series-1", occurrence_date: `2026-08-${String(i + 1).padStart(2, "0")}`, status: "MISSED" });
+    const urls = [
+      WS,
+      LOC("loc-1"),
+      LOC("loc-4"),
+      LOC("loc-1", "reviews"),
+      REVIEW("loc-1", "rev-1"),
+      LOC("loc-1", "posts"),
+      POST("loc-1", "p1"),
+      "/gmb?account=acc-1&section=connection",
+      // GMB-10H-5: the recurring-series list, and its detail page — every weekday selected (worst case
+      // for the weekday-badge row) and enough occurrences to force the paginated, horizontally-scrollable
+      // table (worst case for the occurrence history).
+      LOC("loc-1", "post-series"),
+      SERIES("loc-1", "series-1"),
+    ];
     for (const url of urls) {
       await page.goto(url);
       await expect(page.getByRole("heading").first()).toBeVisible();
@@ -1398,6 +1839,34 @@ test.describe("responsive", () => {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `horizontal overflow on ${url}`).toBeLessThanOrEqual(1);
     }
+  });
+
+  test("the schedule dialog and the series form dialog fit narrow screens and never force page overflow", async ({ page }) => {
+    const { mock } = await start(page);
+    mock.seedPost({ id: "post-narrow", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+    await page.setViewportSize({ width: 375, height: 700 });
+
+    await page.goto(POST("loc-1", "post-narrow"));
+    await btn(page, "Schedule for later").click();
+    const scheduleDialog = page.getByRole("dialog", { name: /schedule this post/i });
+    await expect(scheduleDialog).toBeVisible();
+    let box = (await scheduleDialog.boundingBox())!;
+    expect(box.x, "schedule dialog starts inside the viewport").toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, "schedule dialog ends inside the viewport").toBeLessThanOrEqual(375 + 1);
+    let overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, "page overflow with the schedule dialog open").toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+
+    await page.goto(LOC("loc-1", "post-series"));
+    await btn(page, "Create series").click();
+    const seriesDialog = page.getByRole("dialog", { name: /create a recurring series/i });
+    await expect(seriesDialog).toBeVisible();
+    await seriesDialog.getByRole("radio", { name: "Weekly on selected days" }).click(); // the widest recurrence sub-form: 7 weekday toggles
+    box = (await seriesDialog.boundingBox())!;
+    expect(box.x, "series dialog starts inside the viewport").toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, "series dialog ends inside the viewport").toBeLessThanOrEqual(375 + 1);
+    overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, "page overflow with the series form open on WEEKLY").toBeLessThanOrEqual(1);
   });
 });
 
@@ -1757,6 +2226,79 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto(POST("loc-1", "p2"));
       await expect(page.getByRole("note")).toBeVisible();
       await axeClean(page, "OFFER post (no publish)");
+    });
+
+    test("logo manager: not configured, configured, and the remove confirmation", async ({ page }) => {
+      await start(page);
+      await page.goto(LOC("loc-1"));
+      const logo = page.getByRole("region", { name: "Logo" });
+      await expect(logo.getByText("No logo set")).toBeVisible();
+      await axeClean(page, "logo: not configured");
+
+      await logo.getByLabel("Upload logo").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
+      await expect(logo.getByText("Logo configured")).toBeVisible();
+      await axeClean(page, "logo: configured");
+
+      await logo.getByRole("button", { name: "Remove" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await axeClean(page, "logo: remove confirmation");
+    });
+
+    test("one-time schedule dialog: create form, timezone combobox open, filled, and the cancel confirmation", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedPost({ id: "post-a11y-sched", gmb_location_id: "loc-1", workflow_status: "APPROVED", approved_body: "Approved body text here." });
+      await page.goto(POST("loc-1", "post-a11y-sched"));
+      await btn(page, "Schedule for later").click();
+      const dialog = page.getByRole("dialog", { name: /schedule this post/i });
+      await expect(dialog).toBeVisible();
+      await axeClean(page, "schedule dialog: empty");
+
+      await dialog.getByRole("button", { name: /schedule timezone/i }).click();
+      await expect(page.getByRole("combobox", { name: /search timezones/i })).toBeVisible();
+      await axeClean(page, "schedule dialog: timezone combobox open");
+      await page.getByRole("combobox", { name: /search timezones/i }).fill("New York");
+      await page.getByRole("option", { name: /america\/new york/i }).click();
+
+      const d = new Date();
+      d.setDate(d.getDate() + 10);
+      await dialog.getByLabel(/^date$/i).fill(d.toISOString().slice(0, 10));
+      await dialog.getByLabel(/^time$/i).fill("09:00");
+      await axeClean(page, "schedule dialog: filled");
+      await dialog.getByRole("button", { name: /^schedule$/i }).click();
+      await expect(page.getByText("Scheduled")).toBeVisible();
+      await axeClean(page, "schedule created");
+
+      await btn(page, "Cancel schedule").click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await axeClean(page, "schedule cancel confirmation");
+    });
+
+    test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedSeries({ id: "series-a11y", gmb_location_id: "loc-1", status: "PAUSED", paused_reason: "CONSECUTIVE_FAILURES" });
+      mock.seedOccurrence({ id: "occ-a11y-1", series_id: "series-a11y", occurrence_date: "2026-09-20", status: "PUBLISHED" });
+      mock.seedOccurrence({ id: "occ-a11y-2", series_id: "series-a11y", occurrence_date: "2026-09-21", status: "FAILED", failure_message: "Google did not confirm the post as submitted" });
+      await page.goto(LOC("loc-1", "post-series"));
+      await expect(page.getByRole("listitem")).toBeVisible();
+      await axeClean(page, "series list");
+
+      await btn(page, "Create series").click();
+      const createDialog = page.getByRole("dialog", { name: /create a recurring series/i });
+      await createDialog.getByRole("radio", { name: "Weekly on selected days" }).click();
+      await createDialog.getByRole("checkbox", { name: "Mon" }).click();
+      await axeClean(page, "series create: WEEKLY with a weekday picked");
+      await createDialog.getByRole("radio", { name: "Custom interval" }).click();
+      await axeClean(page, "series create: CUSTOM interval");
+      await createDialog.getByRole("radio", { name: "After a number of posts" }).click();
+      await axeClean(page, "series create: end-condition = number of posts");
+      await btn(page, "Cancel").click();
+
+      await page.goto(`${LOC("loc-1", "post-series")}&series=series-a11y`);
+      await expect(page.getByText(/repeated publishing failures/i)).toBeVisible();
+      await axeClean(page, "series detail: paused with a reason");
+      const occurrences = page.getByRole("region", { name: /occurrence history/i });
+      await expect(occurrences.getByText("Google did not confirm the post as submitted")).toBeVisible();
+      await axeClean(page, "series occurrence history with a failure message");
     });
   });
 }

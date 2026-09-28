@@ -154,7 +154,11 @@ export function Combobox<T>({
               const isSelected = key === value;
               const isHighlighted = i === highlight;
               return (
-                <li key={key}>
+                // A bare `<li>` carries an IMPLICIT `listitem` role, which is not a valid child of
+                // `role="listbox"` (only `option` is) — `role="presentation"` strips that mismatched
+                // semantic while keeping the element for list styling; the real ARIA role lives on the
+                // `option` button below.
+                <li key={key} role="presentation">
                   <button
                     type="button"
                     id={`${listId}-${key}`}
