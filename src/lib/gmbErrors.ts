@@ -6,8 +6,11 @@ import { getDisplayMessage } from "@/services/errorMessages";
  * `{code:"VALIDATION_ERROR", message}` shape, contract §6) are internal prose, not owner-facing copy.
  * Most follow one of two exact shapes, transcribed from the gmb-service source (backend
  * cb7f729/746f7ad, `services/gmb_reply_generation_service.py`, `services/gmb_post_publishing_service.py`,
- * `services/automation_settings_service.py`, `services/gmb_post_generation_service.py` — every
- * `raise ValidationException(...)` call site in gmb-service, confirmed by grep, none omitted):
+ * `services/automation_settings_service.py`, `services/gmb_post_generation_service.py`, and — added
+ * GMB-10H-3 — `services/gmb_post_schedule_service.py`'s STATIC (non-dynamic-content) messages only; see
+ * that STANDALONE_MESSAGES entry below for which ones and why the dynamic ones are deliberately NOT
+ * added — every `raise ValidationException(...)` call site in gmb-service, confirmed by grep, none
+ * omitted):
  *
  *   1. "<prefix> (<reason>)"  — reason is one of the tokens `_validate_basic_shape` /
  *      `validate_edited_optional_field` / `validate_structured_cta` (services/ai/{reply,post}_validation.py)
@@ -88,6 +91,19 @@ const STANDALONE_MESSAGES: Record<string, string> = {
   "auto_reply_min_rating must be <= auto_reply_max_rating": "The minimum rating can't be higher than the maximum rating.",
   "offer_details is required when post_type is OFFER": "Describe the offer so the AI has something to work with.",
   "event_details is required when post_type is EVENT": "Describe the event so the AI has something to work with.",
+  // GMB-10H-3: `gmb_post_schedule_service.py`'s STATIC validation messages only — the lead-time/horizon
+  // pair is deterministic under this deployment's own default settings
+  // (`GMB_POST_SCHEDULE_MIN_LEAD_SECONDS=300`, `GMB_POST_SCHEDULE_MAX_WINDOW_DAYS=30`), so matching the
+  // exact deployed string is safe, not a guess. The DYNAMIC ones (a DST-gap rejection embedding the
+  // typed local time, or a location/image-expiry rejection embedding a computed cutoff timestamp) are
+  // deliberately left OUT — matching them would mean parsing/reconstructing backend-computed values
+  // client-side, which this file's own docstring already rules out; they fall through to the generic
+  // 422 copy instead, exactly like any other message this table doesn't recognise.
+  "time_zone is required: no default timezone is set for this location": "Choose a timezone — this location doesn't have a default one set yet.",
+  "Only Update posts can be scheduled": "This type of post can't be scheduled.",
+  "This post's image cannot currently be published, so it cannot be scheduled with it": "This post's image can't currently be published, so it can't be scheduled with it.",
+  "The scheduled time must be at least 5 minutes in the future": "The scheduled time must be at least 5 minutes in the future.",
+  "The scheduled time is too far ahead; the maximum is 30 days": "The scheduled time is too far ahead — the maximum is 30 days.",
 };
 
 const GENERIC_VALIDATION_MESSAGE = "Some details weren't accepted. Please review and try again.";

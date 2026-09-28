@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { GoogleMediaStatusBadge, ImageStatusBadge } from "@/components/gmb/post-media-status-badge";
 import { PostEditor } from "@/components/gmb/post-editor";
+import { PostSchedule } from "@/components/gmb/post-schedule";
 import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
@@ -227,6 +228,8 @@ function PostView({ post }: { post: GmbPost }) {
       {post.workflow_status && !guards.canEdit && (
         <p className="text-xs text-muted-foreground">No actions are available for this status.</p>
       )}
+
+      <PostSchedule post={post} />
 
       <PostWorkflowActions post={post} editing={editing} onEdit={() => setEditing(true)} />
     </section>

@@ -12,6 +12,7 @@ import { LocationBadges } from "@/components/gmb/location-badges";
 import { Pagination } from "@/components/gmb/pagination";
 import { PostDetail, POST_UNAVAILABLE_MESSAGE } from "@/components/gmb/post-detail";
 import { PostGenerateForm } from "@/components/gmb/post-generate-form";
+import { ScheduleStatusBadge } from "@/components/gmb/post-schedule-status-badge";
 import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
@@ -202,6 +203,7 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
                       {postTypeLabel(p.post_type)}
                     </Badge>
                     <WorkflowStatusBadge status={p.workflow_status} />
+                    {p.schedule && <ScheduleStatusBadge status={p.schedule.status} />}
                   </span>
                 </span>
                 <span className="mt-1.5 line-clamp-2 block text-sm text-muted-foreground">{effectiveBody(p) || "No text."}</span>
