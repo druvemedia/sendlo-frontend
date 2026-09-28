@@ -12,6 +12,7 @@ import { LocationBadges } from "@/components/gmb/location-badges";
 import { Pagination } from "@/components/gmb/pagination";
 import { PostDetail, POST_UNAVAILABLE_MESSAGE } from "@/components/gmb/post-detail";
 import { PostGenerateForm } from "@/components/gmb/post-generate-form";
+import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
 import type { ActiveGmbLocationState } from "@/components/gmb/use-active-gmb-location";
@@ -189,24 +190,27 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
         const button = ctaLabel(p.edited_cta_action_type);
         return (
           <li key={p.id}>
-            <Link href={hrefForPost(p.id)} className="block px-4 py-3 hover:bg-secondary/60">
-              <span className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                  {effectiveTitle(p) || effectiveBody(p).slice(0, 60) || `${postTypeLabel(p.post_type)} post`}
+            <Link href={hrefForPost(p.id)} className="flex items-start gap-3 px-4 py-3 hover:bg-secondary/60">
+              {p.image_status && <PostThumbnail post={p} size="row" className="mt-0.5" />}
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                    {effectiveTitle(p) || effectiveBody(p).slice(0, 60) || `${postTypeLabel(p.post_type)} post`}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" className="text-[10px]">
+                      {postTypeLabel(p.post_type)}
+                    </Badge>
+                    <WorkflowStatusBadge status={p.workflow_status} />
+                  </span>
                 </span>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="text-[10px]">
-                    {postTypeLabel(p.post_type)}
-                  </Badge>
-                  <WorkflowStatusBadge status={p.workflow_status} />
+                <span className="mt-1.5 line-clamp-2 block text-sm text-muted-foreground">{effectiveBody(p) || "No text."}</span>
+                <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  {created && <span>Created {created}</span>}
+                  {button && <span>Button: {button}</span>}
+                  {google && <span>On Google: {google}</span>}
+                  {!isPublishSupported(p) && <span>Can&apos;t be published from Sendlo yet</span>}
                 </span>
-              </span>
-              <span className="mt-1.5 line-clamp-2 block text-sm text-muted-foreground">{effectiveBody(p) || "No text."}</span>
-              <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                {created && <span>Created {created}</span>}
-                {button && <span>Button: {button}</span>}
-                {google && <span>On Google: {google}</span>}
-                {!isPublishSupported(p) && <span>Can&apos;t be published from Sendlo yet</span>}
               </span>
             </Link>
           </li>

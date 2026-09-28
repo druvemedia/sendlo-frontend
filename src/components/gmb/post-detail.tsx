@@ -5,7 +5,9 @@ import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Inbox } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
+import { GoogleMediaStatusBadge, ImageStatusBadge } from "@/components/gmb/post-media-status-badge";
 import { PostEditor } from "@/components/gmb/post-editor";
+import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
 import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
@@ -147,6 +149,16 @@ function PostView({ post }: { post: GmbPost }) {
           <WorkflowStatusBadge status={status} />
         </span>
       </div>
+
+      {post.image_status && (
+        <div className="flex flex-wrap items-start gap-3">
+          <PostThumbnail post={post} size="detail" />
+          <span className="flex flex-wrap items-center gap-1.5 pt-1">
+            <ImageStatusBadge status={post.image_status} />
+            <GoogleMediaStatusBadge status={post.google_media_status} />
+          </span>
+        </div>
+      )}
 
       {!supported && (
         <p role="note" className="rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">

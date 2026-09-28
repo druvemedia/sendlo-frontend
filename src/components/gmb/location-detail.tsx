@@ -7,6 +7,7 @@ import { AutomationForm } from "@/components/gmb/automation-form";
 import { AutomationStatus } from "@/components/gmb/automation-status";
 import { ContextForm } from "@/components/gmb/context-form";
 import { LocationBadges } from "@/components/gmb/location-badges";
+import { LogoManager } from "@/components/gmb/logo-manager";
 import { LocationToggleButton } from "@/components/gmb/location-toggle-button";
 import { formatDateTime, formatRegularHours } from "@/components/gmb/format";
 import {
@@ -169,6 +170,16 @@ export function LocationDetail({
           profile.
         </p>
         <ContextForm locationId={location.id} />
+      </section>
+
+      <section aria-labelledby="gmb-logo" className="rounded-2xl border border-border bg-card p-4">
+        <h3 id="gmb-logo" className="text-[13px] font-semibold">
+          Logo
+        </h3>
+        <p className="mb-3 mt-0.5 text-[11px] text-muted-foreground">
+          Saved by Sendlo — used to watermark generated post thumbnails, separate from your Google profile.
+        </p>
+        <LogoManager locationId={location.id} />
       </section>
 
       <section aria-labelledby="gmb-review-automation" className="rounded-2xl border border-border bg-card p-4">
