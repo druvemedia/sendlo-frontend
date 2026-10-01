@@ -36,6 +36,13 @@ function serve(opts: { context?: ReturnType<typeof makeContext> | null; location
       HttpResponse.json(envelope(opts.context === undefined ? makeContext() : opts.context)),
     ),
     http.get(`${GMB_BASE}/gmb/locations/loc-1/automation`, () => HttpResponse.json(envelope(makeAutomation()))),
+    // GMB-11G: the "Services & offerings" section's merged view.
+    http.get(`${GMB_BASE}/gmb/locations/loc-1/services`, () =>
+      HttpResponse.json(envelope({
+        items: [{ name: "Espresso", description: null, source: "GOOGLE", eligible_for_auto: true, owner_service: null }],
+        eligible_for_auto_count: 1, owner_services_count: 0, owner_services_limit: 100,
+      })),
+    ),
     http.put(`${GMB_BASE}/gmb/locations/loc-1/context`, async ({ request }) =>
       HttpResponse.json(envelope(makeContext({ ...(await request.json() as object) }))),
     ),
@@ -55,6 +62,17 @@ beforeEach(() => {
 afterEach(() => server.events.removeAllListeners());
 
 describe("Location workspace — settings sections", () => {
+  it("shows Services & offerings, loaded from its own endpoint, and says they are not added to Google", async () => {
+    serve();
+    renderWithClient(<GmbWorkspace />);
+
+    const section = await screen.findByRole("region", { name: /services & offerings/i });
+    expect(within(section).getByText(/not added to your google business profile/i)).toBeInTheDocument();
+    expect(await within(section).findByText("Espresso")).toBeInTheDocument();
+    expect(within(section).getByText("From your Google Business Profile")).toBeInTheDocument();
+    expect(log).toContain("GET /locations/loc-1/services");
+  });
+
   it("selecting a location shows Business context and Review reply automation, each loaded from its own endpoint", async () => {
     serve();
     renderWithClient(<GmbWorkspace />);

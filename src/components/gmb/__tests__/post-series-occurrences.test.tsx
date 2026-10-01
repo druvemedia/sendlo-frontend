@@ -64,7 +64,7 @@ describe("PostSeriesOccurrences — GMB-11F pre-generation block", () => {
     ]);
     const message = screen.getByText(/generation blocked: no topic is available for this auto series/i);
     expect(message).toHaveTextContent(/set a manual topic/i);
-    expect(message).toHaveTextContent(/add services to this location's google business profile/i);
+    expect(message).toHaveTextContent(/add services in sendlo or sync services from your google business profile/i); // GMB-11G
     expect(message).toHaveClass("whitespace-normal"); // wraps inside the nowrap table cell on mobile
     expect(screen.queryByText(/validationexception/i)).not.toBeInTheDocument();
   });

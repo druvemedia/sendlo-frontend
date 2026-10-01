@@ -8,6 +8,7 @@ import { AutomationStatus } from "@/components/gmb/automation-status";
 import { ContextForm } from "@/components/gmb/context-form";
 import { LocationBadges } from "@/components/gmb/location-badges";
 import { LogoManager } from "@/components/gmb/logo-manager";
+import { ServicesManager } from "@/components/gmb/services-manager";
 import { LocationToggleButton } from "@/components/gmb/location-toggle-button";
 import { formatDateTime, formatRegularHours } from "@/components/gmb/format";
 import {
@@ -170,6 +171,16 @@ export function LocationDetail({
           profile.
         </p>
         <ContextForm locationId={location.id} />
+      </section>
+
+      <section aria-labelledby="gmb-services" className="rounded-2xl border border-border bg-card p-4">
+        <h3 id="gmb-services" className="text-[13px] font-semibold">
+          Services &amp; offerings
+        </h3>
+        <p className="mb-3 mt-0.5 text-[11px] text-muted-foreground">
+          Sendlo uses these to choose and write posts. They are not added to your Google Business Profile.
+        </p>
+        <ServicesManager locationId={location.id} />
       </section>
 
       <section aria-labelledby="gmb-logo" className="rounded-2xl border border-border bg-card p-4">

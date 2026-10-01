@@ -13,6 +13,7 @@ import { ErrorBanner } from "@/components/shared/error-banner";
 import { FormField } from "@/components/shared/form-field";
 import { GmbTimezoneSelect } from "@/components/gmb/timezone-select";
 import { useGmbContext } from "@/hooks/gmb/useGmbContext";
+import { useGmbServices } from "@/hooks/gmb/useGmbServices";
 import { useCreatePostSeries, useUpdatePostSeries } from "@/hooks/gmb/useGmbPostSeries";
 import { ApiError } from "@/services/error";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
@@ -65,6 +66,8 @@ export function PostSeriesFormDialog({
   onSaved: (series: GmbPostSeries) => void;
 }) {
   const context = useGmbContext(locationId, { enabled: mode === "create" && open });
+  // GMB-11G: only to warn (never block) when Automatic has nothing to rotate through yet.
+  const services = useGmbServices(locationId, { enabled: open });
   const create = useCreatePostSeries(locationId);
   const update = useUpdatePostSeries(series?.id ?? "");
   const mutation = mode === "create" ? create : update;
@@ -293,6 +296,13 @@ export function PostSeriesFormDialog({
                 )}
               />
             </FormField>
+
+            {values.topic_mode === "AUTO" && services.data?.eligible_for_auto_count === 0 && (
+              <p role="note" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+                This series is set to Automatic, but this location has no services yet. Add services or choose a manual
+                topic.
+              </p>
+            )}
 
             {values.topic_mode === "MANUAL" && (
               <FormField label="Manual topic" htmlFor="gmb-series-topic" error={errors.topic?.message}>

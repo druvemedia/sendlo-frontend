@@ -2,6 +2,11 @@ import { apiRequest, apiRequestWithMeta } from "@/services/interceptor";
 import { env } from "@/config/env";
 import type {
   GmbAccount,
+  GmbOwnerService,
+  GmbOwnerServiceInput,
+  GmbOwnerServicesCreateResult,
+  GmbOwnerServiceUpdateInput,
+  GmbServicesView,
   GmbAutomationSettings,
   GmbAutomationSettingsInput,
   GmbBusinessContext,
@@ -88,6 +93,25 @@ export const gmb = {
    */
   updateBusinessContext: (locationId: string, input: GmbBusinessContextInput) =>
     apiRequest<GmbBusinessContext>(BASE, `/gmb/locations/${locationId}/context`, { method: "PUT", body: input }),
+
+  /* ------------------------------------------------------- GMB-11G: owner service catalog */
+
+  /** The merged read-only view: Google services (read-only) + owner services (editable). */
+  getServices: (locationId: string) =>
+    apiRequest<GmbServicesView>(BASE, `/gmb/locations/${locationId}/services`),
+
+  /** One item or a pasted list (1–50 items, already split one per line). Duplicates come back in `skipped`. */
+  createOwnerServices: (locationId: string, items: GmbOwnerServiceInput[]) =>
+    apiRequest<GmbOwnerServicesCreateResult>(BASE, `/gmb/locations/${locationId}/owner-services`, {
+      method: "POST",
+      body: { items },
+    }),
+
+  updateOwnerService: (ownerServiceId: string, input: GmbOwnerServiceUpdateInput) =>
+    apiRequest<GmbOwnerService>(BASE, `/gmb/owner-services/${ownerServiceId}`, { method: "PATCH", body: input }),
+
+  deleteOwnerService: (ownerServiceId: string) =>
+    apiRequest<null>(BASE, `/gmb/owner-services/${ownerServiceId}`, { method: "DELETE" }),
 
   /* ---------------------------------------------------------------- Automation settings */
 

@@ -700,3 +700,53 @@ export interface GmbPostUpdateInput {
   cta_action_type: GmbCtaActionType | null;
   cta_url: string | null;
 }
+
+/* ------------------------------------------------------------- GMB-11G: owner service catalog */
+
+/** Where a service in the merged view comes from — computed by the backend, never stored. */
+export type GmbServiceSource = "GOOGLE" | "OWNER" | "BOTH";
+
+/** A service the owner entered in Sendlo. Sendlo data only — never written to Google. */
+export interface GmbOwnerService {
+  id: string;
+  name: string;
+  description: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One logical service in the merged, read-only view. Google entries are never editable;
+ * `owner_service` is the editable Sendlo row when one exists (`OWNER` or `BOTH`). */
+export interface GmbServiceEntry {
+  name: string;
+  description: string | null;
+  source: GmbServiceSource | string;
+  eligible_for_auto: boolean;
+  owner_service: GmbOwnerService | null;
+}
+
+export interface GmbServicesView {
+  items: GmbServiceEntry[];
+  /** How many services AUTO topic selection can choose from right now (Google + active owner, deduplicated). */
+  eligible_for_auto_count: number;
+  owner_services_count: number;
+  owner_services_limit: number;
+}
+
+export interface GmbOwnerServiceInput {
+  name: string;
+  description?: string | null;
+}
+
+export interface GmbOwnerServicesCreateResult {
+  created: GmbOwnerService[];
+  skipped: { name: string; reason: "DUPLICATE" | string }[];
+}
+
+/** Partial update: only the keys present are changed; `description: null` clears it. */
+export interface GmbOwnerServiceUpdateInput {
+  name?: string;
+  description?: string | null;
+  active?: boolean;
+}

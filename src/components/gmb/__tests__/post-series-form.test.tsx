@@ -14,10 +14,16 @@ import type { GmbPostSeries } from "@/types/gmb";
 const CREATE_URL = `${GMB_BASE}/gmb/locations/loc-1/post-series`;
 const seriesUrl = (id: string) => `${GMB_BASE}/gmb/post-series/${id}`;
 const CONTEXT_URL = `${GMB_BASE}/gmb/locations/loc-1/context`;
+const SERVICES_URL = `${GMB_BASE}/gmb/locations/loc-1/services`;
+const servicesView = (eligible: number) => ({
+  items: [], eligible_for_auto_count: eligible, owner_services_count: 0, owner_services_limit: 100,
+});
 
 beforeEach(() => {
   setAuthenticated();
   server.use(http.get(CONTEXT_URL, () => HttpResponse.json(envelope(makeContext({ time_zone: null })))));
+  // GMB-11G: the dialog reads the services count only to warn about an empty Automatic pool.
+  server.use(http.get(SERVICES_URL, () => HttpResponse.json(envelope(servicesView(1)))));
 });
 afterEach(() => server.events.removeAllListeners());
 
@@ -209,5 +215,29 @@ describe("PostSeriesFormDialog — edit", () => {
     expect(await screen.findByText(/series changed/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^save changes$/i })).toBeDisabled();
     expect(putSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PostSeriesFormDialog — GMB-11G Automatic with no services", () => {
+  it("warns (without blocking) when Automatic has no services to rotate through", async () => {
+    server.use(http.get(SERVICES_URL, () => HttpResponse.json(envelope(servicesView(0)))));
+    renderCreate();
+    const note = await screen.findByText(/this series is set to automatic, but this location has no services yet/i);
+    expect(note).toHaveAttribute("role", "note");
+    expect(screen.getByRole("button", { name: /create series/i })).toBeEnabled(); // never blocks saving
+  });
+
+  it("hides the warning for a Manual topic", async () => {
+    server.use(http.get(SERVICES_URL, () => HttpResponse.json(envelope(servicesView(0)))));
+    renderCreate();
+    await screen.findByText(/no services yet/i);
+    fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "MANUAL" } });
+    expect(screen.queryByText(/no services yet/i)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing when services exist, or when the count could not be loaded", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByLabelText("Topic")).toBeInTheDocument());
+    expect(screen.queryByText(/no services yet/i)).not.toBeInTheDocument();
   });
 });
