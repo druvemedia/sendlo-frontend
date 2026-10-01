@@ -10,7 +10,7 @@ import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-s
 import { OccurrenceStatusBadge } from "@/components/gmb/post-series-status-badge";
 import { useSeriesOccurrences, useSkipOccurrence, GMB_SERIES_OCCURRENCES_PAGE_SIZE } from "@/hooks/gmb/useGmbPostSeries";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
-import { canSkipOccurrence } from "@/lib/gmbPostSeries";
+import { canSkipOccurrence, occurrenceFailureText } from "@/lib/gmbPostSeries";
 import type { GmbPostSeriesOccurrence } from "@/types/gmb";
 
 /**
@@ -62,38 +62,44 @@ export function PostSeriesOccurrences({ seriesId, hrefForPost }: { seriesId: str
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map((occ) => (
-                <TableRow key={occ.id}>
-                  <TableCell className="whitespace-nowrap">{occ.occurrence_date}</TableCell>
-                  <TableCell>
-                    <OccurrenceStatusBadge status={occ.status} />
-                    {occ.failure_message && <p className="mt-1 text-xs text-destructive">{occ.failure_message}</p>}
-                  </TableCell>
-                  <TableCell>
-                    {occ.post_id ? (
-                      <Link href={hrefForPost(occ.post_id)} className="text-xs underline underline-offset-2">
-                        View post
-                      </Link>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">Not yet generated</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {canSkipOccurrence(occ.status) && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={skippingId === occ.id}
-                        onClick={() => onSkip(occ)}
-                      >
-                        {skippingId === occ.id ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
-                        {skippingId === occ.id ? "Skipping…" : "Skip"}
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+              {items.map((occ) => {
+                const failureText = occurrenceFailureText(occ);
+                return (
+                  <TableRow key={occ.id}>
+                    <TableCell className="whitespace-nowrap">{occ.occurrence_date}</TableCell>
+                    <TableCell>
+                      <OccurrenceStatusBadge status={occ.status} />
+                      {failureText && (
+                        // wraps (the cell itself is nowrap) so a longer explanation never forces a scroll on mobile
+                        <p className="mt-1 min-w-48 max-w-xs whitespace-normal text-xs text-destructive">{failureText}</p>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {occ.post_id ? (
+                        <Link href={hrefForPost(occ.post_id)} className="text-xs underline underline-offset-2">
+                          View post
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Not yet generated</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {canSkipOccurrence(occ.status) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={skippingId === occ.id}
+                          onClick={() => onSkip(occ)}
+                        >
+                          {skippingId === occ.id ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
+                          {skippingId === occ.id ? "Skipping…" : "Skip"}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>

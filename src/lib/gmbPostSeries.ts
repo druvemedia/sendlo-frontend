@@ -2,9 +2,11 @@ import { z } from "zod";
 import { CTA_ACTION_TYPES, POST_CTA_TEXT_MAX, ctaRequiresUrl, validateCtaUrl, type CtaChoice } from "@/lib/gmbPost";
 import type {
   GmbCtaActionType,
+  GmbPostGenerationBlockReason,
   GmbPostSeries,
   GmbPostSeriesCreateInput,
   GmbPostSeriesFrequencyUnit,
+  GmbPostSeriesOccurrence,
   GmbPostSeriesOccurrenceStatus,
   GmbPostSeriesPausedReason,
   GmbPostSeriesStatus,
@@ -388,6 +390,22 @@ const OCCURRENCE_STATUS_LABELS: Record<GmbPostSeriesOccurrenceStatus, string> = 
 export function occurrenceStatusLabel(status: GmbPostSeriesOccurrenceStatus | string | null | undefined): string {
   if (!status) return "Unknown";
   return (OCCURRENCE_STATUS_LABELS as Record<string, string>)[status] ?? status;
+}
+
+/** GMB-11F: plain-language, actionable text for each known pre-generation block code. */
+const GENERATION_BLOCK_MESSAGES: Record<GmbPostGenerationBlockReason, string> = {
+  NO_TOPIC_AVAILABLE:
+    "Generation blocked: no topic is available for this Auto series. Edit the series to set a manual topic, or add services to this location's Google Business Profile.",
+};
+
+/** The explanation to show under an occurrence's status: the message for a known pre-generation block code,
+ * otherwise the backend's own `failure_message` verbatim (unknown codes and every AI/content failure). */
+export function occurrenceFailureText(
+  occurrence: Pick<GmbPostSeriesOccurrence, "failure_message" | "generation_block_reason">,
+): string | null {
+  const code = occurrence.generation_block_reason;
+  if (code && code in GENERATION_BLOCK_MESSAGES) return GENERATION_BLOCK_MESSAGES[code as GmbPostGenerationBlockReason];
+  return occurrence.failure_message || null;
 }
 
 /** A short, human recurrence summary from the real fields only — e.g. "Every day at 09:00",

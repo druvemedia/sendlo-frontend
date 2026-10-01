@@ -17,6 +17,7 @@ import {
   seriesStatusLabel,
   seriesToFormValues,
   type SeriesFormValues,
+  occurrenceFailureText,
 } from "@/lib/gmbPostSeries";
 import { makeSeries } from "@/test/gmb-test-utils";
 import type { GmbPostSeriesOccurrenceStatus, GmbPostSeriesPausedReason, GmbPostSeriesStatus } from "@/types/gmb";
@@ -325,5 +326,24 @@ describe("recurrenceSummary / endConditionSummary — presentation only, never p
     expect(endConditionSummary({ end_date: "2026-12-01", max_occurrences: null })).toBe("Ends 2026-12-01");
     expect(endConditionSummary({ end_date: null, max_occurrences: 10 })).toBe("Ends after 10 posts");
     expect(endConditionSummary({ end_date: null, max_occurrences: 1 })).toBe("Ends after 1 post");
+  });
+});
+
+describe("occurrenceFailureText (GMB-11F)", () => {
+  it("maps NO_TOPIC_AVAILABLE to plain, actionable guidance", () => {
+    const text = occurrenceFailureText({ generation_block_reason: "NO_TOPIC_AVAILABLE", failure_message: "x (ValidationException)" });
+    expect(text).toMatch(/^Generation blocked: no topic is available for this Auto series\./);
+    expect(text).not.toMatch(/ValidationException/);
+  });
+
+  it("falls back to failure_message for unknown codes and for no code", () => {
+    expect(occurrenceFailureText({ generation_block_reason: "FUTURE_CODE", failure_message: "Backend text" })).toBe("Backend text");
+    expect(occurrenceFailureText({ generation_block_reason: null, failure_message: "Backend text" })).toBe("Backend text");
+    expect(occurrenceFailureText({ failure_message: "Backend text" })).toBe("Backend text");
+  });
+
+  it("returns null when there is nothing to explain", () => {
+    expect(occurrenceFailureText({ generation_block_reason: null, failure_message: null })).toBeNull();
+    expect(occurrenceFailureText({ failure_message: "" })).toBeNull();
   });
 });

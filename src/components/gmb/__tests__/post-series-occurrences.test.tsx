@@ -52,6 +52,49 @@ describe("PostSeriesOccurrences — rendering", () => {
   });
 });
 
+describe("PostSeriesOccurrences — GMB-11F pre-generation block", () => {
+  it("renders an actionable explanation for NO_TOPIC_AVAILABLE, never the raw exception name", async () => {
+    await open([
+      makeOccurrence({
+        status: "PENDING_GENERATION",
+        failure_reason: "GENERATION_RETRY",
+        failure_message: "Draft generation failed (ValidationException)", // an older backend's text
+        generation_block_reason: "NO_TOPIC_AVAILABLE",
+      }),
+    ]);
+    const message = screen.getByText(/generation blocked: no topic is available for this auto series/i);
+    expect(message).toHaveTextContent(/set a manual topic/i);
+    expect(message).toHaveTextContent(/add services to this location's google business profile/i);
+    expect(message).toHaveClass("whitespace-normal"); // wraps inside the nowrap table cell on mobile
+    expect(screen.queryByText(/validationexception/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps an AI/provider failure's own message", async () => {
+    await open([
+      makeOccurrence({
+        status: "GENERATION_FAILED",
+        failure_reason: "GENERATION_FAILED",
+        failure_message: "Draft generation failed (ExternalServiceException)",
+        generation_block_reason: null,
+      }),
+    ]);
+    expect(screen.getByText("Draft generation failed (ExternalServiceException)")).toBeInTheDocument();
+  });
+
+  it("falls back to failure_message for an unknown future code", async () => {
+    await open([makeOccurrence({ generation_block_reason: "SOMETHING_NEW", failure_message: "Backend explanation" })]);
+    expect(screen.getByText("Backend explanation")).toBeInTheDocument();
+  });
+
+  it("renders without crashing when the field is absent (older backend) or null", async () => {
+    const legacy = makeOccurrence({ failure_message: null });
+    delete (legacy as Partial<GmbPostSeriesOccurrence>).generation_block_reason;
+    await open([legacy, makeOccurrence({ id: "occ-2", generation_block_reason: null })]);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.queryByText(/generation blocked/i)).not.toBeInTheDocument();
+  });
+});
+
 describe("PostSeriesOccurrences — post_id click-through, never a per-row fetch", () => {
   it("a row with post_id links to the existing post detail route", async () => {
     await open([makeOccurrence({ post_id: "post-42" })]);

@@ -639,6 +639,9 @@ export interface GmbPostSeries {
   completed_at: string | null;
 }
 
+/** GMB-11F: known pre-generation block codes (the backend may add more — always fall back to `failure_message`). */
+export type GmbPostGenerationBlockReason = "NO_TOPIC_AVAILABLE";
+
 export interface GmbPostSeriesOccurrence {
   id: string;
   series_id: string;
@@ -657,6 +660,9 @@ export interface GmbPostSeriesOccurrence {
   schedule_id: string | null;
   failure_reason: string | null;
   failure_message: string | null;
+  /** GMB-11F: stable code when the latest generation try was refused BEFORE any AI call (no post exists),
+   * e.g. `NO_TOPIC_AVAILABLE`. `null` for AI/content failures; optional because older backends omit it. */
+  generation_block_reason?: GmbPostGenerationBlockReason | string | null;
   created_at: string;
   updated_at: string;
   /** Backend-computed, same meaning as `GmbPostSchedule.utc_offset`. */
