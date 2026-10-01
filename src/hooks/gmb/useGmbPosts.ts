@@ -12,6 +12,22 @@ import type { GmbPagedResult, GmbPost, GmbPostGenerateInput, GmbPostUpdateInput 
 export const GMB_POSTS_PAGE_SIZE = 20;
 
 /**
+ * GMB-12C: with remote image generation the thumbnail is produced AFTER `generate` returns — the post comes
+ * back with `image_status: "PENDING"`. A cached post/page holding a PENDING image is therefore re-read on this
+ * interval until it settles (SUCCEEDED / FAILED / SKIPPED); polling stops by itself once nothing is PENDING,
+ * and never runs for a hidden tab (TanStack's default).
+ */
+export const GMB_POST_IMAGE_POLL_MS = 5_000;
+
+export function postImagePollInterval(post: Pick<GmbPost, "image_status"> | undefined): number | false {
+  return post?.image_status === "PENDING" ? GMB_POST_IMAGE_POLL_MS : false;
+}
+
+export function pageImagePollInterval(page: GmbPagedResult<GmbPost> | undefined): number | false {
+  return page?.items.some((p) => p.image_status === "PENDING") ? GMB_POST_IMAGE_POLL_MS : false;
+}
+
+/**
  * One page of a location's posts. Every row already carries its full workflow state, so nothing here (or
  * in the UI) ever fetches a post per row. No automatic retry; the previous page stays visible while the
  * next one loads.
@@ -33,6 +49,7 @@ export function useGmbPosts(
     // Keep the previous PAGE visible while the next loads — but only within the same location. Another
     // location's rows must never stand in for this one's while it loads.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === locationId ? previous : undefined),
+    refetchInterval: (query) => pageImagePollInterval(query.state.data),
   });
 }
 
@@ -47,6 +64,9 @@ export function useGmbPost(postId: string | undefined) {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     retry: false,
+    // An open editor is safe: it copies the post into its form once (`defaultValues`), so a re-read while
+    // the image settles never touches unsaved edits.
+    refetchInterval: (query) => postImagePollInterval(query.state.data),
   });
 }
 

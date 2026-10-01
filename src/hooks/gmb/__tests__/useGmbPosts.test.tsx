@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "../../../../test/msw/server";
 import { GMB_BASE, envelope, errorEnvelope, makeAppDefaultsQueryClient, makePost, setAuthenticated } from "@/test/gmb-test-utils";
 import {
+  GMB_POST_IMAGE_POLL_MS,
+  pageImagePollInterval,
+  postImagePollInterval,
   useApproveGmbPost,
   useGenerateGmbPost,
   useGmbPost,
@@ -553,5 +556,49 @@ describe("usePublishGmbPost", () => {
     });
     await new Promise((r) => setTimeout(r, 100));
     expect(publishes).toBe(1);
+  });
+});
+
+describe("GMB-12C — a PENDING image is re-read until it settles", () => {
+  it("polls only while an image is PENDING", () => {
+    expect(postImagePollInterval(makePost({ image_status: "PENDING" }))).toBe(GMB_POST_IMAGE_POLL_MS);
+    for (const s of [null, "SUCCEEDED", "FAILED", "SKIPPED", "EXPIRED"] as const) {
+      expect(postImagePollInterval(makePost({ image_status: s }))).toBe(false);
+    }
+    expect(postImagePollInterval(undefined)).toBe(false);
+    const meta = { page: 1, page_size: 20, total: 2 };
+    expect(pageImagePollInterval({ items: [makePost(), makePost({ id: "p2", image_status: "PENDING" })], meta })).toBe(
+      GMB_POST_IMAGE_POLL_MS,
+    );
+    expect(pageImagePollInterval({ items: [makePost({ image_status: "SUCCEEDED" })], meta })).toBe(false);
+    expect(pageImagePollInterval(undefined)).toBe(false);
+  });
+
+  it("the post detail re-reads a PENDING image and stops once it settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let gets = 0;
+      server.use(
+        http.get(P(), () => {
+          gets += 1;
+          return HttpResponse.json(envelope(makePost({ image_status: gets === 1 ? "PENDING" : "SUCCEEDED" })));
+        }),
+      );
+      const { result } = renderHook(() => useGmbPost("post-1"), { wrapper: wrap(makeAppDefaultsQueryClient()) });
+      await waitFor(() => expect(result.current.data?.image_status).toBe("PENDING"));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(GMB_POST_IMAGE_POLL_MS);
+      });
+      await waitFor(() => expect(result.current.data?.image_status).toBe("SUCCEEDED"));
+      expect(gets).toBe(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(GMB_POST_IMAGE_POLL_MS * 3);
+      });
+      expect(gets).toBe(2); // settled: no further reads
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
