@@ -126,6 +126,28 @@ const STANDALONE_MESSAGES: Record<string, string> = {
 
 const GENERIC_VALIDATION_MESSAGE = "Some details weren't accepted. Please review and try again.";
 
+/** GMB-12G-1/12G-4: owner-facing copy for a manual topic the AI judged unrelated to the business. Encourages a
+ * related topic without implying only listed services are allowed (educational, seasonal and advice topics
+ * connected to the business are fine) or that the judgement is infallible. */
+export const TOPIC_UNRELATED_MESSAGE =
+  "This topic doesn't appear to relate to this business. Try a topic connected to your services, customers, seasonal advice, or business expertise.";
+
+/** Owner-facing copy per structured GMB block code (`errors[].block_reason`). Only codes listed here get
+ * dedicated copy; any other code falls through to the existing message handling. */
+const BLOCK_REASON_MESSAGES: Record<string, string> = {
+  TOPIC_UNRELATED: TOPIC_UNRELATED_MESSAGE,
+};
+
+/** The structured pre-generation block code on a GMB 422 (`errors[].block_reason`, GMB-11F/12G-1), or
+ * `null`. The ONE place that reads it — never match on message text when this exists. */
+export function gmbBlockReason(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  for (const detail of error.errors) {
+    if (typeof detail?.block_reason === "string" && detail.block_reason) return detail.block_reason;
+  }
+  return null;
+}
+
 /** Maps a service-level `ValidationException` message to owner-facing copy — see this file's own
  * header comment. Exported for direct table-driven testing; `gmbErrorMessage` is the only real caller. */
 export function mapGmbServiceValidationMessage(raw: string): string {
@@ -168,6 +190,8 @@ export function gmbErrorMessage(error: unknown): string {
     case 409:
       return error.message || "This can't be done right now — the request conflicts with the current state.";
     case 422: {
+      const block = gmbBlockReason(error);
+      if (block && block in BLOCK_REASON_MESSAGES) return BLOCK_REASON_MESSAGES[block];
       const detail = error.errors[0];
       if (!detail) return GENERIC_VALIDATION_MESSAGE;
       // FastAPI-level (has `field`, contract §6): already field-specific, readable Pydantic prose —

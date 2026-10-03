@@ -375,6 +375,12 @@ export const gmb = {
     return apiRequest<GmbBusinessContext>(BASE, `/gmb/locations/${locationId}/logo`, { method: "POST", body: formData });
   },
 
+  /** GMB-12G-4: the logo as posts will use it (the processed cutout, else the original), as raw `image/png`
+   * bytes through the authenticated owner-only route — the logo stays in a private bucket and NO URL exists
+   * for it, so render it via `URL.createObjectURL` (see `useGmbLogoPreview`). 404 when there is no logo. */
+  getLocationLogo: (locationId: string) =>
+    apiRequest<Blob>(BASE, `/gmb/locations/${locationId}/logo`, { responseType: "blob" }),
+
   /** No body, ever. Idempotent. Returns the context (`has_logo: false`), or `null` if the location has no
    * context row at all yet — that null is a valid response, not an error. */
   deleteLocationLogo: (locationId: string) =>

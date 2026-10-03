@@ -5,6 +5,9 @@ export interface ApiErrorDetail {
   type?: string;
   limit?: number; // present on the usage-limit-exceeded 403 shape — see ApiError.isUsageLimitError
   current?: number;
+  /** GMB-11F/12G-1: a stable pre-generation block code on a GMB 422 (e.g. `"TOPIC_UNRELATED"`). Read it
+   * only through `gmbBlockReason` (`src/lib/gmbErrors.ts`); never render it. */
+  block_reason?: string;
 }
 
 export interface ApiResponseMetadata {

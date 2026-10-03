@@ -1,13 +1,15 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Building2, Loader2, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, ImageOff, Info, Loader2, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/reviews/confirm-dialog";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { useGmbContext } from "@/hooks/gmb/useGmbContext";
-import { useDeleteLogo, useUploadLogo } from "@/hooks/gmb/useGmbLogo";
+import { useDeleteLogo, useGmbLogoPreview, useUploadLogo } from "@/hooks/gmb/useGmbLogo";
+import { logoStatusCopy } from "@/lib/gmbLogo";
+import type { GmbBusinessContext } from "@/types/gmb";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
@@ -25,10 +27,10 @@ function validateFile(file: File): string | null {
 }
 
 /**
- * GMB-10D.2: the owner logo. Backend truth this component never contradicts: there is no logo URL
- * anywhere in the contract (`has_logo` is the only visible state; the raw logo sits in a private bucket,
- * used server-side only to watermark generated thumbnails) — so this NEVER renders a "current logo"
- * image, only a generic configured/not-configured indicator. Reads/writes go through `useGmbContext`/
+ * GMB-10D.2 / GMB-12G-4: the owner logo. There is still no logo URL anywhere in the contract (the logo sits
+ * in a private bucket): the preview is fetched as a blob through the authenticated owner-only route
+ * (`useGmbLogoPreview`) and shown via an object URL, alongside the plain-language processing status
+ * (`logoStatusCopy`). A preview failure stays local to this card. Reads/writes go through `useGmbContext`/
  * `useGmbLogo` only; no direct `fetch` here.
  */
 export function LogoManager({ locationId }: { locationId: string }) {
@@ -37,10 +39,49 @@ export function LogoManager({ locationId }: { locationId: string }) {
   if (query.isPending) return <GmbLoading rows={1} label="Loading logo status" />;
   if (query.isError) return <GmbErrorState error={query.error} onRetry={() => query.refetch()} />;
 
-  return <LogoManagerInner locationId={locationId} hasLogo={query.data?.has_logo ?? false} />;
+  return <LogoManagerInner locationId={locationId} context={query.data ?? null} />;
 }
 
-function LogoManagerInner({ locationId, hasLogo }: { locationId: string; hasLogo: boolean }) {
+const STATUS_ICON = { ok: CheckCircle2, info: Info, warning: AlertTriangle } as const;
+// A neutral checkerboard behind the preview, so white/light and transparent logos stay visible.
+const CHECKERBOARD = {
+  backgroundColor: "#cbd5e1",
+  backgroundImage: "repeating-conic-gradient(#94a3b8 0% 25%, transparent 0% 50%)",
+  backgroundSize: "12px 12px",
+} as const;
+
+function LogoPreview({ locationId, context }: { locationId: string; context: GmbBusinessContext }) {
+  const preview = useGmbLogoPreview(locationId, context.updated_at, true);
+  const [broken, setBroken] = useState<string | null>(null);
+  const alt = `${context.business_name?.trim() || "Business"} logo`;
+  const failed = preview.isError || (preview.objectUrl !== null && broken === preview.objectUrl);
+  return (
+    <span
+      className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border"
+      style={CHECKERBOARD}
+    >
+      {failed ? (
+        <span role="status" aria-label="Logo preview unavailable" className="flex flex-col items-center text-[10px] text-muted-foreground">
+          <ImageOff className="size-4" aria-hidden="true" />
+          No preview
+        </span>
+      ) : preview.objectUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a private blob: object URL, not an optimisable asset
+        <img
+          src={preview.objectUrl}
+          alt={alt}
+          className="max-h-full max-w-full object-contain p-1"
+          onError={() => setBroken(preview.objectUrl)}
+        />
+      ) : (
+        <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading logo preview" />
+      )}
+    </span>
+  );
+}
+
+function LogoManagerInner({ locationId, context }: { locationId: string; context: GmbBusinessContext | null }) {
+  const hasLogo = context?.has_logo ?? false;
   const upload = useUploadLogo(locationId);
   const remove = useDeleteLogo(locationId);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -82,19 +123,24 @@ function LogoManagerInner({ locationId, hasLogo }: { locationId: string; hasLogo
       />
 
       <div className="flex flex-wrap items-center gap-3">
-        <span
-          className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-muted-foreground"
-          aria-hidden="true"
-        >
-          <Building2 className="size-5" />
-        </span>
+        {hasLogo && context ? (
+          <LogoPreview locationId={locationId} context={context} />
+        ) : (
+          <span
+            className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-muted-foreground"
+            aria-hidden="true"
+          >
+            <Building2 className="size-5" />
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{hasLogo ? "Logo configured" : "No logo set"}</p>
           <p className="text-xs text-muted-foreground">
             {hasLogo
-              ? "Used to watermark generated post thumbnails. Sendlo doesn't display your logo image directly."
+              ? "Added to your generated post images."
               : "Add a logo to watermark generated post thumbnails."}
           </p>
+          {hasLogo && <LogoStatus status={context?.logo_processing_status} />}
         </div>
       </div>
 
@@ -141,5 +187,17 @@ function LogoManagerInner({ locationId, hasLogo }: { locationId: string; hasLogo
         }}
       />
     </div>
+  );
+}
+
+function LogoStatus({ status }: { status: string | null | undefined }) {
+  const copy = logoStatusCopy(status);
+  const Icon = STATUS_ICON[copy.tone];
+  const colour = copy.tone === "warning" ? "text-warning" : copy.tone === "ok" ? "text-success" : "text-muted-foreground";
+  return (
+    <p className={`mt-1 flex items-start gap-1.5 text-xs ${colour}`} data-testid="logo-status">
+      <Icon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+      <span>{copy.text}</span>
+    </p>
   );
 }

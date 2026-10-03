@@ -69,6 +69,21 @@ describe("PostSeriesOccurrences — GMB-11F pre-generation block", () => {
     expect(screen.queryByText(/validationexception/i)).not.toBeInTheDocument();
   });
 
+  it("GMB-12G-4: renders plain language for TOPIC_UNRELATED, never the enum or the generic failure text", async () => {
+    await open([
+      makeOccurrence({
+        status: "GENERATION_FAILED",
+        failure_reason: "GENERATION_FAILED",
+        failure_message: "Draft generation failed (GenerationBlockedError)",
+        generation_block_reason: "TOPIC_UNRELATED",
+      }),
+    ]);
+    const message = screen.getByText(/this series' topic doesn't appear to relate to this business/i);
+    expect(message).toHaveTextContent(/edit the series/i);
+    expect(screen.queryByText(/TOPIC_UNRELATED/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/GenerationBlockedError/)).not.toBeInTheDocument();
+  });
+
   it("keeps an AI/provider failure's own message", async () => {
     await open([
       makeOccurrence({

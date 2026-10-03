@@ -171,6 +171,30 @@ describe("PostSeriesFormDialog — create", () => {
   });
 });
 
+describe("PostSeriesFormDialog — GMB-12G-4 manual topic relevance", () => {
+  it("creating a series with a topic already judged unrelated shows the dedicated copy, never the raw code", async () => {
+    server.use(
+      http.post(CREATE_URL, () =>
+        HttpResponse.json(
+          errorEnvelope("This topic doesn't appear to be related to your business, so no post was generated. Choose a topic your customers would expect from your business, or add the service in Sendlo first", [
+            { code: "VALIDATION_ERROR", message: "This topic doesn't appear to be related to your business, so no post was generated. Choose a topic your customers would expect from your business, or add the service in Sendlo first", block_reason: "TOPIC_UNRELATED" },
+          ]),
+          { status: 422 },
+        ),
+      ),
+    );
+    renderCreate();
+    fireEvent.change(screen.getByLabelText(/^time$/i), { target: { value: "10:00" } });
+    await pickTimezone();
+    fireEvent.change(screen.getByLabelText(/start date/i), { target: { value: "2026-10-01" } });
+    await userEvent.click(screen.getByRole("button", { name: /^create series$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/doesn't appear to relate to this business/i);
+    expect(document.body.textContent).not.toContain("TOPIC_UNRELATED");
+  });
+});
+
 describe("PostSeriesFormDialog — edit", () => {
   it("populates from the current server-returned series", () => {
     const series = makeSeries({ frequency_unit: "WEEK", interval: 1, weekdays: ["MON", "FRI"], local_time: "08:30" });

@@ -396,6 +396,9 @@ export function occurrenceStatusLabel(status: GmbPostSeriesOccurrenceStatus | st
 const GENERATION_BLOCK_MESSAGES: Record<GmbPostGenerationBlockReason, string> = {
   NO_TOPIC_AVAILABLE:
     "Generation blocked: no topic is available for this Auto series. Add services in Sendlo or sync services from your Google Business Profile, or edit the series to set a manual topic.",
+  // GMB-12G-1/12G-4: a MANUAL series topic the AI judged unrelated to the business (no retry: it's deterministic).
+  TOPIC_UNRELATED:
+    "Generation blocked: this series' topic doesn't appear to relate to this business. Edit the series to use a topic connected to your services, customers, seasonal advice, or business expertise.",
 };
 
 /** The explanation to show under an occurrence's status: the message for a known pre-generation block code,

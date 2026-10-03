@@ -160,3 +160,46 @@ describe("PostGenerateForm", () => {
     expect(seen.calls).toBe(0);
   });
 });
+
+describe("PostGenerateForm — GMB-12G-4 manual topic relevance", () => {
+  const unrelated = () =>
+    server.use(
+      http.post(URL_, () =>
+        HttpResponse.json(
+          errorEnvelope("This topic doesn't appear to be related to your business, so no post was generated. Choose a topic your customers would expect from your business, or add the service in Sendlo first", [
+            { code: "VALIDATION_ERROR", message: "This topic doesn't appear to be related to your business, so no post was generated. Choose a topic your customers would expect from your business, or add the service in Sendlo first", block_reason: "TOPIC_UNRELATED" },
+          ]),
+          { status: 422 },
+        ),
+      ),
+    );
+
+  it("TOPIC_UNRELATED shows the dedicated, encouraging copy — never the raw code — and keeps the input", async () => {
+    unrelated();
+    render();
+    await userEvent.type(screen.getByLabelText(/^topic/i), "How to learn Python");
+    await userEvent.click(submit());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This topic doesn't appear to relate to this business. Try a topic connected to your services, customers, seasonal advice, or business expertise.",
+    );
+    expect(document.body.textContent).not.toContain("TOPIC_UNRELATED");
+    expect(screen.getByLabelText(/^topic/i)).toHaveValue("How to learn Python");
+    expect(onGenerated).not.toHaveBeenCalled();
+  });
+
+  it("a 422 without a block reason keeps its existing generic copy", async () => {
+    server.use(
+      http.post(URL_, () =>
+        HttpResponse.json(errorEnvelope("Validation failed", [{ code: "VALIDATION_ERROR", message: "something internal" }]), {
+          status: 422,
+        }),
+      ),
+    );
+    render();
+    await userEvent.click(submit());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Some details weren't accepted. Please review and try again.");
+    expect(alert).not.toHaveTextContent(/relate to this business/i);
+  });
+});

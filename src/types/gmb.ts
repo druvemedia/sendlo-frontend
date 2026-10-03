@@ -122,7 +122,15 @@ export interface GmbBusinessContext {
    * watermark generated post thumbnails). Never invent a `logo_url`/`logo_object_key` field — the
    * backend deliberately excludes both from every response. */
   has_logo: boolean;
+  /** GMB-12G-4 (additive, read-only): what Sendlo's local processing did with the logo (`null` when there is
+   * no logo, or for a logo uploaded before processing existed — it is prepared on its first post image).
+   * Show it only through `logoStatusCopy` (`src/lib/gmbLogo.ts`); never render the raw value. The logo image
+   * itself is only ever fetched through `gmb.getLocationLogo` (authenticated, private) — never a URL. */
+  logo_processing_status?: GmbLogoProcessingStatus | null;
 }
+
+/** GMB-12G-2/12G-4: the result of the logo's local processing. */
+export type GmbLogoProcessingStatus = "TRANSPARENT_ORIGINAL" | "BACKGROUND_REMOVED" | "BACKGROUND_KEPT" | "FAILED";
 
 /**
  * `PUT /gmb/locations/{id}/context` is the ONE partial-merge write in this API (contract §5):
@@ -640,7 +648,7 @@ export interface GmbPostSeries {
 }
 
 /** GMB-11F: known pre-generation block codes (the backend may add more — always fall back to `failure_message`). */
-export type GmbPostGenerationBlockReason = "NO_TOPIC_AVAILABLE";
+export type GmbPostGenerationBlockReason = "NO_TOPIC_AVAILABLE" | "TOPIC_UNRELATED";
 
 export interface GmbPostSeriesOccurrence {
   id: string;

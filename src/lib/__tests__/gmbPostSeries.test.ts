@@ -1,3 +1,4 @@
+import { logoStatusCopy } from "@/lib/gmbLogo";
 import { describe, expect, it } from "vitest";
 import {
   buildCreateInput,
@@ -345,5 +346,40 @@ describe("occurrenceFailureText (GMB-11F)", () => {
   it("returns null when there is nothing to explain", () => {
     expect(occurrenceFailureText({ generation_block_reason: null, failure_message: null })).toBeNull();
     expect(occurrenceFailureText({ failure_message: "" })).toBeNull();
+  });
+});
+
+describe("occurrenceFailureText — GMB-12G-4 TOPIC_UNRELATED", () => {
+  it("translates the structured reason to plain language, never the enum", () => {
+    const text = occurrenceFailureText({ generation_block_reason: "TOPIC_UNRELATED", failure_message: "Draft generation failed (GenerationBlockedError)" });
+    expect(text).toMatch(/doesn't appear to relate to this business/);
+    expect(text).not.toContain("TOPIC_UNRELATED");
+    expect(text).not.toMatch(/GenerationBlockedError/);
+  });
+
+  it("NO_TOPIC_AVAILABLE keeps its existing copy and other failures keep the backend message", () => {
+    expect(occurrenceFailureText({ generation_block_reason: "NO_TOPIC_AVAILABLE", failure_message: "x" })).toMatch(
+      /no topic is available for this Auto series/,
+    );
+    expect(occurrenceFailureText({ generation_block_reason: null, failure_message: "Draft generation failed (ProviderError)" })).toBe(
+      "Draft generation failed (ProviderError)",
+    );
+  });
+});
+
+describe("logoStatusCopy — GMB-12G-4", () => {
+  it.each([
+    ["TRANSPARENT_ORIGINAL", "Transparent logo ready for posts.", "ok"],
+    ["BACKGROUND_REMOVED", "Background removed automatically.", "ok"],
+    ["BACKGROUND_KEPT", "Background kept — upload a transparent PNG for best results.", "info"],
+    ["FAILED", "Logo processing needs attention. Posts can still be generated without the logo.", "warning"],
+  ] as const)("%s", (status, text, tone) => {
+    expect(logoStatusCopy(status)).toEqual({ text, tone });
+  });
+
+  it("an unknown or missing status never leaks the raw value", () => {
+    for (const s of [null, undefined, "SOMETHING_NEW"]) {
+      expect(logoStatusCopy(s).text).not.toMatch(/[A-Z]{4,}_[A-Z]/);
+    }
   });
 });

@@ -47,7 +47,7 @@ export function envelope<T>(data: T, message = "ok") {
  * Callers pass whichever `errors` shape the case under test needs. */
 export function errorEnvelope(
   message: string,
-  errors: Array<{ code?: string; field?: string; message: string; type?: string }> = [],
+  errors: Array<{ code?: string; field?: string; message: string; type?: string; block_reason?: string }> = [],
 ) {
   return { success: false, message, data: null, errors, metadata: null };
 }

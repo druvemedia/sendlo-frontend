@@ -139,6 +139,9 @@ export const qk = {
   gmbLocations: (accountId: string) => ["gmb", "accounts", accountId, "locations"] as const,
   gmbLocation: (locationId: string) => ["gmb", "locations", locationId] as const,
   gmbContext: (locationId: string) => ["gmb", "locations", locationId, "context"] as const,
+  /** GMB-12G-4: keyed by the context's `updated_at`, so an upload/replace (which returns a fresh context) is
+   * a new key — the preview can never show the previous logo after a successful replace. */
+  gmbLogoPreview: (locationId: string, version: string) => ["gmb", "locations", locationId, "logo", version] as const,
   /** GMB-11G: the merged Google + owner services view for one location. */
   gmbServices: (locationId: string) => ["gmb", "locations", locationId, "services"] as const,
   gmbAutomation: (locationId: string) => ["gmb", "locations", locationId, "automation"] as const,

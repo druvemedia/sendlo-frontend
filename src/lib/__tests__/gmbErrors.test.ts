@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { isGmbNotFound, gmbErrorMessage, gmbRequestId, mapGmbServiceValidationMessage } from "@/lib/gmbErrors";
+import {
+  TOPIC_UNRELATED_MESSAGE,
+  gmbBlockReason,
+  gmbErrorMessage,
+  gmbRequestId,
+  isGmbNotFound,
+  mapGmbServiceValidationMessage,
+} from "@/lib/gmbErrors";
 import { ApiError } from "@/services/error";
 
 function e(status: number, opts: { code?: string; message?: string; field?: string; requestId?: string } = {}) {
@@ -212,5 +219,47 @@ describe("red-on-old-code proof (GMB-HARDEN-2B)", () => {
     const err = e(422, { code: "VALIDATION_ERROR", message: "Invalid reply text (too_short)" });
     expect(gmbErrorMessage(err)).toBe("Write at least 5 characters.");
     expect(gmbErrorMessage(err)).not.toContain("too_short");
+  });
+});
+
+describe("GMB-12G-4: structured block reasons (errors[].block_reason)", () => {
+  const backendMsg =
+    "This topic doesn't appear to be related to your business, so no post was generated. Choose a topic your customers would expect from your business, or add the service in Sendlo first";
+  const unrelated = new ApiError(422, backendMsg, [
+    { code: "VALIDATION_ERROR", message: backendMsg, block_reason: "TOPIC_UNRELATED" },
+  ], "req-1");
+
+  it("reads the block reason from the real top-level `errors[]` envelope shape", () => {
+    expect(gmbBlockReason(unrelated)).toBe("TOPIC_UNRELATED");
+  });
+
+  it("TOPIC_UNRELATED gets the dedicated copy, never the raw code or the backend prose", () => {
+    const text = gmbErrorMessage(unrelated);
+    expect(text).toBe(TOPIC_UNRELATED_MESSAGE);
+    expect(text).not.toContain("TOPIC_UNRELATED");
+    expect(text).toMatch(/services, customers, seasonal advice, or business expertise/);
+  });
+
+  it("is structured-only: the same text WITHOUT a block_reason is not treated as a topic error", () => {
+    const plain = new ApiError(422, backendMsg, [{ code: "VALIDATION_ERROR", message: backendMsg }], null);
+    expect(gmbBlockReason(plain)).toBeNull();
+    expect(gmbErrorMessage(plain)).not.toBe(TOPIC_UNRELATED_MESSAGE);
+  });
+
+  it("an unknown or other block reason (e.g. NO_TOPIC_AVAILABLE) keeps the existing message handling", () => {
+    const msg = "topic is required when topic_mode is MANUAL";
+    const other = new ApiError(422, msg, [{ code: "VALIDATION_ERROR", message: msg, block_reason: "NO_TOPIC_AVAILABLE" }], null);
+    expect(gmbErrorMessage(other)).toBe("Enter a topic, or switch to automatic topics.");
+  });
+
+  it.each([400, 401, 404, 409, 429, 502])("a %s is never read as a block reason", (status) => {
+    const e = new ApiError(status, "x", [{ code: "X", message: "x", block_reason: "TOPIC_UNRELATED" }], null);
+    expect(gmbBlockReason(e)).toBeNull();
+    expect(gmbErrorMessage(e)).not.toBe(TOPIC_UNRELATED_MESSAGE);
+  });
+
+  it("non-ApiError values have no block reason", () => {
+    expect(gmbBlockReason(new Error("boom"))).toBeNull();
+    expect(gmbBlockReason(null)).toBeNull();
   });
 });
