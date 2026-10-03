@@ -8,6 +8,9 @@ export interface ApiErrorDetail {
   /** GMB-11F/12G-1: a stable pre-generation block code on a GMB 422 (e.g. `"TOPIC_UNRELATED"`). Read it
    * only through `gmbBlockReason` (`src/lib/gmbErrors.ts`); never render it. */
   block_reason?: string;
+  /** GMB-12H-1: a stable code on a live-post action error (e.g. `"NOT_PUBLISHED"`). Read it only through
+   * `gmbLiveActionReason` (`src/lib/gmbErrors.ts`); never render it. */
+  reason?: string;
 }
 
 export interface ApiResponseMetadata {

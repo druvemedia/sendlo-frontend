@@ -386,7 +386,9 @@ export type GmbPostWorkflowStatus =
   | "APPROVED"
   | "PUBLISHED"
   | "PUBLISH_FAILED"
-  | "PUBLISH_UNKNOWN";
+  | "PUBLISH_UNKNOWN"
+  /** GMB-12H-1: the owner removed the live post from Google. Edit-only (a new version → a new Google post). */
+  | "UNPUBLISHED";
 
 /** Exactly six values. The deprecated GET_OFFER is deliberately absent (it 422s). */
 export type GmbCtaActionType = "BOOK" | "ORDER" | "SHOP" | "LEARN_MORE" | "SIGN_UP" | "CALL";
@@ -445,6 +447,16 @@ export interface GmbPost {
   /** GMB-10G (additive, read-only): the recurring-series slot this post was generated for, or `null` for
    * an ordinary (non-recurring) post. */
   series: GmbPostSeriesRef | null;
+
+  /** GMB-12H-1 (additive, read-only): last confirmed in-place update of the live Google post, and when it
+   * was removed from Google. Optional so an older backend (which never sends them) still type-checks. */
+  google_updated_at?: string | null;
+  google_deleted_at?: string | null;
+  /** GMB-12H-1 (additive, computed by the backend): whether "Update on Google" / "Unpublish from Google"
+   * are available right now. The ONLY source of that decision — never derive it from `workflow_status`
+   * (the backend also checks the post type and that its Google link has not expired). Absent = false. */
+  can_update_on_google?: boolean;
+  can_unpublish_from_google?: boolean;
 }
 
 /* ------------------------------------------------------------ GMB-10D/10E: thumbnail + media status */

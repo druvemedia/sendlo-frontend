@@ -33,12 +33,18 @@ const FROZEN_TITLES: Record<string, string | undefined> = {
   PUBLISHED: "Published content",
   PUBLISH_FAILED: "Approved content (publish failed)",
   PUBLISH_UNKNOWN: "Approved content (publish not confirmed)",
+  UNPUBLISHED: "Last published content (removed from Google)",
 };
 
 const EDIT_RESETS_APPROVAL =
   "Saving an edit returns this post to “Edited” — you'll need to approve it again before it can be published.";
 const EDIT_STARTS_NEW_VERSION =
   "Saving an edit starts a new version of this post. It doesn't change the post that's already on Google — publishing the new version later would create another post.";
+// GMB-12H-1
+export const PUBLISHED_EDIT_WARNING =
+  "Editing this post in Sendlo does not change the post that's already on Google. Use “Update on Google” to change the live post.";
+const GOOGLE_UPDATE_NOTICE =
+  "Your changes will replace the text and button of the post that's live on Google now (the image stays the same). Saving approves this version.";
 
 function Block({
   title,
@@ -132,7 +138,7 @@ export function PostDetail({
 }
 
 function PostView({ post }: { post: GmbPost }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | "edit" | "google-update">(false);
   const { buildHref } = useGmbParams();
   const status = post.workflow_status;
   const guards = postGuards(post);
@@ -140,6 +146,8 @@ function PostView({ post }: { post: GmbPost }) {
   const googleLine = googlePostLine(post);
   const approvedAt = formatDateTime(post.approved_at);
   const publishedAt = formatDateTime(post.published_at);
+  const googleUpdatedAt = formatDateTime(post.google_updated_at ?? null);
+  const googleDeletedAt = formatDateTime(post.google_deleted_at ?? null);
 
   return (
     <section aria-labelledby={`gmb-post-${post.id}`} className="space-y-3 rounded-2xl border border-border bg-card p-4">
@@ -196,6 +204,20 @@ function PostView({ post }: { post: GmbPost }) {
       {status === "PUBLISHED" && (
         <p role="status" className="text-sm font-medium">
           Published to Google{publishedAt ? <span className="font-normal text-muted-foreground"> · {publishedAt}</span> : null}
+          {googleUpdatedAt ? <span className="font-normal text-muted-foreground"> · last updated on Google {googleUpdatedAt}</span> : null}
+        </p>
+      )}
+      {status === "PUBLISHED" && (
+        <p className="rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs">
+          {PUBLISHED_EDIT_WARNING}
+        </p>
+      )}
+      {status === "UNPUBLISHED" && (
+        <p role="status" className="text-sm font-medium">
+          Removed from Google{googleDeletedAt ? <span className="font-normal text-muted-foreground"> · {googleDeletedAt}</span> : null}
+          <span className="block text-xs font-normal text-muted-foreground">
+            Editing creates a new version; publishing it creates a new Google post.
+          </span>
         </p>
       )}
 
@@ -229,7 +251,15 @@ function PostView({ post }: { post: GmbPost }) {
         </Block>
       )}
 
-      {editing ? (
+      {editing === "google-update" ? (
+        <PostEditor
+          post={post}
+          mode="google-update"
+          notice={GOOGLE_UPDATE_NOTICE}
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+        />
+      ) : editing ? (
         <PostEditor
           post={post}
           notice={status === "PUBLISHED" ? EDIT_STARTS_NEW_VERSION : status && status !== "GENERATED" && status !== "EDITED" ? EDIT_RESETS_APPROVAL : undefined}
@@ -246,7 +276,12 @@ function PostView({ post }: { post: GmbPost }) {
 
       <PostSchedule post={post} />
 
-      <PostWorkflowActions post={post} editing={editing} onEdit={() => setEditing(true)} />
+      <PostWorkflowActions
+        post={post}
+        editing={editing !== false}
+        onEdit={() => setEditing("edit")}
+        onUpdateOnGoogle={() => setEditing("google-update")}
+      />
     </section>
   );
 }

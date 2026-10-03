@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCheck, CheckCircle2, CircleHelp, Pencil, Sparkles, User, type LucideIcon } from "lucide-react";
+import { AlertTriangle, CheckCheck, CheckCircle2, CircleHelp, CircleSlash, Pencil, Sparkles, User, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +22,7 @@ const PRESENTATION: Record<string, Presentation> = {
   PUBLISH_FAILED: { label: "Publish failed", icon: AlertTriangle, className: "border-destructive/40 text-destructive" },
   CONFLICT: { label: "Conflicts with Google", icon: AlertTriangle, className: "border-warning text-foreground" },
   PUBLISH_UNKNOWN: { label: "Publish outcome unknown", icon: AlertTriangle, className: "border-warning text-foreground" },
+  UNPUBLISHED: { label: "Removed from Google", icon: CircleSlash, className: "text-muted-foreground" },
 };
 
 const UNKNOWN: Presentation = { label: "Status unknown", icon: CircleHelp, className: "text-muted-foreground" };

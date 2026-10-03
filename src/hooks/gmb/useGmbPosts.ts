@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { GmbActionBlockedError } from "@/lib/gmbReply";
-import { postBlockedError, postGuards, type PostGuards } from "@/lib/gmbPost";
+import { liveGoogleGuards, postBlockedError, postGuards, type PostGuards } from "@/lib/gmbPost";
 import { qk } from "@/lib/queryKeys";
 import { ApiError } from "@/services/error";
 import { useAuthStore } from "@/store/authStore";
@@ -178,6 +178,47 @@ export function usePublishGmbPost(postId: string) {
     mutationFn: async () => {
       assertAllowed(qc, postId, (g) => g.canPublish, "publish");
       return gmb.publishPost(postId);
+    },
+    retry: false,
+    onSuccess: (post) => patchPost(qc, post),
+    onError: async (error) => {
+      if (error instanceof GmbActionBlockedError) return;
+      if (error instanceof ApiError && error.status === 429) return;
+      await resyncPost(qc, postId);
+    },
+  });
+}
+
+/**
+ * GMB-12H-1: "Update on Google" — the complete new content, approved and applied IN PLACE to the live Google
+ * post (never a new one). Allowed only while the cached post says `can_update_on_google`. A failure never
+ * changes the post server-side, but the cache may have been stale (e.g. the link expired, or it was already
+ * removed), so any failure that reached the server re-reads the post once — except a 429. Never retried.
+ */
+export function useUpdateGmbPostOnGoogle(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: GmbPostUpdateInput) => {
+      if (!liveGoogleGuards(cachedPost(qc, postId)).canUpdateOnGoogle) throw postBlockedError("googleUpdate");
+      return gmb.updatePostOnGoogle(postId, input);
+    },
+    retry: false,
+    onSuccess: (post) => patchPost(qc, post),
+    onError: async (error) => {
+      if (error instanceof GmbActionBlockedError) return;
+      if (error instanceof ApiError && (error.status === 429 || error.status === 422)) return;
+      await resyncPost(qc, postId);
+    },
+  });
+}
+
+/** GMB-12H-1: "Unpublish from Google". Takes no variables. Same re-read rule as above; never retried. */
+export function useUnpublishGmbPostFromGoogle(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      if (!liveGoogleGuards(cachedPost(qc, postId)).canUnpublishFromGoogle) throw postBlockedError("unpublish");
+      return gmb.unpublishPostFromGoogle(postId);
     },
     retry: false,
     onSuccess: (post) => patchPost(qc, post),

@@ -212,6 +212,41 @@ export function gmbErrorMessage(error: unknown): string {
   }
 }
 
+/** GMB-12H-1: the stable `errors[].reason` of a live-post action error (`google-update` / unpublish). */
+export function gmbLiveActionReason(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  for (const detail of error.errors) {
+    if (typeof detail?.reason === "string" && detail.reason) return detail.reason;
+  }
+  return null;
+}
+
+/** Owner-facing copy per live-post action reason. A reason not listed falls back to `gmbErrorMessage`. */
+export const LIVE_ACTION_REASON_MESSAGES: Record<string, string> = {
+  NOT_PUBLISHED: "Only a post that is currently published on Google can be changed there. Reload it to see its current state.",
+  GOOGLE_LINK_UNAVAILABLE:
+    "Sendlo can no longer reach this post on Google (the link is kept for 30 days after publishing). Manage it directly on Google Business Profile.",
+  UNSUPPORTED_POST_TYPE: "Only Update posts can be changed on Google.",
+  LOCATION_UNAVAILABLE: "This post's location is no longer available.",
+  ACCOUNT_DISCONNECTED: "Your Google account is disconnected. Reconnect it, then try again.",
+  GOOGLE_POST_NOT_FOUND:
+    "This post no longer exists on Google. Use “Unpublish from Google” to record that it's gone.",
+  GOOGLE_AUTH_FAILED: "Google rejected your account's authorization. Reconnect your Google account and try again.",
+  GOOGLE_PERMISSION_DENIED: "Google didn't allow this change to the post.",
+  GOOGLE_RATE_LIMITED: "Google is limiting requests right now. Please try again in a few minutes.",
+  GOOGLE_REJECTED: "Google rejected this change. Check the post text and button, then try again.",
+  GOOGLE_RESPONSE_MISMATCH: "Google didn't confirm the change. Nothing was changed in Sendlo — it's safe to try again.",
+  GOOGLE_UNAVAILABLE: "Google couldn't be reached or didn't confirm the change. Nothing was changed in Sendlo — it's safe to try again.",
+};
+
+export function gmbLiveActionMessage(error: unknown): string {
+  const reason = gmbLiveActionReason(error);
+  if (reason && Object.prototype.hasOwnProperty.call(LIVE_ACTION_REASON_MESSAGES, reason)) {
+    return LIVE_ACTION_REASON_MESSAGES[reason];
+  }
+  return gmbErrorMessage(error);
+}
+
 /** True when this error should be shown as a "not found" state rather than a banner. Per contract
  * §3, this also covers "belongs to another user" — never build a separate permission-denied
  * branch keyed off a GMB error. */

@@ -35,7 +35,31 @@ const BY_STATUS: Record<GmbPostWorkflowStatus, Partial<PostGuards>> = {
   PUBLISHED: { canEdit: true },
   PUBLISH_FAILED: { canEdit: true, canPublish: true, publishLabel: "Retry Publish" },
   PUBLISH_UNKNOWN: { canEdit: true },
+  UNPUBLISHED: { canEdit: true },
 };
+
+/**
+ * GMB-12H-1: the live-Google-post actions. Unlike `postGuards`, these come straight from the backend's own
+ * computed flags (it also checks the post type and whether the post's Google link has expired) — never from
+ * `workflow_status`. A backend that does not send them permits nothing.
+ */
+export function liveGoogleGuards(post: Pick<GmbPost, "can_update_on_google" | "can_unpublish_from_google"> | null | undefined) {
+  return {
+    canUpdateOnGoogle: post?.can_update_on_google === true,
+    canUnpublishFromGoogle: post?.can_unpublish_from_google === true,
+  };
+}
+
+/** The editor's starting values for "Update on Google": what is live now (the approved snapshot). */
+export function postToLiveEditorValues(post: GmbPost): PostEditorValues {
+  return {
+    title: post.approved_title ?? "",
+    body: post.approved_body ?? "",
+    cta_text: post.approved_cta_text ?? "",
+    cta_action_type: post.approved_cta_action_type ?? "NONE",
+    cta_url: post.approved_cta_url ?? "",
+  };
+}
 
 /** Only UPDATE posts have a publish path (they map to Google's STANDARD topic type). */
 export function isPublishSupported(post: Pick<GmbPost, "post_type">): boolean {
@@ -56,6 +80,8 @@ export const POST_BLOCKED_MESSAGES = {
   approve: "This post can't be approved in its current state.",
   publish: "This post can't be published in its current state.",
   publishUnsupported: "Publishing OFFER and EVENT posts isn't supported yet.",
+  googleUpdate: "This post can't be updated on Google right now. Reload it and try again.",
+  unpublish: "This post can't be removed from Google right now. Reload it and try again.",
 } as const;
 
 export function postBlockedError(kind: keyof typeof POST_BLOCKED_MESSAGES): GmbActionBlockedError {
@@ -254,6 +280,7 @@ export function effectiveBody(post: GmbPost): string {
 export function googlePostLine(post: GmbPost): string | null {
   if (post.workflow_status === "PUBLISHED") return "Published on Google";
   if (post.workflow_status === "PUBLISH_UNKNOWN") return "Google outcome not confirmed";
+  if (post.workflow_status === "UNPUBLISHED") return "Removed from Google";
   if (post.published_at) return "An earlier version was published on Google";
   return null;
 }

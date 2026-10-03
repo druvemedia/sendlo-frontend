@@ -278,6 +278,33 @@ export const gmb = {
    */
   publishPost: (postId: string) => apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/publish`, { method: "POST" }),
 
+  /**
+   * GMB-12H-1: approve AND apply new content IN PLACE to a PUBLISHED post's existing Google post (never a new
+   * Google post). Same complete five-key payload rule as `updatePost`. Local content only changes once
+   * Google confirms.
+   */
+  updatePostOnGoogle: (postId: string, input: GmbPostUpdateInput) => {
+    const complete =
+      input != null &&
+      POST_UPDATE_KEYS.every((k) => input[k] !== undefined) &&
+      typeof input.body === "string";
+    if (!complete) {
+      return Promise.reject(new Error("A Google update must state title, body, cta_text, cta_action_type and cta_url."));
+    }
+    const body: GmbPostUpdateInput = {
+      title: input.title,
+      body: input.body,
+      cta_text: input.cta_text,
+      cta_action_type: input.cta_action_type,
+      cta_url: input.cta_url,
+    };
+    return apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/google-update`, { method: "POST", body });
+  },
+
+  /** GMB-12H-1: delete the post's exact Google post and mark it UNPUBLISHED. No body. Idempotent. */
+  unpublishPostFromGoogle: (postId: string) =>
+    apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/google`, { method: "DELETE" }),
+
   /* --------------------------------------------------------- GMB-10F: one-time post scheduling */
 
   /** Schedule an APPROVED Update post for a future local time. Never implies approval — the post must

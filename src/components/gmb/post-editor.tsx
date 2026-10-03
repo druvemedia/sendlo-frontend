@@ -9,8 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { FormField } from "@/components/shared/form-field";
 import { StructuredCtaEditor } from "@/components/gmb/structured-cta-editor";
-import { useUpdateGmbPost } from "@/hooks/gmb/useGmbPosts";
-import { gmbErrorMessage } from "@/lib/gmbErrors";
+import { useUpdateGmbPost, useUpdateGmbPostOnGoogle } from "@/hooks/gmb/useGmbPosts";
+import { gmbLiveActionMessage, gmbErrorMessage } from "@/lib/gmbErrors";
 import { applyGmbFieldErrors } from "@/lib/gmbFormErrors";
 import {
   POST_CTA_TEXT_MAX,
@@ -18,6 +18,7 @@ import {
   buildPostUpdate,
   postEditorSchema,
   postToEditorValues,
+  postToLiveEditorValues,
   type PostEditorValues,
 } from "@/lib/gmbPost";
 import type { GmbPost } from "@/types/gmb";
@@ -33,23 +34,32 @@ const FIELDS = ["title", "body", "cta_text", "cta_action_type", "cta_url"] as co
  * It starts from the owner's edits (`edited_*`), else the generated originals — never the frozen
  * `approved_*` snapshot. Saving unchanged content is allowed (it is how a PUBLISH_UNKNOWN / PUBLISHED post
  * begins a new version), but always as an explicit click. Typed text survives any failed save.
+ *
+ * GMB-12H-1 `mode="google-update"`: the same complete form, but it starts from what is live on Google (the
+ * approved snapshot) and submits to `POST /gmb/posts/{id}/google-update` — approving that content and
+ * changing the existing Google post in place. Nothing changes in Sendlo unless Google confirms.
  */
 export function PostEditor({
   post,
   notice,
+  mode = "edit",
   onDone,
   onCancel,
 }: {
   post: GmbPost;
   notice?: string;
+  mode?: "edit" | "google-update";
   onDone: () => void;
   onCancel: () => void;
 }) {
-  const save = useUpdateGmbPost(post.id);
+  const live = mode === "google-update";
+  const edit = useUpdateGmbPost(post.id);
+  const googleUpdate = useUpdateGmbPostOnGoogle(post.id);
+  const save = live ? googleUpdate : edit;
   const [bannerError, setBannerError] = useState<unknown>(null);
   const methods = useForm<PostEditorValues>({
     resolver: zodResolver(postEditorSchema),
-    defaultValues: postToEditorValues(post),
+    defaultValues: live ? postToLiveEditorValues(post) : postToEditorValues(post),
   });
   const {
     register,
@@ -76,7 +86,9 @@ export function PostEditor({
     <FormProvider {...methods}>
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
-        {bannerError != null && <ErrorBanner message={gmbErrorMessage(bannerError)} />}
+        {bannerError != null && (
+          <ErrorBanner message={live ? gmbLiveActionMessage(bannerError) : gmbErrorMessage(bannerError)} />
+        )}
 
         <FormField label="Title" htmlFor={id("title")} error={errors.title?.message} hint={`Optional. Up to ${POST_TITLE_MAX} characters.`}>
           <Input id={id("title")} autoComplete="off" {...register("title")} />
@@ -104,7 +116,7 @@ export function PostEditor({
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" size="sm" disabled={save.isPending}>
-            {save.isPending ? "Saving…" : "Save edit"}
+            {live ? (save.isPending ? "Updating on Google…" : "Update on Google") : save.isPending ? "Saving…" : "Save edit"}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={save.isPending} onClick={onCancel}>
             Cancel
