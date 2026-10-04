@@ -145,6 +145,8 @@ export const qk = {
   /** GMB-11G: the merged Google + owner services view for one location. */
   gmbServices: (locationId: string) => ["gmb", "locations", locationId, "services"] as const,
   gmbAutomation: (locationId: string) => ["gmb", "locations", locationId, "automation"] as const,
+  // GMB-12H-2: recurring-series post auto-approval (separate from reply automation above).
+  gmbPostAutomation: (locationId: string) => ["gmb", "locations", locationId, "post-automation"] as const,
   // Reviews. The list key is a prefix-extension of the location, so `gmbReviewsAll` invalidates every
   // cached page of one location's list. A review's detail and its reply draft live under two SEPARATE
   // roots ("reviews" / "review-replies"): the list never embeds reply state, and a reply mutation must

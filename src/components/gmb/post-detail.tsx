@@ -11,10 +11,11 @@ import { PostSchedule } from "@/components/gmb/post-schedule";
 import { PostThumbnail } from "@/components/gmb/post-thumbnail";
 import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
-import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
+import { AutoApprovedBadge, WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
 import { useGmbPost } from "@/hooks/gmb/useGmbPosts";
 import { isGmbNotFound } from "@/lib/gmbErrors";
+import { holdReasonMessage } from "@/lib/gmbPostAutomation";
 import {
   ctaLabel,
   effectiveBody,
@@ -146,6 +147,7 @@ function PostView({ post }: { post: GmbPost }) {
   const googleLine = googlePostLine(post);
   const approvedAt = formatDateTime(post.approved_at);
   const publishedAt = formatDateTime(post.published_at);
+  const holdMessage = holdReasonMessage(post.automation_hold_reason);
   const googleUpdatedAt = formatDateTime(post.google_updated_at ?? null);
   const googleDeletedAt = formatDateTime(post.google_deleted_at ?? null);
 
@@ -158,6 +160,7 @@ function PostView({ post }: { post: GmbPost }) {
         <span className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline">{postTypeLabel(post.post_type)}</Badge>
           <WorkflowStatusBadge status={status} />
+          <AutoApprovedBadge approvedBy={post.approved_by} />
         </span>
       </div>
 
@@ -192,6 +195,14 @@ function PostView({ post }: { post: GmbPost }) {
       )}
 
       {googleLine && <p className="text-xs text-muted-foreground">On Google: {googleLine}</p>}
+
+      {holdMessage && (status === "GENERATED" || status === "EDITED") && (
+        // GMB-12H-2: why the system did not approve (or withdrew) this series draft. Only while it is still
+        // a draft — once the owner approves it, the reason no longer applies.
+        <Block title="Held for your review">
+          <p>{holdMessage}</p>
+        </Block>
+      )}
 
       {status === "GENERATED" && <p role="status" className="text-xs text-muted-foreground">AI draft — edit it if you like, then approve.</p>}
       {status === "EDITED" && <p role="status" className="text-xs text-muted-foreground">Edited by you — approve it to freeze this version.</p>}

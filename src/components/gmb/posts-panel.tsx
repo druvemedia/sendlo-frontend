@@ -14,7 +14,7 @@ import { PostDetail, POST_UNAVAILABLE_MESSAGE } from "@/components/gmb/post-deta
 import { PostGenerateForm } from "@/components/gmb/post-generate-form";
 import { ScheduleStatusBadge } from "@/components/gmb/post-schedule-status-badge";
 import { PostThumbnail } from "@/components/gmb/post-thumbnail";
-import { WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
+import { AutoApprovedBadge, WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
 import type { ActiveGmbLocationState } from "@/components/gmb/use-active-gmb-location";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
@@ -203,6 +203,12 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
                       {postTypeLabel(p.post_type)}
                     </Badge>
                     <WorkflowStatusBadge status={p.workflow_status} />
+                    <AutoApprovedBadge approvedBy={p.approved_by} />
+                    {p.automation_hold_reason && (p.workflow_status === "GENERATED" || p.workflow_status === "EDITED") && (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Held for your review
+                      </Badge>
+                    )}
                     {p.schedule && <ScheduleStatusBadge status={p.schedule.status} />}
                   </span>
                 </span>

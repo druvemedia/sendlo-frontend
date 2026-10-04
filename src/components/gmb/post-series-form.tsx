@@ -15,6 +15,8 @@ import { GmbTimezoneSelect } from "@/components/gmb/timezone-select";
 import { useGmbContext } from "@/hooks/gmb/useGmbContext";
 import { useGmbServices } from "@/hooks/gmb/useGmbServices";
 import { useCreatePostSeries, useUpdatePostSeries } from "@/hooks/gmb/useGmbPostSeries";
+import { usePostAutomation } from "@/hooks/gmb/useGmbPostAutomation";
+import { isPostConsentActive, isSeriesConsentConflict, postAutomationErrorMessage } from "@/lib/gmbPostAutomation";
 import { ApiError } from "@/services/error";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
 import { applyGmbFieldErrors } from "@/lib/gmbFormErrors";
@@ -71,7 +73,13 @@ export function PostSeriesFormDialog({
   const create = useCreatePostSeries(locationId);
   const update = useUpdatePostSeries(series?.id ?? "");
   const mutation = mode === "create" ? create : update;
-  const conflict = mode === "edit" && update.isError && update.error instanceof ApiError && update.error.status === 409;
+  // GMB-12H-2: whether AUTO may be OFFERED comes from the backend's post automation state only; the
+  // backend still refuses AUTO (409) without consent, and that refusal is shown as such below.
+  const postAutomation = usePostAutomation(locationId, { enabled: open });
+  const consentActive = isPostConsentActive(postAutomation.data);
+  const consentConflict = isSeriesConsentConflict(mutation.error);
+  const conflict =
+    mode === "edit" && update.isError && update.error instanceof ApiError && update.error.status === 409 && !consentConflict;
 
   const {
     register,
@@ -127,7 +135,9 @@ export function PostSeriesFormDialog({
         <DialogHeader>
           <DialogTitle>{mode === "create" ? "Create a recurring series" : "Edit recurring series"}</DialogTitle>
           <DialogDescription>
-            Sendlo drafts a new post on this schedule — you approve every one before it publishes.
+            {values.approval_mode === "AUTO"
+              ? "Sendlo drafts a new post on this schedule — posts that pass the automatic checks are approved for you; anything else waits for your approval."
+              : "Sendlo drafts a new post on this schedule — you approve every one before it publishes."}
           </DialogDescription>
         </DialogHeader>
 
@@ -135,7 +145,9 @@ export function PostSeriesFormDialog({
           {conflict ? (
             <ErrorBanner message="This series changed since you opened this dialog. Close this dialog and check its current state before trying again." />
           ) : (
-            mutation.isError && <ErrorBanner message={gmbErrorMessage(mutation.error)} />
+            mutation.isError && (
+              <ErrorBanner message={consentConflict ? postAutomationErrorMessage(mutation.error) : gmbErrorMessage(mutation.error)} />
+            )
           )}
 
           <fieldset className="space-y-3 rounded-xl border border-border p-3" disabled={mutation.isPending}>
@@ -348,6 +360,47 @@ export function PostSeriesFormDialog({
               <FormField label="Button link" htmlFor="gmb-series-cta-url" error={errors.cta_url?.message}>
                 <Input id="gmb-series-cta-url" inputMode="url" placeholder="https://" autoComplete="off" {...register("cta_url")} />
               </FormField>
+            )}
+          </fieldset>
+
+          <fieldset className="space-y-2 rounded-xl border border-border p-3" disabled={mutation.isPending}>
+            <legend className="px-1 text-xs font-semibold">Approval</legend>
+            <Controller
+              control={control}
+              name="approval_mode"
+              render={({ field }) => {
+                // Turning AUTO ON needs active consent (per the backend); turning it OFF is always allowed.
+                const canChoose = field.value === "AUTO" || consentActive;
+                return (
+                  <label className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      id="gmb-series-approval-auto"
+                      checked={field.value === "AUTO"}
+                      disabled={!canChoose || mutation.isPending}
+                      onCheckedChange={(checked) => field.onChange(checked === true ? "AUTO" : "MANUAL")}
+                    />
+                    <span>Approve posts in this series automatically</span>
+                  </label>
+                );
+              }}
+            />
+            {values.approval_mode === "AUTO" ? (
+              <p role="note" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+                Automatic approval will allow future recurring posts in this series to publish without your manual approval,
+                at their scheduled times, when they pass the automatic checks. Anything else waits for your review.
+              </p>
+            ) : mode === "edit" && series?.approval_mode === "AUTO" ? (
+              <p role="note" className="text-xs text-muted-foreground">
+                Saving returns this series&apos; automatically approved posts that haven&apos;t been published yet to your review.
+              </p>
+            ) : (
+              !consentActive && (
+                <p role="note" className="text-xs text-muted-foreground">
+                  {postAutomation.isPending
+                    ? "Checking whether automatic approval is available…"
+                    : "Automatic approval isn't available for this location. Give consent in the location's settings first."}
+                </p>
+              )
             )}
           </fieldset>
 

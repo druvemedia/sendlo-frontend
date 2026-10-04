@@ -14,6 +14,9 @@ import type {
   GmbConnectRequest,
   GmbConnectResponse,
   GrantAutomationConsentInput,
+  GmbPostAutomation,
+  GmbPostAutomationMode,
+  GrantPostAutomationConsentInput,
   GmbLocation,
   GmbPagedResult,
   GmbPost,
@@ -155,6 +158,35 @@ export const gmb = {
   /** No body, ever — revokes whatever consent is currently active. 404s if none is. */
   revokeAutomationConsent: (locationId: string) =>
     apiRequest<GmbAutomationSettings>(BASE, `/gmb/locations/${locationId}/automation/consent/revoke`, {
+      method: "POST",
+    }),
+
+  /* ------------------------------------- GMB-12H-2: recurring-series post auto-approval */
+
+  /** Mode, effective mode, feature availability and consent. The backend is the only authority on
+   * whether automation applies (`effective_post_mode`); nothing here is derived client-side. */
+  getPostAutomation: (locationId: string) =>
+    apiRequest<GmbPostAutomation>(BASE, `/gmb/locations/${locationId}/automation/posts`),
+
+  /** `AUTO_SERIES` is refused (409) without an active consent or with location automation off.
+   * `APPROVAL_REQUIRED` also returns pending auto-approved posts to the owner server-side. */
+  setPostAutomationMode: (locationId: string, postMode: GmbPostAutomationMode) =>
+    apiRequest<GmbPostAutomation>(BASE, `/gmb/locations/${locationId}/automation/posts`, {
+      method: "PUT",
+      body: { post_mode: postMode },
+    }),
+
+  /** `consentTextVersion` must be the response's own `current_post_consent_text_version` — never a
+   * frontend literal (a stale version is a 422). */
+  grantPostAutomationConsent: (locationId: string, consentTextVersion: string) =>
+    apiRequest<GmbPostAutomation>(BASE, `/gmb/locations/${locationId}/automation/posts/consent`, {
+      method: "POST",
+      body: { consent_text_version: consentTextVersion } satisfies GrantPostAutomationConsentInput,
+    }),
+
+  /** No body. Cancels pending auto-approved schedules server-side; 404 when nothing is active. */
+  revokePostAutomationConsent: (locationId: string) =>
+    apiRequest<GmbPostAutomation>(BASE, `/gmb/locations/${locationId}/automation/posts/consent/revoke`, {
       method: "POST",
     }),
 

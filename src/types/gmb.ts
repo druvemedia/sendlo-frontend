@@ -239,6 +239,49 @@ export interface GrantAutomationConsentInput {
   consent_text_version: string;
 }
 
+/* ------------------------------------------- GMB-12H-2: recurring-series post auto-approval */
+
+/** The location's requested post mode. Entirely separate from the reply automation above. */
+export type GmbPostAutomationMode = "APPROVAL_REQUIRED" | "AUTO_SERIES";
+
+/** A post-automation consent row exactly as returned — safe metadata only. */
+export interface GmbPostAutomationConsent {
+  granted_at: string;
+  granted_by_user_id: string;
+  consent_text_version: string;
+  revoked_at: string | null;
+  revoked_by_user_id: string | null;
+}
+
+/**
+ * `GET/PUT /gmb/locations/{id}/automation/posts` and the post consent grant/revoke responses.
+ * `effective_post_mode` is the ONLY signal that automation actually applies right now — never infer it
+ * from `post_mode`, the consent, or anything else client-side. `feature_enabled` is the deployment's
+ * availability as reported by the backend.
+ */
+export interface GmbPostAutomation {
+  gmb_location_id: string;
+  post_mode: GmbPostAutomationMode;
+  effective_post_mode: GmbPostAutomationMode;
+  feature_enabled: boolean;
+  automation_status: GmbAutomationStatus;
+  /** The unrevoked consent (or the one just revoked, in a revoke response), or `null`. */
+  post_automation_consent: GmbPostAutomationConsent | null;
+  /** The version a grant must acknowledge — always the live backend value. */
+  current_post_consent_text_version: string;
+}
+
+/** `POST /gmb/locations/{id}/automation/posts/consent` request body. */
+export interface GrantPostAutomationConsentInput {
+  consent_text_version: string;
+}
+
+/** Per-series opt-in. `AUTO` is accepted by the backend only with an active post consent. */
+export type GmbPostSeriesApprovalMode = "MANUAL" | "AUTO";
+
+/** Who approved a post's current `approved_*` snapshot. */
+export type GmbPostApprovedBy = "OWNER" | "AUTOMATION_RULE";
+
 /* ------------------------------------------------------------------------- Reviews (§6) */
 
 export interface GmbPageMeta {
@@ -457,6 +500,12 @@ export interface GmbPost {
    * (the backend also checks the post type and that its Google link has not expired). Absent = false. */
   can_update_on_google?: boolean;
   can_unpublish_from_google?: boolean;
+
+  /** GMB-12H-2 (additive, read-only): who approved the current snapshot (`null` for older approvals),
+   * and the classified reason the system did not approve, or withdrew, a series draft. Optional so an
+   * older backend still type-checks. Map codes through `holdReasonMessage`; never render them raw. */
+  approved_by?: GmbPostApprovedBy | null;
+  automation_hold_reason?: string | null;
 }
 
 /* ------------------------------------------------------------ GMB-10D/10E: thumbnail + media status */
@@ -612,6 +661,8 @@ export interface GmbPostSeriesCreateInput {
   /** 1–366. */
   max_occurrences?: number | null;
   template?: GmbPostSeriesTemplate;
+  /** GMB-12H-2: omitted means MANUAL (the backend default). */
+  approval_mode?: GmbPostSeriesApprovalMode;
 }
 
 /** `PUT /gmb/post-series/{id}`. Partial: only the keys present are changed (`exclude_unset`).
@@ -627,6 +678,8 @@ export interface GmbPostSeriesUpdateInput {
   end_date?: string | null;
   max_occurrences?: number | null;
   template?: GmbPostSeriesTemplatePatch;
+  /** GMB-12H-2: sent only when it changes. */
+  approval_mode?: GmbPostSeriesApprovalMode;
 }
 
 export interface GmbPostSeries {
@@ -645,6 +698,8 @@ export interface GmbPostSeries {
   end_date: string | null;
   max_occurrences: number | null;
   template: GmbPostSeriesTemplate;
+  /** GMB-12H-2: MANUAL | AUTO. Optional so an older backend (which never sends it) reads as MANUAL. */
+  approval_mode?: GmbPostSeriesApprovalMode;
   version: number;
   /** Bumped whenever a PATTERN field changes (frequency/interval/weekdays/local_time/time_zone) —
    * future, not-yet-materialized occurrences are re-derived when this moves. Informational; never sent

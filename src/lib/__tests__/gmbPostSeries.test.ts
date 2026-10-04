@@ -40,6 +40,7 @@ const baseValues: SeriesFormValues = {
   cta_text: "",
   cta_action_type: "NONE",
   cta_url: "",
+  approval_mode: "MANUAL",
 };
 
 describe("detectRecurrenceMode — only the four supported shapes are ever produced", () => {
@@ -246,6 +247,7 @@ describe("seriesToFormValues", () => {
       cta_text: "c",
       cta_action_type: "BOOK",
       cta_url: "https://x.test",
+      approval_mode: "MANUAL", // GMB-12H-2: an older series response without the field reads as MANUAL
     });
   });
 

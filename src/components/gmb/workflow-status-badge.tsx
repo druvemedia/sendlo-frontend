@@ -61,3 +61,17 @@ export function ReplyOriginBadge({ origin, className }: { origin: string | null 
     </Badge>
   );
 }
+
+/**
+ * GMB-12H-2: shown next to (never instead of) a post's real workflow status when its CURRENT approval was
+ * made by the system — i.e. the backend's own `approved_by === "AUTOMATION_RULE"`.
+ */
+export function AutoApprovedBadge({ approvedBy, className }: { approvedBy: string | null | undefined; className?: string }) {
+  if (approvedBy !== "AUTOMATION_RULE") return null;
+  return (
+    <Badge variant="outline" className={cn("gap-1 text-[10px]", className)}>
+      <Sparkles className="size-3" aria-hidden="true" />
+      Auto-approved
+    </Badge>
+  );
+}

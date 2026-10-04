@@ -4,6 +4,7 @@ import type {
   GmbCtaActionType,
   GmbPostGenerationBlockReason,
   GmbPostSeries,
+  GmbPostSeriesApprovalMode,
   GmbPostSeriesCreateInput,
   GmbPostSeriesFrequencyUnit,
   GmbPostSeriesOccurrence,
@@ -105,6 +106,8 @@ export interface SeriesFormValues {
   cta_text: string;
   cta_action_type: CtaChoice;
   cta_url: string;
+  /** GMB-12H-2: MANUAL unless the owner explicitly switches the series to automatic approval. */
+  approval_mode: GmbPostSeriesApprovalMode;
 }
 
 const TOPIC_MAX = 255;
@@ -128,6 +131,7 @@ export const seriesFormSchema = z
     cta_text: z.string().max(POST_CTA_TEXT_MAX, `The CTA text can be at most ${POST_CTA_TEXT_MAX} characters.`),
     cta_action_type: z.enum(["NONE", ...CTA_ACTION_TYPES]),
     cta_url: z.string(),
+    approval_mode: z.enum(["MANUAL", "AUTO"]),
   })
   .superRefine((v, ctx) => {
     const unit = v.mode === "CUSTOM" ? v.custom_unit : v.mode === "WEEKLY" ? "WEEK" : "DAY";
@@ -217,6 +221,8 @@ export function buildCreateInput(values: SeriesFormValues): GmbPostSeriesCreateI
     end_date: end.end_date,
     max_occurrences: end.max_occurrences,
     template: buildTemplate(values),
+    // GMB-12H-2: sent only for AUTO — a MANUAL create stays byte-for-byte what it was (the backend default).
+    ...(values.approval_mode === "AUTO" ? { approval_mode: "AUTO" as const } : {}),
   };
 }
 
@@ -260,6 +266,7 @@ export function buildUpdateInput(values: SeriesFormValues, original: GmbPostSeri
   if (end.max_occurrences !== original.max_occurrences) changes.max_occurrences = end.max_occurrences;
   const templatePatch = buildTemplatePatch(values, original.template);
   if (templatePatch) changes.template = templatePatch;
+  if (values.approval_mode !== (original.approval_mode ?? "MANUAL")) changes.approval_mode = values.approval_mode;
   return changes;
 }
 
@@ -286,6 +293,7 @@ export function seriesToFormValues(series: GmbPostSeries | null, contextTimeZone
       cta_text: series.template.cta_text ?? "",
       cta_action_type: series.template.cta_action_type ?? "NONE",
       cta_url: series.template.cta_url ?? "",
+      approval_mode: series.approval_mode ?? "MANUAL",
     };
   }
   return {
@@ -305,6 +313,7 @@ export function seriesToFormValues(series: GmbPostSeries | null, contextTimeZone
     cta_text: "",
     cta_action_type: "NONE",
     cta_url: "",
+    approval_mode: "MANUAL",
   };
 }
 
@@ -367,6 +376,11 @@ const PAUSED_REASON_LABELS: Record<GmbPostSeriesPausedReason, string> = {
   CONSECUTIVE_FAILURES: "Paused — repeated publishing failures",
   NO_APPROVALS: "Paused — drafts aren't being approved",
 };
+/** GMB-12H-2: how a series' drafts get approved, as shown on its detail page. */
+export function approvalModeLabel(mode: GmbPostSeriesApprovalMode | string | null | undefined): string {
+  return mode === "AUTO" ? "Automatic (posts that pass the automatic checks are approved for you)" : "You approve every post";
+}
+
 export function pausedReasonLabel(reason: GmbPostSeriesPausedReason | string | null | undefined): string | null {
   if (!reason) return null;
   return (PAUSED_REASON_LABELS as Record<string, string>)[reason] ?? reason;

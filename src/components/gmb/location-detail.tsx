@@ -5,6 +5,7 @@ import { ArrowLeft, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AutomationForm } from "@/components/gmb/automation-form";
 import { AutomationStatus } from "@/components/gmb/automation-status";
+import { PostAutomationStatus } from "@/components/gmb/post-automation-status";
 import { ContextForm } from "@/components/gmb/context-form";
 import { LocationBadges } from "@/components/gmb/location-badges";
 import { LogoManager } from "@/components/gmb/logo-manager";
@@ -203,12 +204,22 @@ export function LocationDetail({
 
       <section aria-labelledby="gmb-automated-publishing" className="rounded-2xl border border-border bg-card p-4">
         <h3 id="gmb-automated-publishing" className="text-[13px] font-semibold">
-          Automated publishing
+          Automatic review replies
         </h3>
         <p className="mb-3 mt-0.5 text-[11px] text-muted-foreground">
           A separate, explicit authorization from the toggle above — turning it on requires your deliberate consent.
         </p>
         <AutomationStatus locationId={location.id} />
+      </section>
+
+      <section aria-labelledby="gmb-post-automation" className="rounded-2xl border border-border bg-card p-4">
+        <h3 id="gmb-post-automation" className="text-[13px] font-semibold">
+          Automatic approval of recurring posts
+        </h3>
+        <p className="mb-3 mt-0.5 text-[11px] text-muted-foreground">
+          Separate from review replies — its own consent, and it only applies to recurring series you switch to automatic.
+        </p>
+        <PostAutomationStatus locationId={location.id} />
       </section>
     </div>
   );

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { qk } from "@/lib/queryKeys";
+import { refreshPostAutomationAffected } from "@/hooks/gmb/useGmbPostAutomation";
 import { ApiError } from "@/services/error";
 import { useAuthStore } from "@/store/authStore";
 import type {
@@ -115,7 +116,12 @@ export function useUpdatePostSeries(seriesId: string) {
   return useMutation({
     mutationFn: (input: GmbPostSeriesUpdateInput) => gmb.updatePostSeries(seriesId, input),
     retry: false,
-    onSuccess: (series) => patchSeries(qc, series),
+    onSuccess: (series, input) => {
+      patchSeries(qc, series);
+      // GMB-12H-2: switching approval mode can withdraw auto-approved posts and cancel their schedules
+      // server-side — re-read them rather than guessing which ones changed.
+      if (input.approval_mode !== undefined) refreshPostAutomationAffected(qc, series.gmb_location_id);
+    },
     onError: onSeriesConflict(qc, seriesId),
   });
 }

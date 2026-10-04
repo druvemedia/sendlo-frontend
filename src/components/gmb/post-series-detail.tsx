@@ -13,7 +13,7 @@ import { SeriesPausedReasonBadge, SeriesStatusBadge } from "@/components/gmb/pos
 import { formatDateTime } from "@/components/gmb/format";
 import { useCancelPostSeries, usePausePostSeries, usePostSeries, useResumePostSeries } from "@/hooks/gmb/useGmbPostSeries";
 import { isGmbNotFound, gmbErrorMessage } from "@/lib/gmbErrors";
-import { canCancelSeries, canEditSeries, canPauseSeries, canResumeSeries, endConditionSummary, recurrenceSummary } from "@/lib/gmbPostSeries";
+import { approvalModeLabel, canCancelSeries, canEditSeries, canPauseSeries, canResumeSeries, endConditionSummary, recurrenceSummary } from "@/lib/gmbPostSeries";
 import { timezoneLabel } from "@/lib/gmbTimezone";
 import type { GmbPostSeries } from "@/types/gmb";
 
@@ -146,6 +146,7 @@ function PostSeriesView({ series, locationId, hrefForPost }: { series: GmbPostSe
           <Row label="Timezone">{timezoneLabel(series.time_zone)}</Row>
           <Row label="Start date">{series.start_date}</Row>
           <Row label="Ends">{endConditionSummary(series)}</Row>
+          <Row label="Approval">{approvalModeLabel(series.approval_mode)}</Row>
           <Row label="Topic">{series.template.topic_mode === "MANUAL" ? (series.template.topic ?? "—") : "Automatic"}</Row>
           {series.template.details && <Row label="Details">{series.template.details}</Row>}
           {series.template.cta_action_type && (

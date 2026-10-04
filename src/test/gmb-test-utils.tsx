@@ -7,6 +7,8 @@ import type {
   GmbAccount,
   GmbAutomationConsent,
   GmbAutomationSettings,
+  GmbPostAutomation,
+  GmbPostAutomationConsent,
   GmbBusinessContext,
   GmbLocation,
   GmbPost,
@@ -206,6 +208,34 @@ export function makeAutomation(over: Partial<GmbAutomationSettings> = {}): GmbAu
 
 /** An active (unrevoked) consent grant; override per test. `revoked_by_user_id` (GMB-9H) defaults to
  * `null` (not revoked) — set it alongside `revoked_at` for a revoked-consent fixture. */
+/** GMB-12H-2: the backend's live post consent version in tests (deliberately not the reply one). */
+export const TEST_POST_CONSENT_VERSION = "gmb-post-automation-consent-2026-10-03-v1";
+
+export function makePostConsent(over: Partial<GmbPostAutomationConsent> = {}): GmbPostAutomationConsent {
+  return {
+    granted_at: "2026-10-04T10:00:00Z",
+    granted_by_user_id: "user-1",
+    consent_text_version: TEST_POST_CONSENT_VERSION,
+    revoked_at: null,
+    revoked_by_user_id: null,
+    ...over,
+  };
+}
+
+/** Defaults to the production-like safe state: feature available, location manual, no consent. */
+export function makePostAutomation(over: Partial<GmbPostAutomation> = {}): GmbPostAutomation {
+  return {
+    gmb_location_id: "loc-1",
+    post_mode: "APPROVAL_REQUIRED",
+    effective_post_mode: "APPROVAL_REQUIRED",
+    feature_enabled: true,
+    automation_status: "AUTOMATION_ENABLED",
+    post_automation_consent: null,
+    current_post_consent_text_version: TEST_POST_CONSENT_VERSION,
+    ...over,
+  };
+}
+
 export function makeConsent(over: Partial<GmbAutomationConsent> = {}): GmbAutomationConsent {
   return {
     granted_at: "2026-09-21T10:00:00+00:00",
