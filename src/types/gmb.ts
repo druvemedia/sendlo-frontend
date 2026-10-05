@@ -506,6 +506,29 @@ export interface GmbPost {
    * older backend still type-checks. Map codes through `holdReasonMessage`; never render them raw. */
   approved_by?: GmbPostApprovedBy | null;
   automation_hold_reason?: string | null;
+
+  /** GMB-12I-1 (additive, read-only): the latest "Check Google" result — only for a PUBLISH_UNKNOWN
+   * post read through `GET /gmb/posts/{id}`. `can_mark_not_published` is the backend's own decision. */
+  publication_check?: GmbPublicationCheck | null;
+}
+
+/** GMB-12I-1: outcome of a "Check Google" — never carries a Google resource id. */
+export type GmbPublicationCheckOutcome = "FOUND_LINKED" | "FOUND_EXPIRED" | "NOT_FOUND" | "AMBIGUOUS" | "FAILED";
+
+export interface GmbPublicationCheck {
+  outcome: GmbPublicationCheckOutcome;
+  /** Classified reason for FAILED (e.g. `GOOGLE_UNAVAILABLE`); never rendered raw. */
+  reason: string | null;
+  checked_at: string;
+  can_mark_not_published: boolean;
+}
+
+/** `POST /gmb/posts/{id}/verify-publication` response data. */
+export interface GmbPublicationVerification {
+  outcome: GmbPublicationCheckOutcome;
+  reason: string | null;
+  workflow_status: GmbPostWorkflowStatus | null;
+  post: GmbPost;
 }
 
 /* ------------------------------------------------------------ GMB-10D/10E: thumbnail + media status */

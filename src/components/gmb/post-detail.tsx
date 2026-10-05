@@ -13,7 +13,8 @@ import { PostWorkflowActions } from "@/components/gmb/post-workflow-actions";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
 import { AutoApprovedBadge, WorkflowStatusBadge } from "@/components/gmb/workflow-status-badge";
 import { formatDateTime } from "@/components/gmb/format";
-import { useGmbPost } from "@/hooks/gmb/useGmbPosts";
+import { useGmbPost, useVerifyPostPublication } from "@/hooks/gmb/useGmbPosts";
+import { PostPublicationCheck, PUBLICATION_CHECK_MESSAGES } from "@/components/gmb/post-publication-check";
 import { isGmbNotFound } from "@/lib/gmbErrors";
 import { holdReasonMessage } from "@/lib/gmbPostAutomation";
 import {
@@ -148,6 +149,7 @@ function PostView({ post }: { post: GmbPost }) {
   const approvedAt = formatDateTime(post.approved_at);
   const publishedAt = formatDateTime(post.published_at);
   const holdMessage = holdReasonMessage(post.automation_hold_reason);
+  const verifyPublication = useVerifyPostPublication(post.id);
   const googleUpdatedAt = formatDateTime(post.google_updated_at ?? null);
   const googleDeletedAt = formatDateTime(post.google_deleted_at ?? null);
 
@@ -259,7 +261,14 @@ function PostView({ post }: { post: GmbPost }) {
             </p>
             {post.publish_error && <p className="text-xs text-foreground">{post.publish_error}</p>}
           </div>
+          <PostPublicationCheck post={post} verify={verifyPublication} />
         </Block>
+      )}
+      {status === "PUBLISHED" && (verifyPublication.data?.outcome === "FOUND_LINKED" || verifyPublication.data?.outcome === "FOUND_EXPIRED") && (
+        // GMB-12I-1: the check just resolved this post; the UNKNOWN block above is gone with it.
+        <p role="status" className="text-xs">
+          {PUBLICATION_CHECK_MESSAGES[verifyPublication.data.outcome]}
+        </p>
       )}
 
       {editing === "google-update" ? (

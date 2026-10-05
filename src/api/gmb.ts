@@ -20,6 +20,7 @@ import type {
   GmbLocation,
   GmbPagedResult,
   GmbPost,
+  GmbPublicationVerification,
   GmbPostGenerateInput,
   GmbPostRescheduleInput,
   GmbPostSchedule,
@@ -336,6 +337,14 @@ export const gmb = {
   /** GMB-12H-1: delete the post's exact Google post and mark it UNPUBLISHED. No body. Idempotent. */
   unpublishPostFromGoogle: (postId: string) =>
     apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/google`, { method: "DELETE" }),
+
+  /** GMB-12I-1: "Check Google" for a PUBLISH_UNKNOWN post. Read-only on Google; never creates or retries. */
+  verifyPostPublication: (postId: string) =>
+    apiRequest<GmbPublicationVerification>(BASE, `/gmb/posts/${postId}/verify-publication`, { method: "POST" }),
+
+  /** GMB-12I-1: the owner's explicit decision after a recent NOT_FOUND check; the confirmation is part of the request. */
+  markPostNotPublished: (postId: string) =>
+    apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/mark-not-published`, { method: "POST", body: { confirm: true } }),
 
   /* --------------------------------------------------------- GMB-10F: one-time post scheduling */
 

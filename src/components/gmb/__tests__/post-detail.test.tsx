@@ -143,12 +143,12 @@ describe("PostDetail — PUBLISH_UNKNOWN (correctness-critical)", () => {
     expect(screen.getByText(/on google: google outcome not confirmed/i)).toBeInTheDocument();
   });
 
-  it("Edit is the ONLY Sendlo action: no Publish, no Retry, no Approve", async () => {
+  it("Edit and the read-only Check Google (GMB-12I-1) are the ONLY actions: no Publish, no Retry, no Approve", async () => {
     await open("PUBLISH_UNKNOWN");
     expect(btn("Edit post")).toBeEnabled();
     expect(publishLike()).toHaveLength(0);
     expect(btn("Approve post")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button").map((b) => b.textContent?.trim()).sort()).toEqual(["Check Google", "Edit post"]);
   });
 
   it("does nothing on its own: no publish/edit/approve request, ever, however long it sits", async () => {

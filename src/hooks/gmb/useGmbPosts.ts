@@ -229,3 +229,40 @@ export function useUnpublishGmbPostFromGoogle(postId: string) {
     },
   });
 }
+
+/**
+ * GMB-12I-1: "Check Google" for a PUBLISH_UNKNOWN post. Only the server's returned post is written to the
+ * caches (never a client-assumed state), and the location's list pages are re-read. Never retried.
+ */
+export function useVerifyPostPublication(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => gmb.verifyPostPublication(postId),
+    retry: false,
+    onSuccess: (result) => {
+      patchPost(qc, result.post);
+      void qc.invalidateQueries({ queryKey: qk.gmbPostsAll(result.post.gmb_location_id) });
+    },
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 429) return;
+      await resyncPost(qc, postId);
+    },
+  });
+}
+
+/** GMB-12I-1: "Mark as not published" (explicit confirmation is in the request). Server state only. */
+export function useMarkPostNotPublished(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => gmb.markPostNotPublished(postId),
+    retry: false,
+    onSuccess: (post) => {
+      patchPost(qc, post);
+      void qc.invalidateQueries({ queryKey: qk.gmbPostsAll(post.gmb_location_id) });
+    },
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 429) return;
+      await resyncPost(qc, postId);
+    },
+  });
+}

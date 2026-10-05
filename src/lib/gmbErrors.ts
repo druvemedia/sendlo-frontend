@@ -223,6 +223,14 @@ export function gmbLiveActionReason(error: unknown): string | null {
 
 /** Owner-facing copy per live-post action reason. A reason not listed falls back to `gmbErrorMessage`. */
 export const LIVE_ACTION_REASON_MESSAGES: Record<string, string> = {
+  // GMB-12I-1: "Check Google" / "Mark as not published" (PUBLISH_UNKNOWN only).
+  TOO_EARLY: "Google may still be processing this post. Check again in a few minutes.",
+  NO_PUBLISH_ATTEMPT_TIME: "This post can't be checked automatically. Look for it on your Google Business Profile.",
+  NOT_PUBLISH_UNKNOWN: "This post's state has changed. Reload it to see where it stands.",
+  NO_RECENT_NOT_FOUND: "Check Google again first — this needs a recent check that found no matching post.",
+  CONFIRMATION_REQUIRED: "Confirm that the post isn't on Google before continuing.",
+  LIST_INCOMPLETE: "Google returned more posts than Sendlo checks at once, so nothing was concluded. Check your Google Business Profile.",
+  STATE_CHANGED: "This post changed while Google was being checked. Reload it and try again.",
   NOT_PUBLISHED: "Only a post that is currently published on Google can be changed there. Reload it to see its current state.",
   GOOGLE_LINK_UNAVAILABLE:
     "Sendlo can no longer reach this post on Google (the link is kept for 30 days after publishing). Manage it directly on Google Business Profile.",
