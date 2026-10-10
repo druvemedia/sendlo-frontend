@@ -60,7 +60,17 @@ export default function AuditPerformanceChart({
               name={s.label}
               stroke={SERIES_COLORS[i]}
               strokeWidth={2}
-              dot={false}
+              // A week with data between two empty weeks draws no segment — show it as a dot so it isn't lost.
+              dot={(props: { cx?: number; cy?: number; index?: number }) => {
+                const idx = props.index ?? -1;
+                const has = (j: number) => j >= 0 && j < weeks.length && weeks[j][s.key] !== null;
+                const isolated = has(idx) && !has(idx - 1) && !has(idx + 1);
+                return isolated && props.cx !== undefined && props.cy !== undefined ? (
+                  <circle key={`${s.key}-${idx}`} cx={props.cx} cy={props.cy} r={4} fill={SERIES_COLORS[i]} stroke="var(--card)" strokeWidth={2} />
+                ) : (
+                  <g key={`${s.key}-${idx}`} />
+                );
+              }}
               activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
               connectNulls={false}
               isAnimationActive={false}
