@@ -217,6 +217,8 @@ const SOURCE_LABELS: Record<string, string> = {
   LOCAL_POSTS: "Posts",
   MEDIA: "Photos & media",
   PERFORMANCE: "Performance",
+  VERIFICATION: "Verification",
+  ACTION_LINKS: "Booking & ordering links",
   SENDLO_CONFIG: "Sendlo settings",
 };
 
@@ -235,6 +237,10 @@ const SOURCE_REASON_COPY: Record<string, string> = {
   auth_expired: "Google access had expired at the time.",
   google_error: "Google returned an error.",
   profile_unavailable: "Skipped because the business profile couldn't be read.",
+  api_not_enabled: "This Google data isn't enabled for Sendlo yet.",
+  verification_disabled: "Verification details are turned off in Sendlo.",
+  place_actions_disabled: "Booking and ordering links are turned off in Sendlo.",
+  page_cap_reached: "Only the most recent items were read.",
 };
 
 export function auditSourceStateLabel(state: string): string {
@@ -398,4 +404,86 @@ export function forgetAudit(locationId: string) {
 /** Test-only. */
 export function resetAuditMemory() {
   lastAuditByLocation.clear();
+}
+
+/* --------------------------------------------------------------- GMB-AUDIT-2 performance */
+
+export interface PerformanceTrendTile {
+  key: string;
+  label: string;
+  current: number;
+  previous: number;
+  changePct: number | null;
+  direction: "up" | "down" | "flat" | null;
+  period: { from: string; to: string } | null;
+  previousPeriod: { from: string; to: string } | null;
+}
+
+const TREND_CHECKS: Array<[string, string]> = [
+  ["PER_001", "Profile impressions"],
+  ["PER_003", "Calls"],
+  ["PER_005", "Website clicks"],
+  ["PER_004", "Direction requests"],
+];
+
+function period(value: unknown): { from: string; to: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  return typeof v.from === "string" && typeof v.to === "string" ? { from: v.from, to: v.to } : null;
+}
+
+/** "Last 28 days vs the 28 before" tiles, straight from the PER findings' evidence. A trend the audit could not
+ * compute (no data, no earlier period, evidence expired) is left out — never shown as 0. */
+export function performanceTrendTiles(findings: GmbAuditFinding[]): PerformanceTrendTile[] {
+  const out: PerformanceTrendTile[] = [];
+  for (const [checkId, label] of TREND_CHECKS) {
+    const f = findings.find((x) => x.check_id === checkId);
+    const v = f?.evidence?.values;
+    if (!f || f.outcome !== "OBSERVED" || !v) continue;
+    const current = v.last_28_days;
+    const previous = v.previous_28_days;
+    if (typeof current !== "number" || typeof previous !== "number") continue;
+    const direction = v.direction === "up" || v.direction === "down" || v.direction === "flat" ? v.direction : null;
+    out.push({
+      key: checkId,
+      label,
+      current,
+      previous,
+      changePct: typeof v.change_pct === "number" ? v.change_pct : null,
+      direction,
+      period: period(v.current_period),
+      previousPeriod: period(v.previous_period),
+    });
+  }
+  return out;
+}
+
+/** "Sep 10 – Oct 7, 2026" style label for an ISO date range. */
+export function formatPeriod(p: { from: string; to: string } | null | undefined): string | null {
+  if (!p) return null;
+  const from = new Date(`${p.from}T00:00:00`);
+  const to = new Date(`${p.to}T00:00:00`);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return null;
+  const sameYear = from.getFullYear() === to.getFullYear();
+  const a = from.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+  const b = to.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return `${a} – ${b}`;
+}
+
+/** "Jul – Sep 2026" for a keyword month range ("YYYY-MM"). */
+export function formatMonthRange(m: { from_month: string; to_month: string } | null | undefined): string | null {
+  if (!m) return null;
+  const parse = (ym: string) => new Date(`${ym}-01T00:00:00`);
+  const a = parse(m.from_month);
+  const b = parse(m.to_month);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
+  const sameYear = a.getFullYear() === b.getFullYear();
+  const left = a.toLocaleDateString(undefined, { month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  const right = b.toLocaleDateString(undefined, { month: "short", year: "numeric" });
+  return m.from_month === m.to_month ? right : `${left} – ${right}`;
+}
+
+/** The finding for one check, if this audit ran it. Older (AUDIT-1) audits simply lack the AUDIT-2 checks. */
+export function findingByCheck(findings: GmbAuditFinding[], checkId: string): GmbAuditFinding | undefined {
+  return findings.find((f) => f.check_id === checkId);
 }

@@ -30,9 +30,18 @@
   --border: #E5E7EB;
   --input: #E5E7EB;
   --ring: #0092FE;
+
+  /* Categorical chart series (GMB-AUDIT-2). Fixed order, never cycled; validated
+     with the dataviz palette checker against --card in each mode. */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
 }
 
 .dark {
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
   --background: #0A0D12;
   --foreground: #EDEFF2;
   --card: #12161D;

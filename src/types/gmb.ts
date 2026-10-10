@@ -998,6 +998,52 @@ export interface GmbAudit {
   evidence_expires_at: string | null;
   result_expires_at: string | null;
   disclaimer: string;
+  /** GMB-AUDIT-2 (additive, optional): weekly Performance series. Null while evidence is expired, when Performance was
+   * unavailable, and absent on audits that ran before AUDIT-2 — always treat it as optional. */
+  performance?: GmbAuditPerformance | null;
+  /** GMB-AUDIT-2 (additive, optional): search terms for the last 3 complete months and the 3 before. */
+  search_keywords?: GmbAuditSearchKeywords | null;
+}
+
+export type GmbAuditPerformanceSeries =
+  | "search_impressions"
+  | "maps_impressions"
+  | "calls"
+  | "website_clicks"
+  | "direction_requests"
+  | "bookings";
+
+/** One 7-day bucket ending on `week_end`. A null value means Google returned no data for that week — never 0. */
+export type GmbAuditPerformanceWeek = { week_start: string; week_end: string } & Record<GmbAuditPerformanceSeries, number | null>;
+
+export interface GmbAuditPerformance {
+  granularity: "WEEK";
+  /** Last day included (Google's data lags a few days). */
+  data_through: string;
+  history_from: string | null;
+  series: GmbAuditPerformanceSeries[];
+  weeks: GmbAuditPerformanceWeek[];
+}
+
+/** `impressions` is null when Google reports only that the count is below `threshold`. */
+export interface GmbAuditKeywordRow {
+  keyword: string;
+  impressions: number | null;
+  below_threshold: boolean;
+  threshold: number | null;
+}
+
+export interface GmbAuditKeywordPeriod {
+  months: { from_month: string; to_month: string } | null;
+  terms_reported: number;
+  more_terms_not_collected?: boolean;
+  top: GmbAuditKeywordRow[];
+}
+
+export interface GmbAuditSearchKeywords {
+  granularity: "MONTH_RANGE";
+  current: GmbAuditKeywordPeriod;
+  previous: GmbAuditKeywordPeriod | null;
 }
 
 /** `POST /gmb/audits` — `created: false` means an audit for this location was already running and this IS it. */

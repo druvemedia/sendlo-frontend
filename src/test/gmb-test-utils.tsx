@@ -623,3 +623,69 @@ export function makeRunningAudit(status: GmbAudit["status"] = "QUEUED", over: Pa
     ...over,
   });
 }
+
+/* ------------------------------------------------------------------- GMB-AUDIT-2 fixtures */
+
+/** A finding with evidence values, keyed like the backend's AUDIT-2 checks. */
+export function makeAudit2Finding(checkId: string, over: Partial<GmbAuditFinding> = {}): GmbAuditFinding {
+  return makeAuditFinding({ finding_id: `F-${checkId}`, check_id: checkId, ...over });
+}
+
+export const AUDIT2_FINDINGS: GmbAuditFinding[] = [
+  makeAudit2Finding("PER_001", {
+    outcome: "OBSERVED", severity: "MEDIUM", impact_area: "PERFORMANCE", title: "Profile impressions trend",
+    evidence: { detail: "1200 profile impressions in the last 28 days vs 1714 in the 28 days before (-30%)",
+      values: { last_28_days: 1200, previous_28_days: 1714, change_pct: -30, direction: "down",
+        current_period: { from: "2026-09-10", to: "2026-10-07" }, previous_period: { from: "2026-08-13", to: "2026-09-09" } } },
+  }),
+  makeAudit2Finding("PER_003", {
+    outcome: "OBSERVED", severity: "MEDIUM", impact_area: "PERFORMANCE", title: "Calls trend",
+    evidence: { detail: "84 call clicks", values: { last_28_days: 84, previous_28_days: 84, change_pct: 0, direction: "flat",
+      current_period: { from: "2026-09-10", to: "2026-10-07" } } },
+  }),
+  // Could not be computed -> must not become a tile.
+  makeAudit2Finding("PER_005", { outcome: "UNKNOWN", severity: "MEDIUM", impact_area: "PERFORMANCE", title: "Website clicks trend", evidence: { detail: "No earlier period to compare with", values: {} } }),
+  makeAudit2Finding("RSK_011", {
+    outcome: "PASS", severity: "HIGH", impact_area: "RISK", title: "No verification or ownership action required",
+    evidence: { detail: "Verified and under owner control", values: { google_action: null } },
+  }),
+  makeAudit2Finding("VER_001", {
+    outcome: "OBSERVED", severity: "INFO", impact_area: "RISK", title: "Verification history",
+    evidence: { detail: "1 verifications recorded; latest: COMPLETED by SMS", values: {} },
+  }),
+  makeAudit2Finding("ACT_001", {
+    outcome: "FAIL", severity: "MEDIUM", impact_area: "PROFILE", title: "Booking or ordering links for the actions Google supports",
+    evidence: { detail: "No link for the available actions: appointment booking",
+      values: { applicable_actions: ["appointment booking"], actions_with_links: [], actions_without_links: ["appointment booking"] } },
+  }),
+];
+
+export function makeAudit2(over: Partial<GmbAudit> = {}): GmbAudit {
+  const week = (end: string, v: number | null) => ({
+    week_start: end, week_end: end,
+    search_impressions: v, maps_impressions: v, calls: v, website_clicks: v, direction_requests: v, bookings: null,
+  });
+  return makeAudit({
+    performance: {
+      granularity: "WEEK", data_through: "2026-10-07", history_from: "2025-09-03",
+      series: ["search_impressions", "maps_impressions", "calls", "website_clicks", "direction_requests", "bookings"],
+      weeks: [week("2026-09-23", null), week("2026-09-30", 300), week("2026-10-07", 250)],
+    },
+    search_keywords: {
+      granularity: "MONTH_RANGE",
+      current: {
+        months: { from_month: "2026-07", to_month: "2026-09" }, terms_reported: 312, more_terms_not_collected: true,
+        top: [
+          { keyword: "hair salon vashi", impressions: 120, below_threshold: false, threshold: null },
+          { keyword: "keratin treatment", impressions: 40, below_threshold: false, threshold: null },
+          { keyword: "waxing near me", impressions: null, below_threshold: true, threshold: 15 },
+        ],
+      },
+      previous: {
+        months: { from_month: "2026-04", to_month: "2026-06" }, terms_reported: 280,
+        top: [{ keyword: "hair salon vashi", impressions: 80, below_threshold: false, threshold: null }],
+      },
+    },
+    ...over,
+  });
+}

@@ -5,6 +5,7 @@ import { Info, ShieldAlert, Sparkles, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AuditOutcomeBadge, AuditSeverityBadge, AuditStatusBadge, ScoreRing } from "@/components/gmb/audit-badges";
 import { AuditFindings, SendloActionLine } from "@/components/gmb/audit-findings";
+import { PerformanceSection, SearchTermsSection, VerificationActionsSection } from "@/components/gmb/audit-sections";
 import { formatDateTime } from "@/components/gmb/format";
 import { useGmbAuditFindings } from "@/hooks/gmb/useGmbAudit";
 import {
@@ -485,6 +486,9 @@ export function AuditReport({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key
       <RiskSection result={result} findings={findings} />
       <DomainScores result={result} />
       <TopPriorities audit={audit} findings={findings} hrefFor={hrefFor} />
+      <PerformanceSection audit={audit} findings={findings} />
+      <SearchTermsSection audit={audit} />
+      <VerificationActionsSection findings={findings} />
       <AnalysisSection audit={audit} hrefFor={hrefFor} />
       <AuditFindings audit={audit} hrefFor={hrefFor} />
       <SourcesSection result={result} />
