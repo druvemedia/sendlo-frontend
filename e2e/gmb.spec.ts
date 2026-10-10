@@ -2283,12 +2283,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await axeClean(page, "deep audit: start");
 
       await page.goto(`${LOC("loc-1", "audit")}&audit=aud-e2e`);
-      await expect(page.getByRole("region", { name: "Performance on Google" })).toBeVisible();
-      await expect(page.getByRole("region", { name: "Search terms" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Performance on Google", exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Search terms", exact: true })).toBeVisible();
       await expect(page.getByText("8 findings")).toBeVisible();
       await axeClean(page, "deep audit: results");
 
-      await page.getByRole("region", { name: "Performance on Google" }).getByRole("button", { name: "Show data table" }).click();
+      await page.getByRole("region", { name: "Performance on Google", exact: true }).getByRole("button", { name: "Show data table" }).click();
       await expect(page.getByRole("table", { name: "Weekly performance" })).toBeVisible();
       await page.getByText("Posted recently", { exact: true }).last().click();
       await axeClean(page, "deep audit: data table + expanded finding");

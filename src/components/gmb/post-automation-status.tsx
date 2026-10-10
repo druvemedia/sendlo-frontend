@@ -190,7 +190,7 @@ function PostAutomationInner({ locationId, state }: { locationId: string; state:
               {consent.revoked_at && <Detail label="Revoked">{formatDateTime(consent.revoked_at) ?? "Unknown"}</Detail>}
             </>
           ) : (
-            <p>No consent has been given for this location.</p>
+            <Detail label="Consent">No consent has been given for this location.</Detail>
           )}
         </dl>
 
