@@ -65,7 +65,8 @@ function directionText(direction: "up" | "down" | "flat" | null, changePct: numb
 function WeeksTable({ weeks }: { weeks: GmbAuditPerformanceWeek[] }) {
   const cols = [...IMPRESSION_SERIES, ...ACTION_SERIES];
   return (
-    <div className="max-h-72 overflow-auto rounded-xl border border-border">
+    // Scrollable on small screens: focusable so keyboard users can scroll it (axe scrollable-region-focusable).
+    <div className="max-h-72 overflow-auto rounded-xl border border-border" tabIndex={0} role="region" aria-label="Weekly performance table">
       <table className="w-full min-w-[520px] text-xs">
         <caption className="sr-only">Weekly performance</caption>
         <thead className="sticky top-0 bg-card text-muted-foreground">
@@ -212,7 +213,7 @@ export function SearchTermsSection({ audit }: { audit: GmbAudit }) {
           {kw.current.more_terms_not_collected ? "+" : ""} terms
         </p>
       </div>
-      <div className="overflow-x-auto rounded-xl border border-border">
+      <div className="overflow-x-auto rounded-xl border border-border" tabIndex={0} role="region" aria-label="Search terms table">
         <table className="w-full min-w-[420px] text-xs">
           <caption className="sr-only">Search terms and their impressions</caption>
           <thead className="text-muted-foreground">

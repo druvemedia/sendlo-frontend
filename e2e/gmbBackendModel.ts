@@ -1183,6 +1183,14 @@ export class GmbBackendModel {
       R("getBusinessContext", "GET", `${P}/locations/${ID}/context`, { handler: (c) => this.getContext(c.params[0]) }),
       R("updateBusinessContext", "PUT", `${P}/locations/${ID}/context`, { body: "required", schema: SCHEMAS.context, handler: (c) => this.putContext(c.params[0], c.body) }),
       R("getAutomationSettings", "GET", `${P}/locations/${ID}/automation`, { handler: (c) => this.getAutomation(c.params[0]) }),
+      // GMB-11G / GMB-12H-2 read routes (added with the AUDIT-2 release review: the mock had fallen behind the
+      // frontend, which already reads both on the location settings page). Read-only defaults; the write
+      // routes stay unmodelled, so a test that writes them still fails loudly as an unknown route.
+      // GMB-AUDIT-1/2: read routes for a SEEDED audit (the mock runs no audit worker).
+      R("getAudit", "GET", `${P}/audits/${ID}`, { handler: (c) => this.getAudit(c.params[0]) }),
+      R("getAuditFindings", "GET", `${P}/audits/${ID}/findings`, { handler: (c) => this.getAuditFindings(c.params[0], c.q) }),
+      R("getServices", "GET", `${P}/locations/${ID}/services`, { handler: (c) => this.getServices(c.params[0]) }),
+      R("getPostAutomation", "GET", `${P}/locations/${ID}/automation/posts`, { handler: (c) => this.getPostAutomation(c.params[0]) }),
       R("updateAutomationSettings", "PUT", `${P}/locations/${ID}/automation`, { body: "required", schema: SCHEMAS.automation, handler: (c) => this.putAutomation(c.params[0], c.body) }),
       R("grantAutomationConsent", "POST", `${P}/locations/${ID}/automation/consent`, {
         body: "required",
@@ -1326,6 +1334,45 @@ export class GmbBackendModel {
     return { status: 200, body: success(this.presentContext(next), "Business context saved") };
   }
 
+  audits: Record<string, { audit: Record<string, unknown>; findings: Array<Record<string, unknown>> }> = {};
+  /** Seeds a finished audit exactly as `GET /gmb/audits/{id}` returns it, plus its findings. */
+  seedAudit(audit: Record<string, unknown>, findings: Array<Record<string, unknown>>) {
+    this.audits[String(audit.id)] = { audit, findings };
+  }
+  private getAudit(auditId: string): ModelResponse {
+    const a = this.audits[auditId];
+    return a ? { status: 200, body: success(a.audit) } : notFound("Audit not found");
+  }
+  private getAuditFindings(auditId: string, q: URLSearchParams): ModelResponse {
+    const a = this.audits[auditId];
+    if (!a) return notFound("Audit not found");
+    const items = a.findings.filter(
+      (f) => (!q.get("domain") || f.impact_area === q.get("domain")) && (!q.get("outcome") || f.outcome === q.get("outcome")),
+    );
+    return { status: 200, body: success({ audit_id: auditId, status: a.audit.status, count: items.length, findings: items }) };
+  }
+  /** GET /locations/{id}/services: no Google or owner services in the mock (`GmbServicesView`). */
+  private getServices(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    return { status: 200, body: success({ items: [], eligible_for_auto_count: 0, owner_services_count: 0, owner_services_limit: 50 }) };
+  }
+  /** GET /locations/{id}/automation/posts: approval required, no consent (`GmbPostAutomation`). */
+  private getPostAutomation(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    const automation = this.automations[locationId] ?? this.defaultAutomation(locationId);
+    return {
+      status: 200,
+      body: success({
+        gmb_location_id: locationId,
+        post_mode: "APPROVAL_REQUIRED",
+        effective_post_mode: "APPROVAL_REQUIRED",
+        feature_enabled: true,
+        automation_status: automation.status,
+        post_automation_consent: null,
+        current_post_consent_text_version: "gmb-post-automation-consent-e2e",
+      }),
+    };
+  }
   private getAutomation(locationId: string): ModelResponse {
     if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
     return { status: 200, body: success(this.automationWithConsent(locationId)) };

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { AUDIT, AUDIT_FINDINGS } from "./fixtures/auditFixture";
 import { GmbOwnerMock, type GmbMockOptions } from "./gmbOwnerMock";
 import { CONSENT_TEXT_VERSION } from "./gmbBackendModel";
 
@@ -364,7 +365,8 @@ test.describe("business context + automation", () => {
 /* =========================================================== D2. GMB-9G: automation consent */
 
 test.describe("automated publishing consent (GMB-9D/9G)", () => {
-  const status = (page: Page) => page.getByRole("region", { name: /automated publishing/i });
+  // FRONTEND-12H-2 renamed the card "Automatic review replies" (post auto-approval got its own card).
+  const status = (page: Page) => page.getByRole("region", { name: /automatic review replies/i });
 
   test("grant: opens a confirmation dialog with the exact consent text, sends consent_text_version, and turns automation ON", async ({ page }) => {
     const { mock } = await start(page);
@@ -2271,6 +2273,25 @@ for (const colorScheme of ["light", "dark"] as const) {
       await btn(page, "Cancel schedule").click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
       await axeClean(page, "schedule cancel confirmation");
+    });
+
+    test("deep audit: start screen, AUDIT-2 results, the data-table view and an expanded finding", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedAudit(AUDIT, AUDIT_FINDINGS);
+      await page.goto(LOC("loc-1", "audit"));
+      await expect(page.getByRole("heading", { name: "GMB Deep Audit" })).toBeVisible();
+      await axeClean(page, "deep audit: start");
+
+      await page.goto(`${LOC("loc-1", "audit")}&audit=aud-e2e`);
+      await expect(page.getByRole("region", { name: "Performance on Google" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Search terms" })).toBeVisible();
+      await expect(page.getByText("8 findings")).toBeVisible();
+      await axeClean(page, "deep audit: results");
+
+      await page.getByRole("region", { name: "Performance on Google" }).getByRole("button", { name: "Show data table" }).click();
+      await expect(page.getByRole("table", { name: "Weekly performance" })).toBeVisible();
+      await page.getByText("Posted recently", { exact: true }).last().click();
+      await axeClean(page, "deep audit: data table + expanded finding");
     });
 
     test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {
