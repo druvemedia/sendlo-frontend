@@ -3,8 +3,8 @@
 import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series";
-export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series"];
+export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "audit";
+export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series", "audit"];
 
 /**
  * The `/gmb` workspace state lives entirely in the URL query
@@ -17,6 +17,9 @@ export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews",
  * GMB-10H-4: `series` (which recurring series is open, for the `post-series` section's detail view) is
  * added alongside the existing `review`/`post` drill-down params, with the exact same clearing rules —
  * a section/account/location change or a page turn closes it, just like the other two.
+ *
+ * GMB-AUDIT-1: `audit` (the deep audit open in the `audit` section) follows the same rules, so a reload
+ * keeps the audit on screen while a location switch never shows one location's audit under another.
  */
 export function useGmbParams() {
   const router = useRouter();
@@ -30,6 +33,7 @@ export function useGmbParams() {
   const review = params.get("review") ?? undefined;
   const post = params.get("post") ?? undefined;
   const series = params.get("series") ?? undefined;
+  const audit = params.get("audit") ?? undefined;
   const rawPage = Number(params.get("page"));
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
@@ -42,6 +46,7 @@ export function useGmbParams() {
         review: string | null;
         post: string | null;
         series: string | null;
+        audit: string | null;
         page: number | null;
       }>,
     ) => {
@@ -56,6 +61,8 @@ export function useGmbParams() {
       else if (next.post !== undefined) sp.set("post", next.post);
       if (next.series === null) sp.delete("series");
       else if (next.series !== undefined) sp.set("series", next.series);
+      if (next.audit === null) sp.delete("audit");
+      else if (next.audit !== undefined) sp.set("audit", next.audit);
       if (next.page === null || next.page === 1) sp.delete("page");
       else if (next.page !== undefined) sp.set("page", String(next.page));
 
@@ -68,6 +75,7 @@ export function useGmbParams() {
         if (next.review === undefined) sp.delete("review");
         if (next.post === undefined) sp.delete("post");
         if (next.series === undefined) sp.delete("series");
+        if (next.audit === undefined) sp.delete("audit");
         if (next.page === undefined) sp.delete("page");
       }
       // Turning the page closes any open review, post or series.
@@ -88,5 +96,5 @@ export function useGmbParams() {
     [buildHref, router],
   );
 
-  return { account, section, location, review, post, series, page, buildHref, go };
+  return { account, section, location, review, post, series, audit, page, buildHref, go };
 }

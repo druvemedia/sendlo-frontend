@@ -7,6 +7,10 @@ import type {
   GmbOwnerServicesCreateResult,
   GmbOwnerServiceUpdateInput,
   GmbServicesView,
+  GmbAudit,
+  GmbAuditCreateResult,
+  GmbAuditFindingsFilter,
+  GmbAuditFindingsResult,
   GmbAutomationSettings,
   GmbAutomationSettingsInput,
   GmbBusinessContext,
@@ -48,7 +52,7 @@ import type {
  *
  * Wired up: accounts/locations, business context / automation settings (incl. the owner logo, GMB-10D.2
  * /10F's `time_zone`), reviews + the AI reply workflow, Local Posts (incl. GMB-10D/10E's thumbnail/media
- * fields), GMB-10F one-time scheduling, and GMB-10G recurring post series.
+ * fields), GMB-10F one-time scheduling, GMB-10G recurring post series, and the GMB-AUDIT-1 deep audit.
  */
 
 const POST_UPDATE_KEYS = ["title", "body", "cta_text", "cta_action_type", "cta_url"] as const;
@@ -453,4 +457,27 @@ export const gmb = {
    * context row at all yet — that null is a valid response, not an error. */
   deleteLocationLogo: (locationId: string) =>
     apiRequest<GmbBusinessContext | null>(BASE, `/gmb/locations/${locationId}/logo`, { method: "DELETE" }),
+
+  /* ------------------------------------------------------------- GMB-AUDIT-1: Deep Audit */
+
+  /**
+   * Queues a deep audit (202). The body is exactly `{location_id}` — the backend rejects any other key
+   * (422), and Google profile data is never sent from here. While an audit for the location is still
+   * running this returns THAT audit with `created: false` (not an error). 404 unknown/foreign location;
+   * 409 `ACCOUNT_DISCONNECTED` / `LOCATION_CONTENT_EXPIRED`; 429 after 5 creates per minute.
+   */
+  createAudit: (locationId: string) =>
+    apiRequest<GmbAuditCreateResult>(BASE, "/gmb/audits", { method: "POST", body: { location_id: locationId } }),
+
+  /** Status for polling, plus the result once finished. 404 for an unknown audit or another user's. */
+  getAudit: (auditId: string) => apiRequest<GmbAudit>(BASE, `/gmb/audits/${auditId}`),
+
+  /** Server-side `?domain=` / `?outcome=` filters; an omitted filter returns every finding. */
+  getAuditFindings: (auditId: string, filter: GmbAuditFindingsFilter = {}) => {
+    const q = new URLSearchParams();
+    if (filter.domain) q.set("domain", filter.domain);
+    if (filter.outcome) q.set("outcome", filter.outcome);
+    const qs = q.toString();
+    return apiRequest<GmbAuditFindingsResult>(BASE, `/gmb/audits/${auditId}/findings${qs ? `?${qs}` : ""}`);
+  },
 };

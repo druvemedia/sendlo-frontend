@@ -168,4 +168,9 @@ export const qk = {
   gmbPostSeriesAll: (locationId: string) => ["gmb", "locations", locationId, "post-series"] as const,
   gmbPostSeries: (seriesId: string) => ["gmb", "post-series", seriesId] as const,
   gmbSeriesOccurrences: (seriesId: string, page: number) => ["gmb", "post-series", seriesId, "occurrences", page] as const,
+  // GMB-AUDIT-1 deep audits. An audit lives under its own root (it is fetched by id, never listed per location);
+  // findings are a prefix-extension so one invalidation covers every filter combination.
+  gmbAudit: (auditId: string) => ["gmb", "audits", auditId] as const,
+  gmbAuditFindings: (auditId: string, domain: string, outcome: string) =>
+    ["gmb", "audits", auditId, "findings", domain, outcome] as const,
 };

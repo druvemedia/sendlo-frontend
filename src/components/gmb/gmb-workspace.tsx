@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { CalendarClock, FileText, Link2, MapPin, Star } from "lucide-react";
+import { CalendarClock, ClipboardCheck, FileText, Link2, MapPin, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/shared/error-banner";
@@ -10,6 +10,7 @@ import { ChannelWorkspaceLayout, type ChannelSection } from "@/components/shared
 import { FullScreenSpinner } from "@/components/shared/full-screen-spinner";
 import { GoogleGlyph } from "@/components/shared/google-glyph";
 import { AccountSwitcher, accountLabel } from "@/components/gmb/account-switcher";
+import { AuditPanel } from "@/components/gmb/audit-panel";
 import { ConnectionPanel } from "@/components/gmb/connection-panel";
 import { GmbEmptyState, GmbErrorState } from "@/components/gmb/gmb-states";
 import { GmbLocationSwitcher } from "@/components/gmb/location-switcher";
@@ -27,7 +28,7 @@ import { locationTitle } from "@/lib/gmbLocation";
 /**
  * The `/gmb` workspace: connect Google, pick an account, discover and enable locations. Reuses the
  * console's `ChannelWorkspaceLayout`; state lives in the URL (`?account=&section=&location=`).
- * Sections: Locations, Reviews, Posts, Connection.
+ * Sections: Locations, Reviews, Posts, Post series, Deep audit, Connection.
  *
  * The mental model is Google account → ONE active location → Reviews / Posts / location settings. The
  * active location is resolved once (`useActiveGmbLocation`), shown in the header, switched from the
@@ -160,6 +161,12 @@ export function GmbWorkspace() {
       label: "Post series",
       icon: CalendarClock,
       content: <PostSeriesPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
+    },
+    {
+      id: "audit",
+      label: "Deep audit",
+      icon: ClipboardCheck,
+      content: <AuditPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
     },
     {
       id: "connection",

@@ -48,7 +48,7 @@ export function useActiveGmbLocation(account: GmbAccount | undefined): ActiveGmb
   const accountId = account?.id;
   const connected = account?.connected ?? false;
   const query = useGmbLocations(accountId, { enabled: connected });
-  const { account: urlAccount, section, location: urlId, go } = useGmbParams();
+  const { account: urlAccount, section, location: urlId, audit: urlAudit, go } = useGmbParams();
 
   // In-session memory per account. localStorage alone would let a blocked/full store silently swap the
   // location on the next tab change; the ref keeps the choice for as long as the workspace is mounted.
@@ -88,17 +88,19 @@ export function useActiveGmbLocation(account: GmbAccount | undefined): ActiveGmb
   useEffect(() => {
     if (!accountId || !activeId || urlAccount !== accountId) return;
     const urlInvalid = !!urlId && !locations.some((l) => l.id === urlId);
-    if (section === "reviews" || section === "posts") {
+    if (section === "reviews" || section === "posts" || section === "audit") {
       if (urlId !== activeId) {
         if (urlInvalid) setStaleFor(accountId);
-        go({ location: activeId });
+        // An open audit is kept through canonicalisation (a link may carry `?audit=` without `?location=`);
+        // the audit panel itself checks the audit belongs to the resolved location.
+        go(section === "audit" && urlAudit ? { location: activeId, audit: urlAudit } : { location: activeId });
       }
     } else if (section === "locations" && urlInvalid) {
       // The list is this tab's home — don't open a detail nobody asked for.
       setStaleFor(accountId);
       go({ location: null });
     }
-  }, [accountId, activeId, urlAccount, urlId, section, locations, go]);
+  }, [accountId, activeId, urlAccount, urlId, urlAudit, section, locations, go]);
 
   const select = useCallback(
     (id: string) => {

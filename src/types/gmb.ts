@@ -848,3 +848,202 @@ export interface GmbOwnerServiceUpdateInput {
   description?: string | null;
   active?: boolean;
 }
+
+/* ------------------------------------------------------------------- GMB-AUDIT-1: Deep Audit */
+// Transcribed from gmb-service `app/schemas/audit.py` (`audit_dict` / `findings_list`), `services/audit/
+// scoring.py` (`DomainScore.as_dict`), `services/audit/snapshot.py` (`SourceResult.as_dict`), `services/audit/
+// engine.py` (`Finding.result_dict` / `evidence_dict`) and `services/audit/ai.py` (`AUDIT_AI_SCHEMA`) at backend
+// commit 0d19c95, and the contract's §27.20. Enum-like strings keep a `| string` escape so an unknown future
+// value still renders (as its raw form) instead of breaking the page.
+
+export type GmbAuditStatus = "QUEUED" | "COLLECTING" | "ANALYZING" | "AI_ANALYZING" | "COMPLETED" | "PARTIAL" | "FAILED";
+
+export type GmbAuditFailureReason =
+  | "location_unavailable"
+  | "account_disconnected"
+  | "google_auth_failed"
+  | "no_google_data"
+  | "internal_error"
+  | "max_attempts_exceeded";
+
+export type GmbAuditBand = "EXCELLENT" | "GOOD" | "NEEDS_ATTENTION" | "POOR" | "ACTION_REQUIRED" | "INSUFFICIENT_DATA";
+export type GmbAuditRiskGate = "NONE" | "HIGH" | "CRITICAL";
+export type GmbAuditConfidenceLabel = "HIGH" | "MEDIUM" | "LOW";
+export type GmbAuditDomain =
+  | "PROFILE"
+  | "CATEGORIES"
+  | "SERVICES"
+  | "REPUTATION"
+  | "PHOTOS"
+  | "POSTS"
+  | "LOCAL_RELEVANCE"
+  | "PERFORMANCE"
+  | "RISK";
+export type GmbAuditOutcome = "PASS" | "PARTIAL" | "FAIL" | "UNKNOWN" | "NA" | "OBSERVED";
+export type GmbAuditSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
+export type GmbAuditSourceState = "OK" | "TRUNCATED" | "FAILED" | "UNAVAILABLE" | "SKIPPED";
+/** `AI` = a validated model answer; `TEMPLATE` = the deterministic fallback (same shape). Null until finished. */
+export type GmbAuditAnalysisSource = "AI" | "TEMPLATE";
+
+/** One weighted domain. `score` is null whenever `status` is `INSUFFICIENT_DATA` — never render it as 0. */
+export interface GmbAuditDomainScore {
+  domain: GmbAuditDomain | string;
+  label: string;
+  weight: number;
+  status: "SCORED" | "INSUFFICIENT_DATA";
+  score: number | null;
+  /** 0–1 */
+  coverage: number;
+  /** 0–1 */
+  confidence: number;
+  /** Count per outcome. */
+  counts: Partial<Record<GmbAuditOutcome, number>>;
+}
+
+/** `RISK` is a gate, not a weighted domain. `failed_checks` are check ids (e.g. `RSK_001`). */
+export interface GmbAuditRiskScore {
+  domain: "RISK";
+  label: string;
+  weight: 0;
+  status: "GATE";
+  gate: GmbAuditRiskGate;
+  failed_checks: string[];
+}
+
+export interface GmbAuditSourceResult {
+  state: GmbAuditSourceState | string;
+  /** A value-free classification (`permission_denied`, `rate_limited`, `not_found`, `auth_expired`, …) or null. */
+  reason: string | null;
+  fetched_at: string | null;
+}
+
+export interface GmbAuditScore {
+  overall_score: number | null;
+  overall_band: GmbAuditBand | string;
+  action_required: boolean;
+  risk_gate: GmbAuditRiskGate | string;
+  /** 0–100 */
+  coverage_pct: number | null;
+  /** 0–1 */
+  confidence: number | null;
+  confidence_label: GmbAuditConfidenceLabel | null;
+  domain_scores: Record<string, GmbAuditDomainScore | GmbAuditRiskScore>;
+  /** Keyed by source (`PROFILE`, `CATEGORIES`, `GOOGLE_UPDATED`, `ATTRIBUTES`, `REVIEWS`, `LOCAL_POSTS`, `MEDIA`,
+   * `PERFORMANCE`, `SENDLO_CONFIG`). */
+  source_status: Record<string, GmbAuditSourceResult>;
+  finding_counts: Partial<Record<GmbAuditOutcome, number>>;
+}
+
+/** Google-derived; present only while `evidence_available` is true. */
+export interface GmbAuditBusiness {
+  name: string | null;
+  primary_category: string | null;
+  locality: string | null;
+  early_stage_profile: boolean;
+}
+
+export interface GmbAuditStatement {
+  text: string;
+  finding_ids: string[];
+}
+
+export interface GmbAuditAnalysis {
+  executive_summary: GmbAuditStatement[];
+  overall_interpretation: GmbAuditStatement;
+  strengths: GmbAuditStatement[];
+  top_priorities: Array<{
+    priority: number;
+    title: string;
+    why_it_matters: string;
+    recommended_action: string;
+    finding_ids: string[];
+  }>;
+  opportunities: GmbAuditStatement[];
+  domain_insights: Array<{ domain: GmbAuditDomain | string; text: string; finding_ids: string[] }>;
+  review_themes: Array<{
+    theme: string;
+    sentiment: "PRAISE" | "COMPLAINT" | string;
+    text: string;
+    finding_ids: string[];
+    review_refs: string[];
+  }>;
+  local_relevance_insights: GmbAuditStatement[];
+  keyword_insights: GmbAuditStatement[];
+  thirty_day_plan: Array<{ week: number; action: string; finding_ids: string[] }>;
+  /** `feature` is a Sendlo action KEY (e.g. `POST_CREATION`), the same key as a finding's `sendlo_action.key`. */
+  sendlo_actions: Array<{ feature: string; text: string; finding_ids: string[] }>;
+}
+
+export interface GmbAudit {
+  id: string;
+  location_id: string;
+  audit_type: "GMB" | string;
+  status: GmbAuditStatus | string;
+  /** Coarse stage indicator from the backend (0/25/60/80/100) — not a measured percentage. */
+  progress_pct: number;
+  is_terminal: boolean;
+  failure_reason: GmbAuditFailureReason | string | null;
+  attempt_count: number;
+  engine_version: string;
+  catalog_version: string;
+  created_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  /** Null until the audit finishes with a result (always null for FAILED). */
+  result: GmbAuditScore | null;
+  business: GmbAuditBusiness | null;
+  analysis: GmbAuditAnalysis | null;
+  analysis_source: GmbAuditAnalysisSource | string | null;
+  evidence_available: boolean;
+  evidence_expires_at: string | null;
+  result_expires_at: string | null;
+  disclaimer: string;
+}
+
+/** `POST /gmb/audits` — `created: false` means an audit for this location was already running and this IS it. */
+export interface GmbAuditCreateResult extends GmbAudit {
+  created: boolean;
+}
+
+export interface GmbAuditSendloAction {
+  key: string;
+  type: "SENDLO_AVAILABLE" | "SENDLO_FUTURE" | string;
+  feature: string;
+  label: string;
+}
+
+export interface GmbAuditFinding {
+  finding_id: string;
+  audit_id: string;
+  check_id: string;
+  rule_version: string;
+  outcome: GmbAuditOutcome | string;
+  severity: GmbAuditSeverity | string;
+  impact_area: GmbAuditDomain | string;
+  area: string;
+  title: string;
+  current_state: string;
+  recommendation: string;
+  /** 0–1 */
+  confidence: number;
+  source: string[];
+  sendlo_action: GmbAuditSendloAction | null;
+  created_at: string;
+  /** Measured Google-derived values; null once the evidence has expired. */
+  evidence: { detail: string | null; values: Record<string, unknown> } | null;
+}
+
+export interface GmbAuditFindingsResult {
+  audit_id: string;
+  status: GmbAuditStatus | string;
+  count: number;
+  findings: GmbAuditFinding[];
+}
+
+export interface GmbAuditFindingsFilter {
+  domain?: string;
+  outcome?: string;
+}
+
+/** The stable `errors[0].code` values `POST /gmb/audits` can answer 409 with. */
+export type GmbAuditError = "ACCOUNT_DISCONNECTED" | "LOCATION_CONTENT_EXPIRED";

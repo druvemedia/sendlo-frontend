@@ -5,6 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import type {
   GmbAccount,
+  GmbAudit,
+  GmbAuditAnalysis,
+  GmbAuditDomainScore,
+  GmbAuditFinding,
+  GmbAuditScore,
   GmbAutomationConsent,
   GmbAutomationSettings,
   GmbPostAutomation,
@@ -460,4 +465,161 @@ export function expectOnlyLocationIdsStored(forbidden: string[] = []) {
 /** Every key written through `Storage.prototype.setItem` (a spy's calls) is the location-only key. */
 export function expectOnlyLocationKeysWritten(calls: unknown[][]) {
   for (const [key] of calls) expect(String(key).startsWith("sendlo_gmb_active_location_")).toBe(true);
+}
+
+/* ------------------------------------------------------------------- GMB-AUDIT-1 fixtures */
+
+const AUDIT_DOMAINS: Array<[string, string, number]> = [
+  ["PROFILE", "Profile Health", 20],
+  ["CATEGORIES", "Categories", 10],
+  ["SERVICES", "Service Coverage", 10],
+  ["REPUTATION", "Reputation", 20],
+  ["PHOTOS", "Photos", 10],
+  ["POSTS", "Posts & Content", 10],
+  ["LOCAL_RELEVANCE", "Local Relevance", 5],
+  ["PERFORMANCE", "Performance", 15],
+];
+
+/** A domain score shaped exactly like `DomainScore.as_dict()`. */
+export function makeDomainScore(domain: string, over: Partial<GmbAuditDomainScore> = {}): GmbAuditDomainScore {
+  const [, label, weight] = AUDIT_DOMAINS.find(([d]) => d === domain) ?? [domain, domain, 0];
+  return {
+    domain,
+    label,
+    weight,
+    status: "SCORED",
+    score: 72,
+    coverage: 0.9,
+    confidence: 0.85,
+    counts: { PASS: 5, PARTIAL: 1, FAIL: 1, UNKNOWN: 0, NA: 0, OBSERVED: 0 },
+    ...over,
+  };
+}
+
+/** A PARTIAL-audit result as production returns it today: Performance UNAVAILABLE + INSUFFICIENT_DATA. */
+export function makeAuditResult(over: Partial<GmbAuditScore> = {}): GmbAuditScore {
+  const domain_scores: GmbAuditScore["domain_scores"] = {};
+  for (const [d] of AUDIT_DOMAINS) domain_scores[d] = makeDomainScore(d);
+  domain_scores.PERFORMANCE = makeDomainScore("PERFORMANCE", { status: "INSUFFICIENT_DATA", score: null, coverage: 0, confidence: 0 });
+  domain_scores.RISK = { domain: "RISK", label: "Risk & Policy", weight: 0, status: "GATE", gate: "NONE", failed_checks: [] };
+  return {
+    overall_score: 68,
+    overall_band: "NEEDS_ATTENTION",
+    action_required: false,
+    risk_gate: "NONE",
+    coverage_pct: 82,
+    confidence: 0.66,
+    confidence_label: "MEDIUM",
+    domain_scores,
+    source_status: {
+      PROFILE: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      CATEGORIES: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      GOOGLE_UPDATED: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      ATTRIBUTES: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      REVIEWS: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      LOCAL_POSTS: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      MEDIA: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+      PERFORMANCE: { state: "UNAVAILABLE", reason: "performance_api_not_enabled", fetched_at: null },
+      SENDLO_CONFIG: { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" },
+    },
+    finding_counts: { PASS: 60, PARTIAL: 10, FAIL: 8, UNKNOWN: 12, NA: 20, OBSERVED: 10 },
+    ...over,
+  };
+}
+
+export function makeAuditFinding(over: Partial<GmbAuditFinding> = {}): GmbAuditFinding {
+  return {
+    finding_id: "F-001",
+    audit_id: "aud-1",
+    check_id: "PRF_001",
+    rule_version: "1",
+    outcome: "FAIL",
+    severity: "HIGH",
+    impact_area: "PROFILE",
+    area: "PROFILE",
+    title: "Business description is present",
+    current_state: "Does not meet: Business description is present",
+    recommendation: "Add a business description.",
+    confidence: 1,
+    source: ["Google Business Profile"],
+    sendlo_action: null,
+    created_at: "2026-10-10T10:01:00+00:00",
+    evidence: { detail: "No description is set", values: { description_length: 0 } },
+    ...over,
+  };
+}
+
+export function makeAuditAnalysis(over: Partial<GmbAuditAnalysis> = {}): GmbAuditAnalysis {
+  return {
+    executive_summary: [{ text: "Your profile health score is 68 out of 100.", finding_ids: ["F-001"] }],
+    overall_interpretation: { text: "This reflects profile health, not search position.", finding_ids: ["F-001"] },
+    strengths: [{ text: "Your hours are complete.", finding_ids: ["F-002"] }],
+    top_priorities: [
+      {
+        priority: 1,
+        title: "Add a business description",
+        why_it_matters: "Customers read it to understand what you offer.",
+        recommended_action: "Write a short description of your services.",
+        finding_ids: ["F-001"],
+      },
+    ],
+    opportunities: [{ text: "Post more often.", finding_ids: ["F-003"] }],
+    domain_insights: [{ domain: "PROFILE", text: "The description is missing.", finding_ids: ["F-001"] }],
+    review_themes: [{ theme: "Friendly staff", sentiment: "PRAISE", text: "Customers mention friendly staff.", finding_ids: ["F-050"], review_refs: ["R1"] }],
+    local_relevance_insights: [{ text: "Your locality is set.", finding_ids: ["F-060"] }],
+    keyword_insights: [],
+    thirty_day_plan: [
+      { week: 2, action: "Publish a post.", finding_ids: ["F-003"] },
+      { week: 1, action: "Add a description.", finding_ids: ["F-001"] },
+    ],
+    sendlo_actions: [{ feature: "POST_CREATION", text: "Create a Google post with Sendlo", finding_ids: ["F-003"] }],
+    ...over,
+  };
+}
+
+/** An audit shaped exactly like `audit_dict()`; defaults to a finished PARTIAL audit with AI analysis. */
+export function makeAudit(over: Partial<GmbAudit> = {}): GmbAudit {
+  return {
+    id: "aud-1",
+    location_id: "loc-1",
+    audit_type: "GMB",
+    status: "PARTIAL",
+    progress_pct: 100,
+    is_terminal: true,
+    failure_reason: null,
+    attempt_count: 1,
+    engine_version: "1",
+    catalog_version: "1",
+    created_at: "2026-10-10T10:00:00+00:00",
+    started_at: "2026-10-10T10:00:01+00:00",
+    completed_at: "2026-10-10T10:00:40+00:00",
+    result: makeAuditResult(),
+    business: { name: "Acme Coffee", primary_category: "Coffee shop", locality: "Springfield", early_stage_profile: false },
+    analysis: makeAuditAnalysis(),
+    analysis_source: "AI",
+    evidence_available: true,
+    evidence_expires_at: "2026-11-09T10:00:00+00:00",
+    result_expires_at: "2026-11-09T10:00:40+00:00",
+    disclaimer: "This audit measures the health and completeness of your Google Business Profile. It does not measure where your business appears in Google Search or Maps.",
+    ...over,
+  };
+}
+
+/** A still-running audit at `status`. */
+export function makeRunningAudit(status: GmbAudit["status"] = "QUEUED", over: Partial<GmbAudit> = {}): GmbAudit {
+  const pct: Record<string, number> = { QUEUED: 0, COLLECTING: 25, ANALYZING: 60, AI_ANALYZING: 80 };
+  return makeAudit({
+    status,
+    progress_pct: pct[status] ?? 0,
+    is_terminal: false,
+    completed_at: null,
+    result: null,
+    business: null,
+    analysis: null,
+    analysis_source: null,
+    evidence_available: false,
+    evidence_expires_at: null,
+    result_expires_at: null,
+    ...over,
+  });
 }
