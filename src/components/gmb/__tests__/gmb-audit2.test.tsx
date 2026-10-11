@@ -98,7 +98,7 @@ describe("Deep audit — AUDIT-2 sections", () => {
     serve(makeAudit2(), AUDIT2_FINDINGS);
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "Search terms" });
-    expect(within(section).getByText(/Not search positions/)).toBeInTheDocument();
+    expect(within(section).getByText(/These are not search positions/)).toBeInTheDocument();
     expect(within(section).getByText("Fewer than 15")).toBeInTheDocument();
     expect(within(section).getByText("Top 3 of 312+ terms")).toBeInTheDocument();
     const row = within(section).getByRole("row", { name: /hair salon vashi/ });

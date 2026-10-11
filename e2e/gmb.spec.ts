@@ -2311,9 +2311,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(ai.getByText("From audit checks", { exact: true })).toHaveCount(2); // the interpretation + the week-1 risk step
       await axeClean(page, "deep audit 3.2: risk-first + labels");
 
+      // Charts re-measure asynchronously after a viewport change (ResizeObserver), so poll until layout settles
+      // (bounded) instead of sampling the one frame mid-redraw. A real overflow never settles and still fails.
       await page.setViewportSize({ width: 320, height: 900 });
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow, "deep audit report must not scroll horizontally at 320px").toBeLessThanOrEqual(1);
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), {
+          message: "deep audit report must not scroll horizontally at 320px",
+          timeout: 5_000,
+          intervals: [100, 200, 400],
+        })
+        .toBeLessThanOrEqual(1);
     });
 
     test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {

@@ -155,7 +155,8 @@ export function PerformanceSection({ audit, findings }: { audit: GmbAudit; findi
       )}
       {tiles.length > 0 && (
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Changes are observations, not a diagnosis — demand, seasons and Google itself all move these numbers.
+          Changes are observations, not a diagnosis — demand, seasons and Google itself all move these numbers. They
+          are not part of the Performance score.
         </p>
       )}
 
@@ -197,6 +198,17 @@ function countText(impressions: number | null, threshold: number | null) {
   return threshold !== null ? `Fewer than ${threshold}` : "Below Google's threshold";
 }
 
+/**
+ * Google reports one value per term for the whole requested range — the sum of each month's unique viewers
+ * (verified against the monthly API on 2026-10-11) — so the figures are period totals, never monthly values.
+ */
+export function searchTermsPeriodText(months: string | null, prevMonths: string | null): string {
+  const current = months
+    ? `Figures are totals for ${months}, adding up each month's unique viewers.`
+    : "Figures are totals for the period, adding up each month's unique viewers.";
+  return prevMonths ? `${current} Compared with ${prevMonths}.` : current;
+}
+
 export function SearchTermsSection({ audit }: { audit: GmbAudit }) {
   const kw = audit.search_keywords;
   const [query, setQuery] = useState("");
@@ -227,8 +239,8 @@ export function SearchTermsSection({ audit }: { audit: GmbAudit }) {
       title="Search terms"
       subtitle={
         <>
-          What people typed when your profile was shown{months ? `, ${months}` : ""}. Counts are monthly totals of unique
-          viewers; Google hides small counts. Not search positions.
+          What people typed when your profile was shown. {searchTermsPeriodText(months, prevMonths)} Google hides small
+          counts (shown as &ldquo;Fewer than&rdquo;). These are not search positions.
         </>
       }
     >

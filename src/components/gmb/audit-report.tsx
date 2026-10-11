@@ -47,6 +47,9 @@ function Card({ id, title, subtitle, children, className }: {
 
 function Overview({ audit, result }: { audit: GmbAudit; result: GmbAuditScore }) {
   const score = result.overall_score;
+  // A source read only in part (e.g. reviews past the page cap) still lets every check run, so coverage can be
+  // 100% — say so, rather than let the number imply every record was read.
+  const partlyRead = AUDIT_SOURCE_ORDER.filter((k) => result.source_status?.[k]?.state === "TRUNCATED");
   const conf = confidenceLabel(result.confidence);
   return (
     <section aria-labelledby="gmb-audit-overall" className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -69,7 +72,7 @@ function Overview({ audit, result }: { audit: GmbAudit; result: GmbAuditScore })
               <span className="font-medium">{auditBandLabel(result.overall_band)}</span>
             )}
           </p>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3" aria-describedby="gmb-audit-coverage-note">
             <div>
               <dt className="text-muted-foreground">Coverage</dt>
               <dd className="font-medium tabular-nums">{result.coverage_pct === null ? "—" : `${result.coverage_pct}%`}</dd>
@@ -86,6 +89,19 @@ function Overview({ audit, result }: { audit: GmbAudit; result: GmbAuditScore })
               <dd className="font-medium">{formatDateTime(audit.completed_at) ?? "—"}</dd>
             </div>
           </dl>
+          <p id="gmb-audit-coverage-note" className="text-[11px] text-muted-foreground">
+            Coverage is the share of checks that could be evaluated (weighted by importance) — not the share of your
+            Google data that was read.
+            {partlyRead.length > 0 && (
+              <>
+                {" "}
+                <span className="font-medium text-foreground">
+                  Partly read: {partlyRead.map((k) => auditSourceLabel(k)).join(", ")}
+                </span>{" "}
+                — not every item was read; see Data collected.
+              </>
+            )}
+          </p>
           {audit.business && (
             <p className="break-words text-xs text-muted-foreground">
               {[audit.business.name, audit.business.primary_category, audit.business.locality].filter(Boolean).join(" · ")}
@@ -203,6 +219,12 @@ function DomainCard({ d, unavailableReason }: { d: GmbAuditDomainScore; unavaila
         ) : (
           <p className="text-xs text-muted-foreground">
             Coverage {percent(d.coverage)} · Confidence {confidenceLabel(d.confidence)}
+          </p>
+        )}
+        {!insufficient && d.domain === "PERFORMANCE" && (
+          <p className="text-[11px] text-muted-foreground">
+            Scores whether customers call, click through to your website and ask for directions. Ups and downs are
+            shown under Performance on Google and aren&apos;t scored.
           </p>
         )}
         {!insufficient && (d.counts.FAIL ?? 0) + (d.counts.PARTIAL ?? 0) > 0 && (
