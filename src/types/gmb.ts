@@ -947,7 +947,16 @@ export interface GmbAuditStatement {
   finding_ids: string[];
 }
 
+/** GMB-AUDIT-3.2: the only sections the backend may replace wholesale with its deterministic (template) text. */
+export type GmbAuditDeterministicSection = "executive_summary" | "overall_interpretation";
+
 export interface GmbAuditAnalysis {
+  /**
+   * GMB-AUDIT-3.2 (optional; absent on older audits and on fully AI answers): sections of an AI analysis
+   * that hold the deterministic evidence-based text instead of AI text. A whole-answer fallback is
+   * `analysis_source: "TEMPLATE"` instead, never this list.
+   */
+  deterministic_sections?: Array<GmbAuditDeterministicSection | string>;
   executive_summary: GmbAuditStatement[];
   overall_interpretation: GmbAuditStatement;
   strengths: GmbAuditStatement[];
@@ -957,6 +966,16 @@ export interface GmbAuditAnalysis {
     why_it_matters: string;
     recommended_action: string;
     finding_ids: string[];
+    /** GMB-AUDIT-3.2: `true` = inserted by the backend from the finding's fixed catalogue text (a score-capping risk). */
+    deterministic?: boolean;
+    /** GMB-AUDIT-3 (added by the backend, absent on older audits): lowest confidence of the cited findings, 0–1. */
+    confidence?: number;
+    /** A cited finding has a Sendlo feature that helps with it today. */
+    sendlo_can_assist?: boolean;
+    /** Some part of the fix must be done by the owner outside Sendlo (e.g. on Google). */
+    owner_action_required?: boolean;
+    /** The cited findings' measured detail lines (at most 3). */
+    evidence?: string[];
   }>;
   opportunities: GmbAuditStatement[];
   domain_insights: Array<{ domain: GmbAuditDomain | string; text: string; finding_ids: string[] }>;
@@ -969,7 +988,8 @@ export interface GmbAuditAnalysis {
   }>;
   local_relevance_insights: GmbAuditStatement[];
   keyword_insights: GmbAuditStatement[];
-  thirty_day_plan: Array<{ week: number; action: string; finding_ids: string[] }>;
+  /** `deterministic: true` = a step the backend inserted from the audit's checks (GMB-AUDIT-3.2). */
+  thirty_day_plan: Array<{ week: number; action: string; finding_ids: string[]; deterministic?: boolean }>;
   /** `feature` is a Sendlo action KEY (e.g. `POST_CREATION`), the same key as a finding's `sendlo_action.key`. */
   sendlo_actions: Array<{ feature: string; text: string; finding_ids: string[] }>;
 }

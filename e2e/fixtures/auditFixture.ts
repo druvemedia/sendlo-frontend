@@ -73,3 +73,36 @@ export const AUDIT = {
     previous: { months: { from_month: "2026-04", to_month: "2026-06" }, terms_reported: 280,
       top: [{ keyword: "coffee springfield", impressions: 80, below_threshold: false, threshold: null }] } },
 };
+
+/**
+ * A GMB-AUDIT-3.2 audit like the 2026-10-11 production Druve run: COMPLETED, the score capped (risk gate HIGH) by
+ * a Google phone-number change. The backend put that risk at priority 1 and week 1 (`deterministic: true`), the
+ * priorities carry confidence / evidence / who-acts fields, and the overall interpretation was replaced by the
+ * template text (`deterministic_sections`).
+ */
+export const AUDIT32_FINDINGS = [
+  finding(1, "RSK_005", "RISK", "FAIL", "HIGH", "Google changed your phone number", "Google updated: phoneNumbers"),
+  ...AUDIT_FINDINGS.filter((f) => f.check_id !== "RSK_011"), // same ids as AUDIT; F-001 is now the risk
+].map((f) => ({ ...f, audit_id: "aud-e2e-32" }));
+
+export const AUDIT32 = {
+  ...AUDIT,
+  id: "aud-e2e-32",
+  status: "COMPLETED",
+  result: { ...AUDIT.result, overall_score: 59, overall_band: "NEEDS_ATTENTION", risk_gate: "HIGH" },
+  analysis: {
+    ...AUDIT.analysis,
+    deterministic_sections: ["overall_interpretation"],
+    top_priorities: [
+      { priority: 1, title: "Google changed your phone number", why_it_matters: "Google updated: phoneNumbers",
+        recommended_action: "Recommendation for google changed your phone number.", finding_ids: ["F-001"], deterministic: true,
+        confidence: 1, sendlo_can_assist: false, owner_action_required: true, evidence: ["Google updated: phoneNumbers"] },
+      { priority: 2, title: "Post again", why_it_matters: "Your last live post was 47 days ago.", recommended_action: "Publish a post every 7 days.",
+        finding_ids: ["F-004"], confidence: 0.9, sendlo_can_assist: true, owner_action_required: false, evidence: ["Last live post was 47 days ago"] },
+    ],
+    thirty_day_plan: [
+      { week: 1, action: "Recommendation for google changed your phone number.", finding_ids: ["F-001"], deterministic: true },
+      { week: 1, action: "Publish a post.", finding_ids: ["F-004"] },
+    ],
+  },
+};

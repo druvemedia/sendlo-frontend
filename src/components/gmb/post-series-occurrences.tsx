@@ -52,7 +52,7 @@ export function PostSeriesOccurrences({ seriesId, hrefForPost }: { seriesId: str
         <GmbEmptyState title="No occurrences yet" message="This series hasn't generated any drafts yet." />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-border">
-          <Table>
+          <Table scrollLabel="Occurrence history">
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>

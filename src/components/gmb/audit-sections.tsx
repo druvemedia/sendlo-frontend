@@ -7,7 +7,14 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuditOutcomeBadge } from "@/components/gmb/audit-badges";
-import { findingByCheck, formatMonthRange, formatPeriod, performanceTrendTiles } from "@/lib/gmbAudit";
+import {
+  auditSourceReason,
+  auditSourceStateLabel,
+  findingByCheck,
+  formatMonthRange,
+  formatPeriod,
+  performanceTrendTiles,
+} from "@/lib/gmbAudit";
 import type { GmbAudit, GmbAuditFinding, GmbAuditPerformanceSeries, GmbAuditPerformanceWeek } from "@/types/gmb";
 
 /**
@@ -104,7 +111,24 @@ export function PerformanceSection({ audit, findings }: { audit: GmbAudit; findi
   const tiles = useMemo(() => performanceTrendTiles(findings), [findings]);
   const [view, setView] = useState<"chart" | "table">("chart");
   const perf = audit.performance;
-  if (!perf && tiles.length === 0) return null;
+  if (!perf && tiles.length === 0) {
+    // An AUDIT-2+ audit whose Performance source wasn't collected says so (never shown as zero). AUDIT-1 audits
+    // have no PERFORMANCE source, and expired evidence is explained elsewhere — both show nothing here.
+    // `performance` is a key of every GMB-AUDIT-2+ response (null when not collected); without it this is an
+    // older response and the domain card's "Insufficient data" is the whole story, exactly as before.
+    const src = audit.result?.source_status?.PERFORMANCE;
+    if (!("performance" in audit) || audit.evidence_available === false) return null;
+    if (!src || src.state === "OK" || src.state === "TRUNCATED") return null;
+    const reason = auditSourceReason(src.reason);
+    return (
+      <Section id="gmb-audit-performance" title="Performance on Google">
+        <p role="note" className="text-sm text-muted-foreground">
+          Performance data and search terms weren&apos;t collected for this audit ({auditSourceStateLabel(src.state).toLowerCase()}
+          {reason ? ` — ${reason}` : ""}). This is missing data, not zero activity.
+        </p>
+      </Section>
+    );
+  }
   const through = perf ? formatDay(perf.data_through) : null;
 
   return (
@@ -181,7 +205,18 @@ export function SearchTermsSection({ audit }: { audit: GmbAudit }) {
     for (const r of kw?.previous?.top ?? []) map.set(r.keyword, { impressions: r.impressions, threshold: r.threshold });
     return map;
   }, [kw]);
-  if (!kw || kw.current.top.length === 0) return null;
+  if (!kw) return null; // not collected (or an AUDIT-1 audit / expired evidence) — not the same as "no terms"
+  if (kw.current.top.length === 0) {
+    const months = formatMonthRange(kw.current.months);
+    return (
+      <Section id="gmb-audit-search-terms" title="Search terms">
+        <p className="text-sm text-muted-foreground">
+          Google returned no search terms for this profile{months ? ` for ${months}` : ""}. The terms were checked —
+          this is an empty result, not missing data.
+        </p>
+      </Section>
+    );
+  }
   const rows = kw.current.top.filter((r) => r.keyword.includes(query.trim().toLowerCase()));
   const months = formatMonthRange(kw.current.months);
   const prevMonths = kw.previous ? formatMonthRange(kw.previous.months) : null;

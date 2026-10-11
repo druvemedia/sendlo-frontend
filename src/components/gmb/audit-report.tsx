@@ -127,8 +127,17 @@ function PartialNotice({ result }: { result: GmbAuditScore }) {
 
 /* --------------------------------------------------------------------------------- risk */
 
-function RiskSection({ result, findings }: { result: GmbAuditScore; findings: GmbAuditFinding[] }) {
+function RiskSection({ result, findings, analysis }: {
+  result: GmbAuditScore;
+  findings: GmbAuditFinding[];
+  analysis: GmbAuditAnalysis | null;
+}) {
   const risks = riskFindings(findings);
+  // Only claim "listed first" when the backend really put a capping risk at priority 1 — audits from before
+  // GMB-AUDIT-3 could leave it out of the priorities altogether.
+  const first = analysis?.top_priorities.length ? [...analysis.top_priorities].sort((a, b) => a.priority - b.priority)[0] : null;
+  const byId = new Map(findings.map((f) => [f.finding_id, f]));
+  const riskIsFirst = !!first && first.finding_ids.some((id) => capsScore(byId.get(id), result));
   if (result.risk_gate !== "CRITICAL" && result.risk_gate !== "HIGH" && risks.length === 0) return null;
   const critical = result.risk_gate === "CRITICAL";
   const high = result.risk_gate === "HIGH";
@@ -156,6 +165,7 @@ function RiskSection({ result, findings }: { result: GmbAuditScore; findings: Gm
           {(critical || high) && (
             <p className="text-xs text-muted-foreground">
               The health score is capped at {critical ? 40 : 70} until this is resolved.
+              {riskIsFirst && " It is listed first in your priorities below."}
             </p>
           )}
         </div>
@@ -228,9 +238,54 @@ interface PriorityItem {
   why: string | null;
   action: string;
   finding: GmbAuditFinding | undefined;
+  /** Inserted by the backend from the audit's fixed check text, not written by AI (GMB-AUDIT-3.2). */
+  fromChecks: boolean;
+  /** GMB-AUDIT-3 priority fields — `undefined` on older audits, which then fall back to the finding's own data. */
+  confidence: number | null;
+  evidence: string[];
+  ownerAction: boolean | undefined;
+  sendloCanHelp: boolean | undefined;
 }
 
-function buildPriorities(analysis: GmbAuditAnalysis | null, findings: GmbAuditFinding[]): PriorityItem[] {
+/** A failed critical/high risk check while the score is capped — the backend's risk gate (scoring.py). */
+function capsScore(f: GmbAuditFinding | undefined, result: GmbAuditScore | null): boolean {
+  return (
+    !!f &&
+    f.impact_area === "RISK" &&
+    f.outcome === "FAIL" &&
+    (f.severity === "CRITICAL" || f.severity === "HIGH") &&
+    (result?.risk_gate === "CRITICAL" || result?.risk_gate === "HIGH")
+  );
+}
+
+function Chip({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "warning" | "primary" }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+        tone === "warning" && "bg-warning/15 text-amber-800 dark:text-warning",
+        tone === "primary" && "bg-primary/10 text-primary",
+        tone === "neutral" && "bg-secondary text-muted-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * GMB-AUDIT-3.2 label for content that comes from the audit's checks rather than AI. Text, not color/icon
+ * only. Older audits never carry the flags, so they render exactly as before.
+ */
+function FromChecksLabel() {
+  return (
+    <span className="inline-flex items-center rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+      From audit checks
+    </span>
+  );
+}
+
+function buildPriorities(analysis: GmbAuditAnalysis | null, findings: GmbAuditFinding[], isAi: boolean): PriorityItem[] {
   const byId = new Map(findings.map((f) => [f.finding_id, f]));
   if (analysis && analysis.top_priorities.length > 0) {
     return [...analysis.top_priorities]
@@ -242,11 +297,28 @@ function buildPriorities(analysis: GmbAuditAnalysis | null, findings: GmbAuditFi
         why: p.why_it_matters,
         action: p.recommended_action,
         finding: p.finding_ids.map((id) => byId.get(id)).find(Boolean),
+        // Within an AI answer only: a TEMPLATE answer is evidence-based as a whole.
+        fromChecks: isAi && p.deterministic === true,
+        confidence: typeof p.confidence === "number" ? p.confidence : null,
+        evidence: Array.isArray(p.evidence) ? p.evidence.filter((e) => typeof e === "string" && e) : [],
+        ownerAction: typeof p.owner_action_required === "boolean" ? p.owner_action_required : undefined,
+        sendloCanHelp: typeof p.sendlo_can_assist === "boolean" ? p.sendlo_can_assist : undefined,
       }));
   }
   return priorityFindings(findings)
     .slice(0, 5)
-    .map((f) => ({ key: f.finding_id, title: f.title, why: f.evidence?.detail ?? null, action: f.recommendation, finding: f }));
+    .map((f) => ({
+      key: f.finding_id,
+      title: f.title,
+      why: f.evidence?.detail ?? null,
+      action: f.recommendation,
+      finding: f,
+      fromChecks: false,
+      confidence: null,
+      evidence: [],
+      ownerAction: undefined,
+      sendloCanHelp: undefined,
+    }));
 }
 
 function TopPriorities({ audit, findings, hrefFor }: {
@@ -254,18 +326,32 @@ function TopPriorities({ audit, findings, hrefFor }: {
   findings: GmbAuditFinding[];
   hrefFor: (key: string) => string | null;
 }) {
-  const items = buildPriorities(audit.analysis, findings);
+  // The backend's order is kept as-is: a score-capping risk is always priority 1 there, never re-sorted here.
+  const items = buildPriorities(audit.analysis, findings, audit.analysis_source === "AI");
+  const ownerCount = items.filter((x) => x.ownerAction === true).length;
+  const helpCount = items.filter((x) => x.sendloCanHelp === true).length;
+  const hasSplit = items.some((x) => x.ownerAction !== undefined || x.sendloCanHelp !== undefined);
   return (
-    <Card id="gmb-audit-priorities" title="Top priorities" subtitle="The most important things to fix first.">
+    <Card id="gmb-audit-priorities" title="Top priorities" subtitle="The most important things to fix first, in order.">
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">No failed or partly met checks — nothing urgent to fix.</p>
       ) : (
+        <>
+        {hasSplit && (
+          <p className="mb-2.5 text-xs text-muted-foreground">
+            {ownerCount} {ownerCount === 1 ? "needs" : "need"} action from you outside Sendlo (for example on Google) ·{" "}
+            {helpCount} Sendlo can help with
+          </p>
+        )}
         <ol className="space-y-2.5">
           {items.map((item, i) => {
             const f = item.finding;
             const lines = evidenceLines(f?.evidence?.values).slice(0, 3);
+            const capping = capsScore(f, audit.result);
+            const evidence = item.evidence.length > 0 ? item.evidence : f?.evidence?.detail ? [f.evidence.detail] : [];
+            const confidence = item.confidence ?? f?.confidence ?? null;
             return (
-              <li key={item.key} className="rounded-xl border border-border p-3">
+              <li key={item.key} className={cn("rounded-xl border p-3", capping ? "border-warning/60 bg-warning/5" : "border-border")}>
                 <div className="flex items-start gap-3">
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold">
                     {i + 1}
@@ -275,6 +361,13 @@ function TopPriorities({ audit, findings, hrefFor }: {
                       {f && <AuditSeverityBadge severity={f.severity} />}
                       {f && <AuditOutcomeBadge outcome={f.outcome} />}
                       {f && <span className="text-[11px] text-muted-foreground">{auditDomainLabel(f.impact_area, audit.result)}</span>}
+                      {item.fromChecks && <FromChecksLabel />}
+                      {capping && (
+                        <Chip tone="warning">
+                          <TriangleAlert className="size-3" aria-hidden="true" />
+                          Caps your health score — fix first
+                        </Chip>
+                      )}
                     </div>
                     <p className="break-words text-sm font-medium">{item.title}</p>
                     {f && <p className="text-xs text-muted-foreground">{f.current_state}</p>}
@@ -288,14 +381,20 @@ function TopPriorities({ audit, findings, hrefFor }: {
                       <span className="font-medium">Recommendation: </span>
                       {item.action}
                     </p>
-                    {f?.evidence?.detail && f.evidence.detail !== item.why && (
-                      <p className="text-xs">
+                    {evidence.filter((e) => e !== item.why).length > 0 && (
+                      <div className="text-xs">
                         <span className="font-medium">Evidence: </span>
-                        {f.evidence.detail}
-                      </p>
+                        {evidence.filter((e) => e !== item.why).join(" · ")}
+                      </div>
                     )}
                     {lines.length > 0 && <p className="break-words text-[11px] text-muted-foreground">{lines.join(" · ")}</p>}
-                    {f && <p className="text-[11px] text-muted-foreground">Confidence {percent(f.confidence)}</p>}
+                    {(item.ownerAction !== undefined || item.sendloCanHelp !== undefined) && (
+                      <div role="group" aria-label="Who does this" className="flex flex-wrap gap-1.5">
+                        {item.ownerAction && <Chip>You need to act (outside Sendlo)</Chip>}
+                        {item.sendloCanHelp && <Chip tone="primary">Sendlo can help</Chip>}
+                      </div>
+                    )}
+                    {confidence !== null && <p className="text-[11px] text-muted-foreground">Confidence {percent(confidence)}</p>}
                     {f && <SendloActionLine action={f.sendlo_action} hrefFor={hrefFor} />}
                   </div>
                 </div>
@@ -303,6 +402,7 @@ function TopPriorities({ audit, findings, hrefFor }: {
             );
           })}
         </ol>
+        </>
       )}
     </Card>
   );
@@ -340,6 +440,10 @@ function AnalysisSection({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key: s
     );
   }
   const plan = [...a.thirty_day_plan].sort((x, y) => x.week - y.week);
+  // GMB-AUDIT-3.2: parts of an AI answer the backend replaced with its evidence-based text. Only meaningful
+  // for AI answers — a TEMPLATE answer is labelled as a whole below.
+  const fixed = new Set(isAi ? (a.deterministic_sections ?? []) : []);
+  const anyFixed = fixed.size > 0 || (isAi && (a.top_priorities.some((p) => p.deterministic) || plan.some((w) => w.deterministic)));
   return (
     <Card
       id="gmb-audit-analysis"
@@ -351,7 +455,9 @@ function AnalysisSection({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key: s
       }
       subtitle={
         isAi
-          ? "Written by AI from the audit's findings. It explains and prioritises — the scores and findings above are the factual audit."
+          ? anyFixed
+            ? "Written by AI from the audit's findings, except parts marked \u201cFrom audit checks\u201d. The scores and findings above are the factual audit."
+            : "Written by AI from the audit's findings. It explains and prioritises — the scores and findings above are the factual audit."
           : undefined
       }
     >
@@ -364,12 +470,22 @@ function AnalysisSection({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key: s
         )}
         {a.executive_summary.length > 0 && (
           <div className="space-y-1.5 text-sm">
+            {fixed.has("executive_summary") && <FromChecksLabel />}
             {a.executive_summary.map((s, i) => (
               <p key={i} className="break-words">
                 {s.text}
               </p>
             ))}
-            {a.overall_interpretation?.text && <p className="text-muted-foreground">{a.overall_interpretation.text}</p>}
+            {a.overall_interpretation?.text && (
+              <p className="text-muted-foreground">
+                {fixed.has("overall_interpretation") && (
+                  <>
+                    <FromChecksLabel />{" "}
+                  </>
+                )}
+                {a.overall_interpretation.text}
+              </p>
+            )}
           </div>
         )}
         <StatementList title="Strengths" items={a.strengths} />
@@ -411,7 +527,15 @@ function AnalysisSection({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key: s
               {plan.map((w, i) => (
                 <li key={i} className="flex gap-2">
                   <span className="shrink-0 font-medium tabular-nums">Week {w.week}</span>
-                  <span className="min-w-0 break-words">{w.action}</span>
+                  <span className="min-w-0 break-words">
+                    {w.action}
+                    {isAi && w.deterministic && (
+                      <>
+                        {" "}
+                        <FromChecksLabel />
+                      </>
+                    )}
+                  </span>
                 </li>
               ))}
             </ol>
@@ -459,7 +583,7 @@ function SourcesSection({ result }: { result: GmbAuditScore }) {
               <span>{auditSourceLabel(k)}</span>
               <span className={cn("text-xs", ok ? "text-muted-foreground" : "text-amber-800 dark:text-warning")}>
                 {auditSourceStateLabel(s.state)}
-                {!ok && auditSourceReason(s.reason) ? ` — ${auditSourceReason(s.reason)}` : ""}
+                {(!ok || s.state === "TRUNCATED") && auditSourceReason(s.reason) ? ` — ${auditSourceReason(s.reason)}` : ""}
               </span>
             </li>
           );
@@ -483,7 +607,7 @@ export function AuditReport({ audit, hrefFor }: { audit: GmbAudit; hrefFor: (key
     <div className="space-y-4">
       {audit.status === "PARTIAL" && <PartialNotice result={result} />}
       <Overview audit={audit} result={result} />
-      <RiskSection result={result} findings={findings} />
+      <RiskSection result={result} findings={findings} analysis={audit.analysis} />
       <DomainScores result={result} />
       <TopPriorities audit={audit} findings={findings} hrefFor={hrefFor} />
       <PerformanceSection audit={audit} findings={findings} />

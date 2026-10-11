@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { AUDIT, AUDIT_FINDINGS } from "./fixtures/auditFixture";
+import { AUDIT, AUDIT32, AUDIT32_FINDINGS, AUDIT_FINDINGS } from "./fixtures/auditFixture";
 import { GmbOwnerMock, type GmbMockOptions } from "./gmbOwnerMock";
 import { CONSENT_TEXT_VERSION } from "./gmbBackendModel";
 
@@ -2292,6 +2292,28 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("table", { name: "Weekly performance" })).toBeVisible();
       await page.getByText("Posted recently", { exact: true }).last().click();
       await axeClean(page, "deep audit: data table + expanded finding");
+    });
+
+    test("deep audit (GMB-AUDIT-3.2): score-capping risk first, who-acts chips, deterministic labels, no overflow at 320px", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedAudit(AUDIT32, AUDIT32_FINDINGS);
+      await page.goto(`${LOC("loc-1", "audit")}&audit=aud-e2e-32`);
+      const priorities = page.getByRole("region", { name: "Top priorities", exact: true });
+      await expect(priorities.getByText(/Caps your health score/)).toBeVisible();
+      const first = priorities.getByRole("listitem").first();
+      await expect(first.getByText("Google changed your phone number", { exact: true })).toBeVisible();
+      await expect(first.getByText("You need to act (outside Sendlo)")).toBeVisible();
+      await expect(first.getByText("From audit checks", { exact: true })).toBeVisible();
+      await expect(priorities.getByRole("listitem").nth(1).getByText("Sendlo can help")).toBeVisible();
+      await expect(page.getByText(/It is listed first in your priorities below\./)).toBeVisible();
+      const ai = page.getByRole("region", { name: "AI analysis", exact: true });
+      await expect(ai.getByText(/except parts marked/)).toBeVisible();
+      await expect(ai.getByText("From audit checks", { exact: true })).toHaveCount(2); // the interpretation + the week-1 risk step
+      await axeClean(page, "deep audit 3.2: risk-first + labels");
+
+      await page.setViewportSize({ width: 320, height: 900 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, "deep audit report must not scroll horizontally at 320px").toBeLessThanOrEqual(1);
     });
 
     test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {
