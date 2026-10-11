@@ -176,6 +176,13 @@ export const qk = {
   // GMB-AUDIT-4 history: its own root (not under "audits", so it never collides with an audit id);
   // `gmbAuditHistoryAll` invalidates every location/filter/page.
   gmbAuditHistoryAll: () => ["gmb", "audit-history"] as const,
+  // GMB-AUDIT-5: `gmbActionsAll` invalidates every list/summary; one action has its own key.
+  gmbActionsAll: () => ["gmb", "actions"] as const,
+  gmbActions: (locationId: string, view: string, page: number, pageSize: number) =>
+    ["gmb", "actions", "list", locationId, view, page, pageSize] as const,
+  gmbActionSummary: (locationId: string) => ["gmb", "actions", "summary", locationId] as const,
+  gmbAuditScheduleOptions: () => ["gmb", "audit-schedule-options"] as const,
+  gmbAuditSchedule: (locationId: string) => ["gmb", "locations", locationId, "audit-schedule"] as const,
   gmbAuditHistory: (locationId: string, status: string, page: number, pageSize: number) =>
     ["gmb", "audit-history", locationId, status, page, pageSize] as const,
 };

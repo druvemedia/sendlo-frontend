@@ -48,6 +48,11 @@ function serve(history: (url: URL) => Response) {
       seen.push(url.search);
       return history(url);
     }),
+    // GMB-AUDIT-5: the start screen also shows the recurring-audit card (feature off, no schedule here).
+    http.get(`${GMB_BASE}/gmb/audit-schedules/options`, () =>
+      HttpResponse.json(envelope({ schedules_enabled: false, intervals: [], weekdays: [], uses_ai: false, max_schedules: 10 })),
+    ),
+    http.get(`${GMB_BASE}/gmb/locations/:id/audit-schedule`, () => HttpResponse.json(envelope(null))),
     http.get(`${GMB_BASE}/gmb/audits/:id`, () => HttpResponse.json(envelope(makeAudit({ status: "COMPLETED" })))),
     http.get(`${GMB_BASE}/gmb/audits/:id/findings`, () =>
       HttpResponse.json(envelope({ audit_id: "aud-1", status: "COMPLETED", count: 1, findings: [makeAuditFinding()] })),

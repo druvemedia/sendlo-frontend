@@ -8,6 +8,7 @@ import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { AuditStatusBadge } from "@/components/gmb/audit-badges";
 import { AuditHistory, AuditReportDownload } from "@/components/gmb/audit-history";
 import { AuditReport } from "@/components/gmb/audit-report";
+import { AuditScheduleCard } from "@/components/gmb/audit-schedule";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
 import { formatDateTime } from "@/components/gmb/format";
@@ -243,6 +244,13 @@ function AuditStart({
       {starter.error != null && (
         <StartError error={starter.error} onReconnect={onReconnect} onRefreshLocations={onRefreshLocations} refreshing={refreshing} />
       )}
+
+      <AuditScheduleCard
+        location={location}
+        onReconnect={onReconnect}
+        onRefreshLocations={onRefreshLocations}
+        refreshing={refreshing}
+      />
 
       <AuditHistory locationId={location.id} />
     </div>

@@ -879,6 +879,8 @@ export interface GmbAuditHistoryItem {
   coverage_pct: number | null;
   confidence_label: string | null;
   analysis_source: string | null;
+  /** GMB-AUDIT-5 (optional; older responses omit it): who started the run. */
+  triggered_by?: "OWNER" | "SCHEDULE";
   evidence_available: boolean;
   report_available: boolean;
   result_expires_at: string | null;
@@ -1047,6 +1049,8 @@ export interface GmbAudit {
   business: GmbAuditBusiness | null;
   analysis: GmbAuditAnalysis | null;
   analysis_source: GmbAuditAnalysisSource | string | null;
+  /** GMB-AUDIT-5 (optional; older responses omit it): who started the run. */
+  triggered_by?: "OWNER" | "SCHEDULE";
   evidence_available: boolean;
   evidence_expires_at: string | null;
   result_expires_at: string | null;
@@ -1146,3 +1150,111 @@ export interface GmbAuditFindingsFilter {
 
 /** The stable `errors[0].code` values `POST /gmb/audits` can answer 409 with. */
 export type GmbAuditError = "ACCOUNT_DISCONNECTED" | "LOCATION_CONTENT_EXPIRED";
+
+// ---------------------------------------------------------------------------------------------------------
+// GMB-AUDIT-5: Action Center + recurring audits
+// ---------------------------------------------------------------------------------------------------------
+
+/** The owner's lifecycle — changed only by the owner. COMPLETED = "I did it", never "it is fixed". */
+export type GmbActionStatus = "OPEN" | "IN_PROGRESS" | "COMPLETED" | "DISMISSED";
+/** What later audits say — changed only by audits. VERIFIED_FIXED is final for that action. */
+export type GmbActionVerification = "PENDING" | "STILL_DETECTED" | "VERIFIED_FIXED";
+export type GmbActionView = "open" | "completed" | "dismissed" | "fixed" | "all";
+export type GmbActionDismissReason = "NOT_APPLICABLE" | "ALREADY_HANDLED" | "NOT_A_PRIORITY";
+
+export interface GmbAuditAction {
+  id: string;
+  location_id: string;
+  check_id: string;
+  severity: GmbAuditSeverity | string;
+  impact_area: string;
+  area: string;
+  title: string;
+  recommendation: string;
+  sendlo_action: GmbAuditSendloAction | null;
+  last_outcome: "FAIL" | "PARTIAL" | string;
+  status: GmbActionStatus;
+  status_changed_at: string | null;
+  completed_at: string | null;
+  dismissed_at: string | null;
+  dismiss_reason: GmbActionDismissReason | null;
+  verification: GmbActionVerification;
+  verified_at: string | null;
+  verified_by_audit_id: string | null;
+  first_detected_at: string;
+  last_detected_at: string;
+  times_detected: number;
+  /** The latest audit that detected it; `audit_id` is null once that audit has expired (30-day results). */
+  source: {
+    audit_id: string | null;
+    finding_id: string;
+    audit_available: boolean;
+    first_audit_id: string | null;
+    first_finding_id: string;
+  };
+  expires_at: string;
+  version: number;
+}
+
+export interface GmbActionSummary {
+  open: number;
+  completed: number;
+  dismissed: number;
+  fixed: number;
+}
+
+export interface GmbActionStatusInput {
+  status: GmbActionStatus;
+  dismiss_reason?: GmbActionDismissReason;
+  expected_version?: number;
+}
+
+export type GmbAuditScheduleStatus = "ACTIVE" | "PAUSED" | "CANCELLED";
+export type GmbAuditScheduleWeekday = "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN";
+export type GmbAuditScheduleInterval = 1 | 2 | 4;
+
+export interface GmbAuditSchedule {
+  id: string;
+  location_id: string;
+  status: GmbAuditScheduleStatus;
+  /** OWNER | ACCOUNT_DISCONNECTED | LOCATION_CONTENT_EXPIRED | LOCATION_UNAVAILABLE | CONSECUTIVE_FAILURES */
+  paused_reason: string | null;
+  interval_weeks: GmbAuditScheduleInterval;
+  weekday: GmbAuditScheduleWeekday;
+  local_time: string;
+  time_zone: string;
+  next_run_at: string | null;
+  /** "YYYY-MM-DDTHH:MM" in the schedule's own time zone. */
+  next_run_local: string | null;
+  next_run_utc_offset: string | null;
+  last_run_at: string | null;
+  /** QUEUED | COMPLETED | PARTIAL | FAILED | SKIPPED | WITHDRAWN */
+  last_run_status: string | null;
+  last_run_reason: string | null;
+  last_audit_id: string | null;
+  consecutive_failures: number;
+  runs_queued: number;
+  usage: { estimated_runs_per_month: number; uses_ai: boolean };
+  schedules_enabled: boolean;
+  paused_at: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface GmbAuditScheduleOptions {
+  schedules_enabled: boolean;
+  intervals: Array<{ interval_weeks: GmbAuditScheduleInterval; estimated_runs_per_month: number }>;
+  weekdays: GmbAuditScheduleWeekday[];
+  uses_ai: boolean;
+  max_schedules: number;
+}
+
+export interface GmbAuditScheduleInput {
+  interval_weeks: GmbAuditScheduleInterval;
+  weekday: GmbAuditScheduleWeekday;
+  local_time: string;
+  time_zone: string;
+  expected_version?: number;
+}

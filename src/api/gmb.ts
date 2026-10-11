@@ -13,6 +13,13 @@ import type {
   GmbAuditFindingsResult,
   GmbAuditHistoryItem,
   GmbAuditHistoryQuery,
+  GmbAuditAction,
+  GmbActionStatusInput,
+  GmbActionSummary,
+  GmbActionView,
+  GmbAuditSchedule,
+  GmbAuditScheduleInput,
+  GmbAuditScheduleOptions,
   GmbAutomationSettings,
   GmbAutomationSettingsInput,
   GmbBusinessContext,
@@ -510,4 +517,55 @@ export const gmb = {
     const qs = q.toString();
     return apiRequest<GmbAuditFindingsResult>(BASE, `/gmb/audits/${auditId}/findings${qs ? `?${qs}` : ""}`);
   },
+
+  // ----------------------------------------------------------------- GMB-AUDIT-5: Action Center
+  /** The owner's actions, severity first. `view` = open | completed | dismissed | fixed | all. */
+  listActions: ({ locationId, view, page, pageSize }: { locationId?: string; view: GmbActionView; page: number; pageSize: number }) => {
+    const q = new URLSearchParams({ view, page: String(page), page_size: String(pageSize) });
+    if (locationId) q.set("location_id", locationId);
+    return apiRequestWithMeta<GmbAuditAction[]>(BASE, `/gmb/actions?${q.toString()}`).then(
+      ({ data, metadata }): GmbPagedResult<GmbAuditAction> => ({
+        items: data ?? [],
+        meta: {
+          page: metadata?.page ?? page,
+          page_size: metadata?.page_size ?? pageSize,
+          total: metadata?.total ?? (data ?? []).length,
+        },
+      }),
+    );
+  },
+
+  getActionSummary: (locationId?: string) =>
+    apiRequest<GmbActionSummary>(BASE, `/gmb/actions/summary${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ""}`),
+
+  getAction: (actionId: string) => apiRequest<GmbAuditAction>(BASE, `/gmb/actions/${actionId}`),
+
+  /** 409 INVALID_STATUS_TRANSITION / VERSION_CONFLICT / ACTION_VERIFIED_FIXED; same status = no-op. */
+  updateActionStatus: (actionId: string, input: GmbActionStatusInput) =>
+    apiRequest<GmbAuditAction>(BASE, `/gmb/actions/${actionId}`, { method: "PATCH", body: input }),
+
+  // ------------------------------------------------------------- GMB-AUDIT-5: recurring audits
+  getAuditScheduleOptions: () => apiRequest<GmbAuditScheduleOptions>(BASE, "/gmb/audit-schedules/options"),
+
+  /** The location's live schedule, or null when it has none. */
+  getLocationAuditSchedule: (locationId: string) =>
+    apiRequest<GmbAuditSchedule | null>(BASE, `/gmb/locations/${locationId}/audit-schedule`),
+
+  /** 409 SCHEDULES_DISABLED / SCHEDULE_EXISTS / SCHEDULE_LIMIT_REACHED / ACCOUNT_DISCONNECTED / LOCATION_CONTENT_EXPIRED. */
+  createAuditSchedule: (locationId: string, input: GmbAuditScheduleInput) =>
+    apiRequest<GmbAuditSchedule>(BASE, `/gmb/locations/${locationId}/audit-schedule`, { method: "POST", body: input }),
+
+  updateAuditSchedule: (scheduleId: string, input: GmbAuditScheduleInput) =>
+    apiRequest<GmbAuditSchedule>(BASE, `/gmb/audit-schedules/${scheduleId}`, { method: "PUT", body: input }),
+
+  /** No body. Withdraws a scheduled run that has not started yet. */
+  pauseAuditSchedule: (scheduleId: string) =>
+    apiRequest<GmbAuditSchedule>(BASE, `/gmb/audit-schedules/${scheduleId}/pause`, { method: "POST" }),
+
+  resumeAuditSchedule: (scheduleId: string) =>
+    apiRequest<GmbAuditSchedule>(BASE, `/gmb/audit-schedules/${scheduleId}/resume`, { method: "POST" }),
+
+  /** No body. Terminal: a cancelled schedule cannot be resumed; create a new one instead. */
+  cancelAuditSchedule: (scheduleId: string) =>
+    apiRequest<GmbAuditSchedule>(BASE, `/gmb/audit-schedules/${scheduleId}`, { method: "DELETE" }),
 };

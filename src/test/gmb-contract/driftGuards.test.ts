@@ -81,8 +81,20 @@ describe("A. every src/api/gmb.ts endpoint has a mock handler", () => {
       // GMB-AUDIT-4: audit history + report download.
       () => gmb.listAudits({ locationId: "loc-1", page: 1, pageSize: 10 }),
       () => gmb.downloadAuditReport("aud-1"),
+      // GMB-AUDIT-5: Action Center + recurring audits.
+      () => gmb.listActions({ locationId: "loc-1", view: "open", page: 1, pageSize: 10 }),
+      () => gmb.getActionSummary("loc-1"),
+      () => gmb.getAction("act-1"),
+      () => gmb.updateActionStatus("act-1", { status: "IN_PROGRESS" }),
+      () => gmb.getAuditScheduleOptions(),
+      () => gmb.getLocationAuditSchedule("loc-1"),
+      () => gmb.createAuditSchedule("loc-1", { interval_weeks: 1, weekday: "MON", local_time: "09:00", time_zone: "UTC" }),
+      () => gmb.updateAuditSchedule("sch-1", { interval_weeks: 2, weekday: "TUE", local_time: "10:00", time_zone: "UTC" }),
+      () => gmb.pauseAuditSchedule("sch-1"),
+      () => gmb.resumeAuditSchedule("sch-1"),
+      () => gmb.cancelAuditSchedule("sch-1"),
     ];
-    expect(calls).toHaveLength(42); // the listed functions (`uploadLocationLogo` is proven separately in "F")
+    expect(calls).toHaveLength(53); // the listed functions (`uploadLocationLogo` is proven separately in "F")
 
     for (const call of calls) {
       await call().catch(() => undefined); // some legitimately 4xx (e.g. a second approve) — only routing matters here

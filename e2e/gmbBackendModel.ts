@@ -20,7 +20,7 @@
  * This file must stay importable from vitest, so it may only `import type` from anything framework-specific.
  */
 
-import type { GmbAudit, GmbAuditHistoryItem } from "../src/types/gmb";
+import type { GmbAudit, GmbAuditAction, GmbAuditHistoryItem, GmbAuditSchedule } from "../src/types/gmb";
 
 export const BACKEND_COMMIT = "cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2";
 /** GMB-I1-PHASE-2 ("gmb - harden review sync pending"): the review-sync-specific behavior below
@@ -410,6 +410,25 @@ export const SCHEMAS = {
       end_date: { kind: "str", nullable: true },
       max_occurrences: { kind: "int", nullable: true },
       template: { kind: "any", nullable: true },
+    },
+  } as BodySchema,
+  // GMB-AUDIT-5
+  actionStatus: {
+    extra: "forbid",
+    fields: {
+      status: { kind: "enum", values: ["OPEN", "IN_PROGRESS", "COMPLETED", "DISMISSED"], required: true },
+      dismiss_reason: { kind: "enum", values: ["NOT_APPLICABLE", "ALREADY_HANDLED", "NOT_A_PRIORITY"], nullable: true },
+      expected_version: { kind: "int", nullable: true },
+    },
+  } as BodySchema,
+  auditSchedule: {
+    extra: "forbid",
+    fields: {
+      interval_weeks: { kind: "int", required: true },
+      weekday: { kind: "enum", values: ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], required: true },
+      local_time: { kind: "str", required: true },
+      time_zone: { kind: "str", maxLength: 64, required: true },
+      expected_version: { kind: "int", nullable: true },
     },
   } as BodySchema,
   seriesUpdate: {
@@ -1195,6 +1214,18 @@ export class GmbBackendModel {
       R("downloadAuditReport", "GET", `${P}/audits/${ID}/report\\.pdf`, { handler: (c) => this.auditReport(c.params[0]) }),
       R("getAudit", "GET", `${P}/audits/${ID}`, { handler: (c) => this.getAudit(c.params[0]) }),
       R("getAuditFindings", "GET", `${P}/audits/${ID}/findings`, { handler: (c) => this.getAuditFindings(c.params[0], c.q) }),
+      // GMB-AUDIT-5: Action Center (SEEDED actions; the mock runs no follow-up worker) + recurring audits.
+      R("listActions", "GET", `${P}/actions`, { handler: (c) => this.listActions(c.q) }),
+      R("getActionSummary", "GET", `${P}/actions/summary`, { handler: (c) => this.actionSummary(c.q) }),
+      R("getAction", "GET", `${P}/actions/${ID}`, { handler: (c) => this.getAction(c.params[0]) }),
+      R("updateActionStatus", "PATCH", `${P}/actions/${ID}`, { body: "required", schema: SCHEMAS.actionStatus, limit: [60, 60], handler: (c) => this.patchAction(c.params[0], c.body) }),
+      R("getAuditScheduleOptions", "GET", `${P}/audit-schedules/options`, { handler: () => ({ status: 200, body: success(this.scheduleOptions()) }) }),
+      R("getLocationAuditSchedule", "GET", `${P}/locations/${ID}/audit-schedule`, { handler: (c) => this.getLocationSchedule(c.params[0]) }),
+      R("createAuditSchedule", "POST", `${P}/locations/${ID}/audit-schedule`, { body: "required", schema: SCHEMAS.auditSchedule, limit: [10, 60], handler: (c) => this.createAuditSchedule(c.params[0], c.body) }),
+      R("updateAuditSchedule", "PUT", `${P}/audit-schedules/${ID}`, { body: "required", schema: SCHEMAS.auditSchedule, limit: [20, 60], handler: (c) => this.updateAuditSchedule(c.params[0], c.body) }),
+      R("pauseAuditSchedule", "POST", `${P}/audit-schedules/${ID}/pause`, { limit: [10, 60], handler: (c) => this.setScheduleState(c.params[0], "pause") }),
+      R("resumeAuditSchedule", "POST", `${P}/audit-schedules/${ID}/resume`, { limit: [10, 60], handler: (c) => this.setScheduleState(c.params[0], "resume") }),
+      R("cancelAuditSchedule", "DELETE", `${P}/audit-schedules/${ID}`, { limit: [10, 60], handler: (c) => this.setScheduleState(c.params[0], "cancel") }),
       R("getServices", "GET", `${P}/locations/${ID}/services`, { handler: (c) => this.getServices(c.params[0]) }),
       R("getPostAutomation", "GET", `${P}/locations/${ID}/automation/posts`, { handler: (c) => this.getPostAutomation(c.params[0]) }),
       R("updateAutomationSettings", "PUT", `${P}/locations/${ID}/automation`, { body: "required", schema: SCHEMAS.automation, handler: (c) => this.putAutomation(c.params[0], c.body) }),
@@ -1349,6 +1380,178 @@ export class GmbBackendModel {
     const a = this.audits[auditId];
     return a ? { status: 200, body: success(a.audit) } : notFound("Audit not found");
   }
+  /* ------------------------------------------------------------------ GMB-AUDIT-5 Action Center */
+  actions: Record<string, GmbAuditAction> = {};
+  schedulesEnabled = true;
+  auditSchedules: Record<string, GmbAuditSchedule> = {};
+
+  seedAction(over: Partial<GmbAuditAction> & { id: string; location_id: string }): GmbAuditAction {
+    const a: GmbAuditAction = {
+      check_id: "PRF_001", severity: "HIGH", impact_area: "PROFILE", area: "PROFILE", title: "Add your business hours",
+      recommendation: "Add regular opening hours so customers know when you're open.", sendlo_action: null,
+      last_outcome: "FAIL", status: "OPEN", status_changed_at: null, completed_at: null, dismissed_at: null,
+      dismiss_reason: null, verification: "PENDING", verified_at: null, verified_by_audit_id: null,
+      first_detected_at: "2026-10-10T10:00:40+00:00", last_detected_at: "2026-10-10T10:00:40+00:00", times_detected: 1,
+      source: { audit_id: "aud-e2e", finding_id: "F-001", audit_available: true, first_audit_id: "aud-e2e", first_finding_id: "F-001" },
+      expires_at: "2026-11-09T10:00:40+00:00", version: 1,
+      ...over,
+    };
+    this.actions[a.id] = a;
+    return a;
+  }
+
+  private static readonly SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+
+  private inView(a: GmbAuditAction, view: string): boolean {
+    const live = a.verification !== "VERIFIED_FIXED";
+    if (view === "open") return live && (a.status === "OPEN" || a.status === "IN_PROGRESS");
+    if (view === "completed") return live && a.status === "COMPLETED";
+    if (view === "dismissed") return live && a.status === "DISMISSED";
+    if (view === "fixed") return !live;
+    return true;
+  }
+
+  private listActions(q: URLSearchParams): ModelResponse {
+    const view = q.get("view") ?? "open";
+    if (!["open", "completed", "dismissed", "fixed", "all"].includes(view)) return serviceInvalid("Unknown Action Center view");
+    const page = Math.max(1, Number(q.get("page") ?? 1));
+    const pageSize = Math.min(50, Math.max(1, Number(q.get("page_size") ?? 20)));
+    const rank = GmbBackendModel.SEVERITY_RANK;
+    const rows = Object.values(this.actions)
+      .filter((a) => (!q.get("location_id") || a.location_id === q.get("location_id")) && this.inView(a, view))
+      .sort((x, y) => (rank[x.severity] ?? 9) - (rank[y.severity] ?? 9) || y.last_detected_at.localeCompare(x.last_detected_at));
+    return { status: 200, body: paged(rows.slice((page - 1) * pageSize, page * pageSize), page, pageSize, rows.length) };
+  }
+
+  private actionSummary(q: URLSearchParams): ModelResponse {
+    const rows = Object.values(this.actions).filter((a) => !q.get("location_id") || a.location_id === q.get("location_id"));
+    const count = (v: string) => rows.filter((a) => this.inView(a, v)).length;
+    return { status: 200, body: success({ open: count("open"), completed: count("completed"), dismissed: count("dismissed"), fixed: count("fixed") }) };
+  }
+
+  private getAction(id: string): ModelResponse {
+    const a = this.actions[id];
+    return a ? { status: 200, body: success(a) } : notFound("Action not found");
+  }
+
+  private static readonly TRANSITIONS: Record<string, string[]> = {
+    OPEN: ["IN_PROGRESS", "COMPLETED", "DISMISSED"],
+    IN_PROGRESS: ["OPEN", "COMPLETED", "DISMISSED"],
+    COMPLETED: ["OPEN"],
+    DISMISSED: ["OPEN"],
+  };
+
+  private patchAction(id: string, body: unknown): ModelResponse {
+    const a = this.actions[id];
+    if (!a) return notFound("Action not found");
+    const b = body as { status: GmbAuditAction["status"]; dismiss_reason?: GmbAuditAction["dismiss_reason"]; expected_version?: number | null };
+    if (b.dismiss_reason && b.status !== "DISMISSED") return serviceInvalid("dismiss_reason is only allowed when dismissing");
+    if (a.verification === "VERIFIED_FIXED") return appError(409, "ACTION_VERIFIED_FIXED", "Verified fixed");
+    if (b.expected_version != null && b.expected_version !== a.version) return appError(409, "VERSION_CONFLICT", "Changed elsewhere");
+    if (a.status === b.status) return { status: 200, body: success(a) };
+    if (!GmbBackendModel.TRANSITIONS[a.status].includes(b.status)) return appError(409, "INVALID_STATUS_TRANSITION", "Not allowed");
+    const now = new Date().toISOString();
+    const next: GmbAuditAction = { ...a, status: b.status, status_changed_at: now, version: a.version + 1 };
+    if (b.status === "COMPLETED") next.completed_at = now;
+    if (b.status === "DISMISSED") Object.assign(next, { dismissed_at: now, dismiss_reason: b.dismiss_reason ?? null });
+    if (b.status === "OPEN" || b.status === "IN_PROGRESS") Object.assign(next, { completed_at: null, dismissed_at: null, dismiss_reason: null });
+    this.actions[id] = next;
+    return { status: 200, body: success(next) };
+  }
+
+  /* --------------------------------------------------------------- GMB-AUDIT-5 recurring audits */
+  private scheduleOptions() {
+    return {
+      schedules_enabled: this.schedulesEnabled,
+      intervals: [
+        { interval_weeks: 1, estimated_runs_per_month: 4.3 },
+        { interval_weeks: 2, estimated_runs_per_month: 2.1 },
+        { interval_weeks: 4, estimated_runs_per_month: 1.1 },
+      ],
+      weekdays: ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"],
+      uses_ai: false,
+      max_schedules: 10,
+    };
+  }
+
+  seedAuditSchedule(over: Partial<GmbAuditSchedule> & { id: string; location_id: string }): GmbAuditSchedule {
+    const s: GmbAuditSchedule = {
+      status: "ACTIVE", paused_reason: null, interval_weeks: 1, weekday: "MON", local_time: "09:00", time_zone: "Asia/Kolkata",
+      next_run_at: "2026-10-12T03:30:00+00:00", next_run_local: "2026-10-12T09:00", next_run_utc_offset: "+05:30",
+      last_run_at: null, last_run_status: null, last_run_reason: null, last_audit_id: null, consecutive_failures: 0,
+      runs_queued: 0, usage: { estimated_runs_per_month: 4.3, uses_ai: false }, schedules_enabled: this.schedulesEnabled,
+      paused_at: null, cancelled_at: null, created_at: "2026-10-11T00:00:00+00:00", updated_at: "2026-10-11T00:00:00+00:00",
+      version: 1,
+      ...over,
+    };
+    this.auditSchedules[s.id] = s;
+    return s;
+  }
+
+  private liveSchedule(locationId: string): GmbAuditSchedule | undefined {
+    return Object.values(this.auditSchedules).find((s) => s.location_id === locationId && s.status !== "CANCELLED");
+  }
+
+  private getLocationSchedule(locationId: string): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    return { status: 200, body: success(this.liveSchedule(locationId) ?? null) };
+  }
+
+  private schedulePattern(b: { interval_weeks: number; weekday: GmbAuditSchedule["weekday"]; local_time: string; time_zone: string }) {
+    if (![1, 2, 4].includes(b.interval_weeks)) return serviceInvalid("interval_weeks must be 1, 2 or 4");
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.local_time)) return serviceInvalid("local_time must be HH:MM");
+    const runs = { 1: 4.3, 2: 2.1, 4: 1.1 }[b.interval_weeks as 1 | 2 | 4];
+    return {
+      interval_weeks: b.interval_weeks as GmbAuditSchedule["interval_weeks"], weekday: b.weekday, local_time: b.local_time,
+      time_zone: b.time_zone, next_run_local: `2026-10-19T${b.local_time}`, next_run_at: "2026-10-19T03:30:00+00:00",
+      usage: { estimated_runs_per_month: runs, uses_ai: false },
+    };
+  }
+
+  private createAuditSchedule(locationId: string, body: unknown): ModelResponse {
+    if (!this.location(locationId)) return notFound(GmbBackendModel.NO_LOCATION);
+    if (!this.schedulesEnabled) return appError(409, "SCHEDULES_DISABLED", "Recurring audits are not available yet");
+    if (this.liveSchedule(locationId)) return appError(409, "SCHEDULE_EXISTS", "Already scheduled");
+    const pattern = this.schedulePattern(body as never);
+    if ("status" in pattern) return pattern;
+    const s = this.seedAuditSchedule({ id: `sch-${Object.keys(this.auditSchedules).length + 1}`, location_id: locationId, ...pattern });
+    return { status: 201, body: success(s) };
+  }
+
+  private updateAuditSchedule(id: string, body: unknown): ModelResponse {
+    const s = this.auditSchedules[id];
+    if (!s) return notFound("Audit schedule not found");
+    if (s.status === "CANCELLED") return appError(409, "SCHEDULE_CANCELLED", "Cancelled");
+    const b = body as { expected_version?: number | null };
+    if (b.expected_version != null && b.expected_version !== s.version) return appError(409, "VERSION_CONFLICT", "Changed elsewhere");
+    const pattern = this.schedulePattern(body as never);
+    if ("status" in pattern) return pattern;
+    const next = { ...s, ...pattern, version: s.version + 1, ...(s.status === "ACTIVE" ? {} : { next_run_at: null, next_run_local: null }) };
+    this.auditSchedules[id] = next;
+    return { status: 200, body: success(next) };
+  }
+
+  private setScheduleState(id: string, op: "pause" | "resume" | "cancel"): ModelResponse {
+    const s = this.auditSchedules[id];
+    if (!s) return notFound("Audit schedule not found");
+    const now = new Date().toISOString();
+    let next: GmbAuditSchedule = s;
+    if (op === "pause") {
+      if (s.status === "CANCELLED") return appError(409, "INVALID_SCHEDULE_STATE", "Only an active schedule can be paused");
+      next = { ...s, status: "PAUSED", paused_reason: "OWNER", paused_at: now, next_run_at: null, next_run_local: null };
+    } else if (op === "resume") {
+      if (!this.schedulesEnabled) return appError(409, "SCHEDULES_DISABLED", "Recurring audits are not available yet");
+      if (s.status === "CANCELLED") return appError(409, "INVALID_SCHEDULE_STATE", "Only a paused schedule can be resumed");
+      next = { ...s, status: "ACTIVE", paused_reason: null, paused_at: null, consecutive_failures: 0,
+               next_run_at: "2026-10-19T03:30:00+00:00", next_run_local: `2026-10-19T${s.local_time}` };
+    } else if (s.status !== "CANCELLED") {
+      next = { ...s, status: "CANCELLED", cancelled_at: now, next_run_at: null, next_run_local: null };
+    }
+    next = next === s ? s : { ...next, version: s.version + 1 };
+    this.auditSchedules[id] = next;
+    return { status: 200, body: success(next) };
+  }
+
   /** GET /audits: seeded audits newest first, as `GmbAuditHistoryItem`s (location/status filters, paging). */
   private listAudits(q: URLSearchParams): ModelResponse {
     const page = Math.max(1, Number(q.get("page") ?? 1));

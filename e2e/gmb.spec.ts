@@ -2355,6 +2355,76 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect((await fromAudit).suggestedFilename()).toBe("sendlo-gmb-audit-2026-10-10.pdf");
     });
 
+    test("Action Center (GMB-AUDIT-5): list, status change, dismiss dialog, views, no overflow at 320px", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedAudit(AUDIT, AUDIT_FINDINGS);
+      mock.seedAction({ id: "act-1", location_id: "loc-1" });
+      mock.seedAction({ id: "act-2", location_id: "loc-1", title: "Reply to recent reviews", severity: "MEDIUM", status: "COMPLETED",
+                        verification: "STILL_DETECTED", times_detected: 2 });
+      mock.seedAction({ id: "act-3", location_id: "loc-1", title: "Add a logo", severity: "LOW", verification: "VERIFIED_FIXED",
+                        verified_at: "2026-10-11T10:00:00+00:00" });
+      await page.goto(LOC("loc-1", "actions"));
+      const center = page.getByRole("region", { name: "Action Center" });
+      await expect(center.getByRole("listitem")).toHaveCount(1);
+      await axeClean(page, "action center: to do");
+
+      const item = center.getByRole("listitem").first();
+      await item.getByRole("button", { name: "Start" }).click();
+      await expect(item.getByRole("status")).toHaveText("Marked in progress.");
+      await item.getByRole("button", { name: "Dismiss" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await axeClean(page, "action center: dismiss dialog");
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+
+      await center.getByRole("button", { name: /Marked done/ }).click();
+      await expect(center.getByText("You marked this done, but the latest audit still found it")).toBeVisible();
+      await center.getByRole("button", { name: /Verified fixed/ }).click();
+      await expect(center.getByText("Verified fixed by a later audit")).toBeVisible();
+      await axeClean(page, "action center: verified fixed");
+
+      await page.setViewportSize({ width: 320, height: 900 });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), {
+          message: "Action Center must not scroll horizontally at 320px",
+          timeout: 5_000,
+          intervals: [100, 200, 400],
+        })
+        .toBeLessThanOrEqual(1);
+      await axeClean(page, "action center at 320px");
+    });
+
+    test("recurring audits (GMB-AUDIT-5): set up, details, pause, turn off, no overflow at 320px", async ({ page }) => {
+      await start(page);
+      await page.goto(LOC("loc-1", "audit"));
+      const card = page.getByRole("region", { name: "Recurring audits" });
+      await card.getByRole("button", { name: "Set up recurring audits" }).click();
+      await card.getByLabel("How often").selectOption("2");
+      await expect(card.getByText(/About 2.1 audits a month/)).toBeVisible();
+      await axeClean(page, "recurring audits: set-up form");
+      await card.getByRole("button", { name: "Turn on recurring audits" }).click();
+      await expect(card.getByText(/Every 2 weeks on Monday at 09:00/)).toBeVisible();
+      await axeClean(page, "recurring audits: active");
+
+      await card.getByRole("button", { name: /Pause/ }).click();
+      await expect(card.getByText("Paused by you.")).toBeVisible();
+
+      await page.setViewportSize({ width: 320, height: 900 });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), {
+          message: "recurring audits must not scroll horizontally at 320px",
+          timeout: 5_000,
+          intervals: [100, 200, 400],
+        })
+        .toBeLessThanOrEqual(1);
+      await axeClean(page, "recurring audits: paused at 320px");
+
+      await card.getByRole("button", { name: "Turn off" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await axeClean(page, "recurring audits: turn-off confirmation");
+      await page.getByRole("alertdialog").getByRole("button", { name: "Turn off" }).click();
+      await expect(card.getByRole("button", { name: "Set up recurring audits" })).toBeVisible();
+    });
+
     test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {
       const { mock } = await start(page);
       mock.seedSeries({ id: "series-a11y", gmb_location_id: "loc-1", status: "PAUSED", paused_reason: "CONSECUTIVE_FAILURES" });

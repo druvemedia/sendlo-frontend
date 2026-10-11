@@ -3,8 +3,8 @@
 import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "audit";
-export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series", "audit"];
+export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "audit" | "actions";
+export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series", "audit", "actions"];
 
 /**
  * The `/gmb` workspace state lives entirely in the URL query

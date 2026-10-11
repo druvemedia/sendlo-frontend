@@ -118,6 +118,9 @@ function HistoryRow({ item }: { item: GmbAuditHistoryItem }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium tabular-nums">{when}</span>
           <AuditStatusBadge status={item.status} />
+          {item.triggered_by === "SCHEDULE" && (
+            <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-secondary-foreground">Scheduled</span>
+          )}
         </div>
         <p className="text-xs text-muted-foreground">
           {scoreText(item)}

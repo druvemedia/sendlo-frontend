@@ -61,6 +61,11 @@ function serve(over: { location?: ReturnType<typeof makeLocation>; audit?: GmbAu
     http.get(`${GMB_BASE}/gmb/accounts/acc-1/locations`, () => HttpResponse.json(envelope([over.location ?? makeLocation({ enabled: true })]))),
     // GMB-AUDIT-4: the start screen also shows this location's audit history (empty here).
     http.get(`${GMB_BASE}/gmb/audits`, () => HttpResponse.json(envelope([]))),
+    // GMB-AUDIT-5: the start screen also shows the recurring-audit card (feature off, no schedule here).
+    http.get(`${GMB_BASE}/gmb/audit-schedules/options`, () =>
+      HttpResponse.json(envelope({ schedules_enabled: false, intervals: [], weekdays: [], uses_ai: false, max_schedules: 10 })),
+    ),
+    http.get(`${GMB_BASE}/gmb/locations/:id/audit-schedule`, () => HttpResponse.json(envelope(null))),
     http.get(`${GMB_BASE}/gmb/audits/:id`, () => {
       const a = typeof over.audit === "function" ? over.audit() : over.audit ?? makeAudit();
       return a instanceof Response ? a : HttpResponse.json(envelope(a));
