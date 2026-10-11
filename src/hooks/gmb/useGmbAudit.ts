@@ -6,7 +6,7 @@ import { qk } from "@/lib/queryKeys";
 import { auditPollInterval, isAuditActive, rememberAudit } from "@/lib/gmbAudit";
 import { ApiError } from "@/services/error";
 import { useAuthStore } from "@/store/authStore";
-import type { GmbAudit } from "@/types/gmb";
+import type { GmbAudit, GmbAuditStatus } from "@/types/gmb";
 
 /**
  * One audit, polled while the backend reports an active status (QUEUED → COLLECTING → ANALYZING →
@@ -64,6 +64,57 @@ export function useCreateGmbAudit() {
       delete (audit as Partial<typeof result>).created;
       qc.setQueryData<GmbAudit>(qk.gmbAudit(audit.id), audit);
       rememberAudit(audit.location_id, audit.id);
+      void qc.invalidateQueries({ queryKey: qk.gmbAuditHistoryAll() });
     },
+  });
+}
+
+export const AUDIT_HISTORY_PAGE_SIZE = 10;
+
+/**
+ * GMB-AUDIT-4: one page of the caller's audit history for a location (newest first). Server-side ownership;
+ * kept briefly fresh so a just-finished audit appears, with no automatic polling of its own.
+ */
+export function useGmbAuditHistory(locationId: string | undefined, page: number, status: GmbAuditStatus | undefined) {
+  const authStatus = useAuthStore((s) => s.status);
+  return useQuery({
+    queryKey: qk.gmbAuditHistory(locationId ?? "", status ?? "", page, AUDIT_HISTORY_PAGE_SIZE),
+    queryFn: () => gmb.listAudits({ locationId, status, page, pageSize: AUDIT_HISTORY_PAGE_SIZE }),
+    enabled: authStatus === "authenticated" && !!locationId,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 15_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** `sendlo-gmb-audit-YYYY-MM-DD.pdf` from the audit's own date — never an internal id. */
+export function auditReportFilename(dateIso: string | null | undefined): string {
+  const day = dateIso && !Number.isNaN(Date.parse(dateIso)) ? new Date(dateIso).toISOString().slice(0, 10) : "report";
+  return `sendlo-gmb-audit-${day}.pdf`;
+}
+
+/**
+ * GMB-AUDIT-4: fetch the PDF (auth header + 401 handling via the shared client) and hand it to the browser as
+ * a download. The object URL is revoked right after the click; nothing is cached or stored client-side.
+ */
+export function useDownloadAuditReport() {
+  return useMutation({
+    mutationFn: async ({ auditId, date }: { auditId: string; date: string | null | undefined }) => {
+      const blob = await gmb.downloadAuditReport(auditId);
+      const url = URL.createObjectURL(blob);
+      try {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = auditReportFilename(date);
+        a.rel = "noopener";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL?.(url), 0);
+      }
+    },
+    retry: false,
   });
 }

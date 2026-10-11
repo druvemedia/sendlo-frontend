@@ -11,6 +11,8 @@ import type {
   GmbAuditCreateResult,
   GmbAuditFindingsFilter,
   GmbAuditFindingsResult,
+  GmbAuditHistoryItem,
+  GmbAuditHistoryQuery,
   GmbAutomationSettings,
   GmbAutomationSettingsInput,
   GmbBusinessContext,
@@ -471,6 +473,34 @@ export const gmb = {
 
   /** Status for polling, plus the result once finished. 404 for an unknown audit or another user's. */
   getAudit: (auditId: string) => apiRequest<GmbAudit>(BASE, `/gmb/audits/${auditId}`),
+
+  /**
+   * GMB-AUDIT-4: the caller's audit history, newest first (`page`/`page_size` ≤ 50). Ownership comes from the
+   * token only — a location the caller does not own simply returns no rows. 422 `INVALID_STATUS`.
+   */
+  listAudits: ({ locationId, status, page, pageSize }: GmbAuditHistoryQuery) => {
+    const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (locationId) q.set("location_id", locationId);
+    if (status) q.set("status", status);
+    return apiRequestWithMeta<GmbAuditHistoryItem[]>(BASE, `/gmb/audits?${q.toString()}`).then(
+      ({ data, metadata }): GmbPagedResult<GmbAuditHistoryItem> => ({
+        items: data ?? [],
+        meta: {
+          page: metadata?.page ?? page,
+          page_size: metadata?.page_size ?? pageSize,
+          total: metadata?.total ?? (data ?? []).length,
+        },
+      }),
+    );
+  },
+
+  /**
+   * GMB-AUDIT-4: PDF of a finished audit, built by the backend from the STORED result (no new Google/AI
+   * calls). Binary — fetched with the normal auth header as a Blob. 404 unknown/foreign; 409
+   * `AUDIT_NOT_FINISHED` / `REPORT_NOT_AVAILABLE`; 500 `REPORT_GENERATION_FAILED`; 429 when rate-limited.
+   */
+  downloadAuditReport: (auditId: string) =>
+    apiRequest<Blob>(BASE, `/gmb/audits/${auditId}/report.pdf`, { responseType: "blob" }),
 
   /** Server-side `?domain=` / `?outcome=` filters; an omitted filter returns every finding. */
   getAuditFindings: (auditId: string, filter: GmbAuditFindingsFilter = {}) => {

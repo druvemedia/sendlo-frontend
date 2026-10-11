@@ -126,6 +126,16 @@ export function auditStartErrorMessage(error: unknown): string {
   }
 }
 
+/** GMB-AUDIT-4: user-safe copy for a failed PDF download — never the raw server text. */
+export function auditReportErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return "The report couldn't be downloaded. Check your connection and try again.";
+  if (error.status === 404) return "This report isn't available any more — audits are kept for 30 days.";
+  if (error.status === 409 && error.code === "AUDIT_NOT_FINISHED") return "This audit is still running. The report is ready once it finishes.";
+  if (error.status === 409) return "This audit didn't produce a result, so there is no report to download.";
+  if (error.status === 429) return "Too many downloads in a short time. Please try again in a minute.";
+  return "The report couldn't be generated. Please try again.";
+}
+
 /** How long the Start button stays disabled after a 429 (no `Retry-After` is sent; the window is 60s). */
 export const AUDIT_RATE_LIMIT_COOLDOWN_MS = 60_000;
 

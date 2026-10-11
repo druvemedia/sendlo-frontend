@@ -858,6 +858,39 @@ export interface GmbOwnerServiceUpdateInput {
 
 export type GmbAuditStatus = "QUEUED" | "COLLECTING" | "ANALYZING" | "AI_ANALYZING" | "COMPLETED" | "PARTIAL" | "FAILED";
 
+/**
+ * GMB-AUDIT-4 `GET /gmb/audits` row: the stored result-tier values exactly as recorded (never recalculated).
+ * `location_name` is null when Google's profile data for the name is past its retention — never guess one.
+ * `report_available` = a finished audit with a stored result, i.e. a PDF can be downloaded.
+ */
+export interface GmbAuditHistoryItem {
+  id: string;
+  location_id: string;
+  location_name: string | null;
+  location_name_available: boolean;
+  status: GmbAuditStatus | string;
+  is_terminal: boolean;
+  failure_reason: string | null;
+  created_at: string;
+  completed_at: string | null;
+  overall_score: number | null;
+  overall_band: string | null;
+  risk_gate: string | null;
+  coverage_pct: number | null;
+  confidence_label: string | null;
+  analysis_source: string | null;
+  evidence_available: boolean;
+  report_available: boolean;
+  result_expires_at: string | null;
+}
+
+export interface GmbAuditHistoryQuery {
+  locationId?: string;
+  status?: GmbAuditStatus;
+  page: number;
+  pageSize: number;
+}
+
 export type GmbAuditFailureReason =
   | "location_unavailable"
   | "account_disconnected"

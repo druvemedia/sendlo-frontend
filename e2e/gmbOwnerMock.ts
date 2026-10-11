@@ -76,6 +76,16 @@ export class GmbOwnerMock extends GmbBackendModel {
       return json(404, JSON.stringify(notFound(`unmocked ${m} ${p}`).body));
     }
 
+    // GMB-AUDIT-4: the report is binary. Route it through the model (ownership/lifecycle), then serve bytes.
+    if (m === "GET" && /^\/gmb\/audits\/[^/]+\/report\.pdf$/.test(p)) {
+      const r = this.respond({ method: m, path: p, search: url.search, rawBody: "", authorization: req.headers()["authorization"], origin: url.origin });
+      if (r.status === 200) {
+        return route.fulfill({ status: 200, contentType: "application/pdf", body: Buffer.from("%PDF-1.4\n% e2e mock report\n%%EOF\n"),
+          headers: { "Content-Disposition": 'attachment; filename="sendlo-gmb-audit-2026-10-10.pdf"', "Cache-Control": "no-store" } });
+      }
+      return json(r.status, JSON.stringify(r.body), r.headers);
+    }
+
     const res = this.respond({
       method: m,
       path: p,

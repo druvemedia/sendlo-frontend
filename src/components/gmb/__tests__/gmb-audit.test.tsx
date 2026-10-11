@@ -59,6 +59,8 @@ function serve(over: { location?: ReturnType<typeof makeLocation>; audit?: GmbAu
   server.use(
     http.get(`${GMB_BASE}/gmb/accounts`, () => HttpResponse.json(envelope([makeAccount()]))),
     http.get(`${GMB_BASE}/gmb/accounts/acc-1/locations`, () => HttpResponse.json(envelope([over.location ?? makeLocation({ enabled: true })]))),
+    // GMB-AUDIT-4: the start screen also shows this location's audit history (empty here).
+    http.get(`${GMB_BASE}/gmb/audits`, () => HttpResponse.json(envelope([]))),
     http.get(`${GMB_BASE}/gmb/audits/:id`, () => {
       const a = typeof over.audit === "function" ? over.audit() : over.audit ?? makeAudit();
       return a instanceof Response ? a : HttpResponse.json(envelope(a));

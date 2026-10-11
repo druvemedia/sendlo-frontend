@@ -20,6 +20,8 @@
  * This file must stay importable from vitest, so it may only `import type` from anything framework-specific.
  */
 
+import type { GmbAudit, GmbAuditHistoryItem } from "../src/types/gmb";
+
 export const BACKEND_COMMIT = "cb7f72993b5d29f6b0a0aa16c6d330b67dd8e9f2";
 /** GMB-I1-PHASE-2 ("gmb - harden review sync pending"): the review-sync-specific behavior below
  * (`queueSync`'s eligibility gate + queue-time PENDING, `markQueued`) represents THIS later commit —
@@ -1187,6 +1189,10 @@ export class GmbBackendModel {
       // frontend, which already reads both on the location settings page). Read-only defaults; the write
       // routes stay unmodelled, so a test that writes them still fails loudly as an unknown route.
       // GMB-AUDIT-1/2: read routes for a SEEDED audit (the mock runs no audit worker).
+      // GMB-AUDIT-4: history (from the SEEDED audits) and the report download (a 200 here becomes real PDF
+      // bytes in GmbOwnerMock; errors keep the JSON envelope, as the backend does).
+      R("listAudits", "GET", `${P}/audits`, { handler: (c) => this.listAudits(c.q) }),
+      R("downloadAuditReport", "GET", `${P}/audits/${ID}/report\\.pdf`, { handler: (c) => this.auditReport(c.params[0]) }),
       R("getAudit", "GET", `${P}/audits/${ID}`, { handler: (c) => this.getAudit(c.params[0]) }),
       R("getAuditFindings", "GET", `${P}/audits/${ID}/findings`, { handler: (c) => this.getAuditFindings(c.params[0], c.q) }),
       R("getServices", "GET", `${P}/locations/${ID}/services`, { handler: (c) => this.getServices(c.params[0]) }),
@@ -1342,6 +1348,37 @@ export class GmbBackendModel {
   private getAudit(auditId: string): ModelResponse {
     const a = this.audits[auditId];
     return a ? { status: 200, body: success(a.audit) } : notFound("Audit not found");
+  }
+  /** GET /audits: seeded audits newest first, as `GmbAuditHistoryItem`s (location/status filters, paging). */
+  private listAudits(q: URLSearchParams): ModelResponse {
+    const page = Math.max(1, Number(q.get("page") ?? 1));
+    const pageSize = Math.min(50, Math.max(1, Number(q.get("page_size") ?? 20)));
+    const rows = Object.values(this.audits)
+      .map((a) => a.audit as unknown as GmbAudit)
+      .filter((a) => (!q.get("location_id") || a.location_id === q.get("location_id")) && (!q.get("status") || a.status === q.get("status")))
+      .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+    const items = rows.slice((page - 1) * pageSize, page * pageSize).map((a): GmbAuditHistoryItem => {
+      const r = a.result ?? null;
+      const finished = a.status === "COMPLETED" || a.status === "PARTIAL";
+      return {
+        id: a.id, location_id: a.location_id, location_name: a.business?.name ?? null, location_name_available: !!a.business?.name,
+        status: a.status, is_terminal: a.is_terminal, failure_reason: a.failure_reason ?? null, created_at: a.created_at ?? "",
+        completed_at: a.completed_at ?? null, overall_score: r?.overall_score ?? null, overall_band: r?.overall_band ?? null,
+        risk_gate: r?.risk_gate ?? null, coverage_pct: r?.coverage_pct ?? null, confidence_label: r?.confidence_label ?? null,
+        analysis_source: a.analysis_source ?? null, evidence_available: !!a.evidence_available,
+        report_available: finished && !!r, result_expires_at: a.result_expires_at ?? null,
+      };
+    });
+    return { status: 200, body: paged(items, page, pageSize, rows.length) };
+  }
+  /** GET /audits/{id}/report.pdf: 404 unknown, 409 when there is no finished result, else 200 (bytes added by the mock). */
+  auditReport(auditId: string): ModelResponse {
+    const a = this.audits[auditId]?.audit as unknown as GmbAudit | undefined;
+    if (!a) return notFound("Audit not found");
+    if (!(a.status === "COMPLETED" || a.status === "PARTIAL") || !a.result) {
+      return { status: 409, body: { success: false, message: "No report", data: null, errors: [{ code: "REPORT_NOT_AVAILABLE" }], metadata: errMeta() } };
+    }
+    return { status: 200, body: success({ pdf: true }) };
   }
   private getAuditFindings(auditId: string, q: URLSearchParams): ModelResponse {
     const a = this.audits[auditId];

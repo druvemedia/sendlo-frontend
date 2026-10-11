@@ -78,8 +78,11 @@ describe("A. every src/api/gmb.ts endpoint has a mock handler", () => {
       () => gmb.cancelPostSeries("series-1"),
       // GMB-10D.2: owner logo — `deleteLocationLogo` only; see "F" below for `uploadLocationLogo`.
       () => gmb.deleteLocationLogo("loc-1"),
+      // GMB-AUDIT-4: audit history + report download.
+      () => gmb.listAudits({ locationId: "loc-1", page: 1, pageSize: 10 }),
+      () => gmb.downloadAuditReport("aud-1"),
     ];
-    expect(calls).toHaveLength(40); // every function `src/api/gmb.ts` exports EXCEPT `uploadLocationLogo`
+    expect(calls).toHaveLength(42); // the listed functions (`uploadLocationLogo` is proven separately in "F")
 
     for (const call of calls) {
       await call().catch(() => undefined); // some legitimately 4xx (e.g. a second approve) — only routing matters here

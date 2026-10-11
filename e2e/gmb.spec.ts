@@ -2323,6 +2323,38 @@ for (const colorScheme of ["light", "dark"] as const) {
         .toBeLessThanOrEqual(1);
     });
 
+    test("deep audit (GMB-AUDIT-4): history list, PDF download from history and from an open audit, no overflow at 320px", async ({ page }) => {
+      const { mock } = await start(page);
+      mock.seedAudit(AUDIT, AUDIT_FINDINGS);
+      mock.seedAudit(AUDIT32, AUDIT32_FINDINGS);
+      await page.goto(LOC("loc-1", "audit"));
+      const history = page.getByRole("region", { name: "Audit history" });
+      await expect(history.getByRole("listitem")).toHaveCount(2);
+      await expect(history.getByText(/72\/100 · Good/)).toBeVisible();
+      await expect(history.getByText(/59\/100 .* score capped by a risk/)).toBeVisible();
+      await axeClean(page, "deep audit 4: history");
+
+      const fromHistory = page.waitForEvent("download");
+      await history.getByRole("button", { name: /Download PDF report/ }).first().click();
+      expect((await fromHistory).suggestedFilename()).toBe("sendlo-gmb-audit-2026-10-10.pdf");
+
+      await page.setViewportSize({ width: 320, height: 900 });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), {
+          message: "audit history must not scroll horizontally at 320px",
+          timeout: 5_000,
+          intervals: [100, 200, 400],
+        })
+        .toBeLessThanOrEqual(1);
+      await axeClean(page, "deep audit 4: history at 320px");
+
+      await history.getByRole("button", { name: "Open" }).first().click();
+      await expect(page.getByText(/findings/).first()).toBeVisible();
+      const fromAudit = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+      expect((await fromAudit).suggestedFilename()).toBe("sendlo-gmb-audit-2026-10-10.pdf");
+    });
+
     test("recurring series: list, create form (WEEKLY + custom interval), detail with paused reason, and occurrence history", async ({ page }) => {
       const { mock } = await start(page);
       mock.seedSeries({ id: "series-a11y", gmb_location_id: "loc-1", status: "PAUSED", paused_reason: "CONSECUTIVE_FAILURES" });

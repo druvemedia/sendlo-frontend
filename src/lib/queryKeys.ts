@@ -173,4 +173,9 @@ export const qk = {
   gmbAudit: (auditId: string) => ["gmb", "audits", auditId] as const,
   gmbAuditFindings: (auditId: string, domain: string, outcome: string) =>
     ["gmb", "audits", auditId, "findings", domain, outcome] as const,
+  // GMB-AUDIT-4 history: its own root (not under "audits", so it never collides with an audit id);
+  // `gmbAuditHistoryAll` invalidates every location/filter/page.
+  gmbAuditHistoryAll: () => ["gmb", "audit-history"] as const,
+  gmbAuditHistory: (locationId: string, status: string, page: number, pageSize: number) =>
+    ["gmb", "audit-history", locationId, status, page, pageSize] as const,
 };

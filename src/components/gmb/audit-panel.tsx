@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { AuditStatusBadge } from "@/components/gmb/audit-badges";
+import { AuditHistory, AuditReportDownload } from "@/components/gmb/audit-history";
 import { AuditReport } from "@/components/gmb/audit-report";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
@@ -242,6 +243,8 @@ function AuditStart({
       {starter.error != null && (
         <StartError error={starter.error} onReconnect={onReconnect} onRefreshLocations={onRefreshLocations} refreshing={refreshing} />
       )}
+
+      <AuditHistory locationId={location.id} />
     </div>
   );
 }
@@ -381,7 +384,10 @@ function AuditView({
           Started {formatDateTime(audit.created_at) ?? "—"}
         </p>
         {!active && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-start gap-2">
+            {(audit.status === "COMPLETED" || audit.status === "PARTIAL") && audit.result && (
+              <AuditReportDownload auditId={audit.id} date={audit.completed_at ?? audit.created_at} />
+            )}
             <StartAuditButton label="Run new audit" starter={starter} variant="outline" />
           </div>
         )}
