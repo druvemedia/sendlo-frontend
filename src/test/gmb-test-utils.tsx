@@ -531,7 +531,8 @@ export function makeAuditFinding(over: Partial<GmbAuditFinding> = {}): GmbAuditF
   return {
     finding_id: "F-001",
     audit_id: "aud-1",
-    check_id: "PRF_001",
+    // PRF_002 is the catalogue check this default's title/recommendation belong to (UX-2.1 copy is keyed by check id).
+    check_id: "PRF_002",
     rule_version: "1",
     outcome: "FAIL",
     severity: "HIGH",

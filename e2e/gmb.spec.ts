@@ -2283,14 +2283,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       await axeClean(page, "deep audit: start");
 
       await page.goto(`${LOC("loc-1", "audit")}&audit=aud-e2e`);
-      await expect(page.getByRole("region", { name: "Performance on Google", exact: true })).toBeVisible();
-      await expect(page.getByRole("region", { name: "Search terms", exact: true })).toBeVisible();
-      await expect(page.getByText("8 findings")).toBeVisible();
+      // GMB-AUDIT-UX-2: health, fix these first, area map, next step, all findings; detail sections open on demand.
+      await expect(page.getByRole("region", { name: "Your profile health", exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Area by area", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Areas" })).toBeVisible();
       await axeClean(page, "deep audit: results");
 
-      await page.getByRole("region", { name: "Performance on Google", exact: true }).getByRole("button", { name: "Show data table" }).click();
+      const perf = page.getByRole("region", { name: "Customer actions on Google", exact: true });
+      await perf.getByText("Customer actions on Google", { exact: true }).click(); // the disclosure's title opens it
+      await perf.getByRole("button", { name: "Show data table" }).click();
       await expect(page.getByRole("table", { name: "Weekly performance" })).toBeVisible();
-      await page.getByText("Posted recently", { exact: true }).last().click();
+      await page.getByText("How recent your latest post is", { exact: true }).last().click();
+      await expect(page.getByText("Post something new, and keep posting on a regular schedule.").last()).toBeVisible();
       await axeClean(page, "deep audit: data table + expanded finding");
     });
 
@@ -2298,18 +2302,40 @@ for (const colorScheme of ["light", "dark"] as const) {
       const { mock } = await start(page);
       mock.seedAudit(AUDIT32, AUDIT32_FINDINGS);
       await page.goto(`${LOC("loc-1", "audit")}&audit=aud-e2e-32`);
-      const priorities = page.getByRole("region", { name: "Top priorities", exact: true });
+      const priorities = page.getByRole("region", { name: "Fix these first", exact: true });
       await expect(priorities.getByText(/Caps your health score/)).toBeVisible();
       const first = priorities.getByRole("listitem").first();
-      await expect(first.getByText("Google changed your phone number", { exact: true })).toBeVisible();
-      await expect(first.getByText("You need to act (outside Sendlo)")).toBeVisible();
+      // UX-2.1: a backend-inserted risk card uses the approved copy of its check.
+      await expect(first).toContainText("Have you reviewed the changes Google made to your profile?");
+      await expect(first.getByText("You do this yourself (outside Sendlo)")).toBeVisible();
       await expect(first.getByText("From audit checks", { exact: true })).toBeVisible();
       await expect(priorities.getByRole("listitem").nth(1).getByText("Sendlo can help")).toBeVisible();
-      await expect(page.getByText(/It is listed first in your priorities below\./)).toBeVisible();
-      const ai = page.getByRole("region", { name: "AI analysis", exact: true });
-      await expect(ai.getByText(/except parts marked/)).toBeVisible();
-      await expect(ai.getByText("From audit checks", { exact: true })).toHaveCount(2); // the interpretation + the week-1 risk step
+      const health = page.getByRole("region", { name: "Your profile health", exact: true });
+      await expect(health.getByText(/Your score can't go above 70 until this is fixed/)).toBeVisible();
+      await expect(health.getByText(/It's step 1 below\./)).toBeVisible();
       await axeClean(page, "deep audit 3.2: risk-first + labels");
+
+      // Disclosures open by keyboard: the 30-day plan and the written analysis keep their labels.
+      const steps = page.getByRole("region", { name: "Your next step", exact: true });
+      await steps.getByText("See the full 30-day plan").focus();
+      await page.keyboard.press("Enter");
+      await expect(steps.getByText("From audit checks", { exact: true })).toHaveCount(1);
+      await expect(steps.getByText(/Written by AI from this audit's findings/)).toBeVisible();
+      const ai = page.getByRole("region", { name: /Written analysis/ });
+      await ai.getByRole("heading", { name: /Written analysis/ }).click();
+      await expect(ai.getByText(/Parts marked “From audit checks”/)).toBeVisible();
+      await expect(ai.getByText("From audit checks", { exact: true })).toHaveCount(1); // the interpretation
+      await page.getByText("How the score works").click();
+      await axeClean(page, "deep audit UX: plan, analysis and score explainer open");
+
+      // An area row opens that area's checks; a finding opens with Enter.
+      await page.getByRole("button", { name: /^Posts: .* Show its checks$/ }).click();
+      const findings = page.getByRole("region", { name: "All findings", exact: true });
+      await expect(findings.getByRole("heading", { name: /^Posts/ })).toBeVisible();
+      await findings.locator("summary", { hasText: "How recent your latest post is" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(findings.getByText("Post something new, and keep posting on a regular schedule.")).toBeVisible();
+      await axeClean(page, "deep audit UX: area opened in the findings list");
 
       // Charts re-measure asynchronously after a viewport change (ResizeObserver), so poll until layout settles
       // (bounded) instead of sampling the one frame mid-redraw. A real overflow never settles and still fails.

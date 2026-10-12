@@ -66,25 +66,29 @@ describe("Deep audit — deterministic content labels (GMB-AUDIT-3.2)", () => {
   it("an older AI analysis without the new fields renders exactly as before", async () => {
     serve(makeAudit());
     renderWithClient(<GmbWorkspace />);
-    const ai = await screen.findByRole("region", { name: "AI analysis" });
-    expect(within(ai).getByText(/^Written by AI from the audit's findings\. It explains/)).toBeInTheDocument();
+    await screen.findByRole("region", { name: /Written analysis/ });
+    expect(screen.getAllByText(/^Written by AI from this audit's findings\. Your score and checks come straight from the audit\.$/).length).toBeGreaterThan(0);
     expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
   });
 
   it("partially deterministic: only the replaced interpretation, inserted card and step are labelled", async () => {
     serve(partial());
     renderWithClient(<GmbWorkspace />);
-    const ai = await screen.findByRole("region", { name: "AI analysis" });
-    expect(within(ai).getByText(/except parts marked “From audit checks”/)).toBeInTheDocument();
+    const ai = await screen.findByRole("region", { name: /Written analysis/ });
+    expect(screen.getByText(/Parts marked “From audit checks” use the audit’s own text\./)).toBeInTheDocument();
     const interpretation = within(ai).getByText("This reflects profile health, not search position.");
     expect(within(interpretation).getByText(LABEL)).toBeInTheDocument();
     const summary = within(ai).getByText("Your profile health score is 68 out of 100.");
     expect(summary.previousElementSibling?.textContent).not.toBe(LABEL); // the AI summary is not labelled
-    const step = within(ai).getAllByText(/^Review the change Google made\./)[0];
+    expect(within(ai).getAllByText(LABEL)).toHaveLength(1); // the interpretation
+    // GMB-AUDIT-UX-1: the 30-day plan is its own section; the inserted step keeps its label there.
+    const steps = screen.getByRole("region", { name: "Your next step" });
+    // UX-2.1: a step from the checks shows the approved next step of its finding (PRF_002), still labelled.
+    const step = (await within(steps).findAllByText("Write a description that explains what you offer and where.")).map((n) => n.closest("li")).find(Boolean) as HTMLElement;
     expect(within(step).getByText(LABEL)).toBeInTheDocument();
-    expect(within(ai).getAllByText(LABEL)).toHaveLength(2);
+    expect(within(steps).getAllByText(LABEL)).toHaveLength(1);
 
-    const priorities = screen.getByRole("region", { name: "Top priorities" });
+    const priorities = screen.getByRole("region", { name: "Fix these first" });
     const cards = within(priorities).getAllByRole("listitem");
     expect(within(cards[0]).getByText(LABEL)).toBeInTheDocument();
     expect(within(cards[1]).queryByText(LABEL)).not.toBeInTheDocument(); // the AI's own card
@@ -93,7 +97,7 @@ describe("Deep audit — deterministic content labels (GMB-AUDIT-3.2)", () => {
   it("a replaced executive summary is labelled", async () => {
     serve(partial({ deterministic_sections: ["executive_summary"] }));
     renderWithClient(<GmbWorkspace />);
-    const ai = await screen.findByRole("region", { name: "AI analysis" });
+    const ai = await screen.findByRole("region", { name: /Written analysis/ });
     const summary = within(ai).getByText("Your profile health score is 68 out of 100.");
     expect(summary.previousElementSibling?.textContent).toBe(LABEL);
   });
@@ -102,16 +106,18 @@ describe("Deep audit — deterministic content labels (GMB-AUDIT-3.2)", () => {
     const audit = partial();
     serve({ ...audit, analysis_source: "TEMPLATE" });
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Evidence-based summary" });
-    expect(within(section).getByText(/AI analysis is currently unavailable/)).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Summary" });
+    expect(screen.getByText(/the AI analysis wasn't available/)).toBeInTheDocument();
     expect(screen.queryByText(LABEL)).not.toBeInTheDocument(); // incl. priority cards
   });
 
   it("an unknown section name is ignored, never breaks the page", async () => {
     serve(partial({ deterministic_sections: ["strengths"] }));
     renderWithClient(<GmbWorkspace />);
-    const ai = await screen.findByRole("region", { name: "AI analysis" });
-    expect(within(ai).getByText("Your hours are complete.")).toBeInTheDocument();
+    const ai = await screen.findByRole("region", { name: /Written analysis/ });
+    const well = screen.getByRole("region", { name: "Already working well" });
+    expect(within(well).getByText("Your hours are complete.")).toBeInTheDocument();
+    expect(within(well).queryByText(LABEL)).toBeNull(); // "strengths" is not a valid section name
     expect(within(within(ai).getByText("This reflects profile health, not search position.")).queryByText(LABEL)).toBeNull();
   });
 });

@@ -1,5 +1,15 @@
 import { ApiError } from "@/services/error";
 import { gmbErrorMessage } from "@/lib/gmbErrors";
+import {
+  areaCopy,
+  auditText,
+  bandCopy,
+  outcomeText,
+  priorityText,
+  sourceReasonText,
+  sourceStateText,
+  sourceText,
+} from "@/lib/gmbAuditCopy";
 import type {
   GmbAudit,
   GmbAuditDomainScore,
@@ -152,21 +162,55 @@ export const AUDIT_DOMAIN_ORDER = [
   "PERFORMANCE",
 ] as const;
 
-const DOMAIN_FALLBACK_LABELS: Record<string, string> = {
-  PROFILE: "Profile Health",
-  CATEGORIES: "Categories",
-  SERVICES: "Services",
-  REPUTATION: "Reputation",
-  PHOTOS: "Photos",
-  POSTS: "Posts & Content",
-  LOCAL_RELEVANCE: "Local Relevance",
-  PERFORMANCE: "Performance",
-  RISK: "Risk & Policy",
-};
-
+/** GMB-AUDIT-UX-2.1: the approved area name; the stored label only for an area the copy doesn't know. */
 export function auditDomainLabel(domain: string, result?: GmbAuditScore | null): string {
-  const fromResult = result?.domain_scores?.[domain]?.label;
-  return fromResult || DOMAIN_FALLBACK_LABELS[domain] || domain;
+  return areaCopy(domain)?.name || result?.domain_scores?.[domain]?.label || domain;
+}
+
+/* ------------------------------------------------------------------- GMB-AUDIT-UX-1 plain language */
+
+/** What each area covers, in everyday words (describes the checks; never a claim about results). */
+export function auditDomainDescription(domain: string): string | null {
+  return areaCopy(domain)?.description ?? null;
+}
+
+/** One plain sentence per backend band (`scoring.py::_band`: 85 / 70 / 50, and the critical risk gate). */
+export function auditBandMeaning(band: string | null | undefined, score: number | null): string {
+  if (score === null) return bandCopy("INSUFFICIENT_DATA")?.meaning ?? "";
+  return bandCopy(band)?.meaning ?? "";
+}
+
+/** How the score is built (matches `scoring.py`: weighted by severity, PARTIAL = half, UNKNOWN excluded). `n` is the
+ * number of checks in this audit. */
+export function auditScoreExplainer(n: number): string {
+  return auditText("score_explainer", { n });
+}
+
+/** "today" / "yesterday" / "5 days ago" for a completed audit (null when unknown). */
+export function auditAge(iso: string | null | undefined, now: Date = new Date()): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const days = Math.floor((now.getTime() - t) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  return `${days} days ago`;
+}
+
+/** The "what you can do" line for a finding that needs no fix (never invents a recommendation). */
+export function outcomeNextStep(outcome: string): string | null {
+  switch (outcome) {
+    case "PASS":
+      return auditText("next_pass");
+    case "NA":
+      return auditText("next_na");
+    case "UNKNOWN":
+      return auditText("next_unknown");
+    case "OBSERVED":
+      return auditText("next_observed");
+    default:
+      return null;
+  }
 }
 
 export function isRiskScore(value: GmbAuditDomainScore | GmbAuditRiskScore | undefined): value is GmbAuditRiskScore {
@@ -183,17 +227,8 @@ export function auditDomainScores(result: GmbAuditScore): GmbAuditDomainScore[] 
   return out;
 }
 
-const BAND_LABELS: Record<string, string> = {
-  EXCELLENT: "Excellent",
-  GOOD: "Good",
-  NEEDS_ATTENTION: "Needs attention",
-  POOR: "Poor",
-  ACTION_REQUIRED: "Action required",
-  INSUFFICIENT_DATA: "Insufficient data",
-};
-
 export function auditBandLabel(band: string): string {
-  return BAND_LABELS[band] ?? band;
+  return bandCopy(band)?.label ?? band;
 }
 
 export type ScoreTone = "good" | "ok" | "warn" | "bad" | "none";
@@ -218,61 +253,30 @@ export function confidenceLabel(value: number | null | undefined): string | null
 
 /* ------------------------------------------------------------------------------ sources */
 
-const SOURCE_LABELS: Record<string, string> = {
-  PROFILE: "Business profile",
-  CATEGORIES: "Categories",
-  GOOGLE_UPDATED: "Google-suggested updates",
-  ATTRIBUTES: "Attributes",
-  REVIEWS: "Reviews",
-  LOCAL_POSTS: "Posts",
-  MEDIA: "Photos & media",
-  PERFORMANCE: "Performance",
-  VERIFICATION: "Verification",
-  ACTION_LINKS: "Booking & ordering links",
-  SENDLO_CONFIG: "Sendlo settings",
-};
-
-export const AUDIT_SOURCE_ORDER = Object.keys(SOURCE_LABELS);
+export const AUDIT_SOURCE_ORDER = [
+  "PROFILE",
+  "CATEGORIES",
+  "GOOGLE_UPDATED",
+  "ATTRIBUTES",
+  "REVIEWS",
+  "LOCAL_POSTS",
+  "MEDIA",
+  "PERFORMANCE",
+  "VERIFICATION",
+  "ACTION_LINKS",
+  "SENDLO_CONFIG",
+];
 
 export function auditSourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? source;
+  return sourceText(source);
 }
 
-const SOURCE_REASON_COPY: Record<string, string> = {
-  performance_api_not_enabled: "Performance data isn't enabled for Sendlo yet.",
-  performance_permission_denied: "Google didn't allow Sendlo to read performance data.",
-  permission_denied: "Google didn't allow Sendlo to read this.",
-  not_found: "Google couldn't find this data for the profile.",
-  rate_limited: "Google was limiting requests at the time.",
-  auth_expired: "Google access had expired at the time.",
-  google_error: "Google returned an error.",
-  profile_unavailable: "Skipped because the business profile couldn't be read.",
-  api_not_enabled: "This Google data isn't enabled for Sendlo yet.",
-  verification_disabled: "Verification details are turned off in Sendlo.",
-  place_actions_disabled: "Booking and ordering links are turned off in Sendlo.",
-  page_cap_reached: "Only the most recent items were read.",
-};
-
 export function auditSourceStateLabel(state: string): string {
-  switch (state) {
-    case "OK":
-      return "Collected";
-    case "TRUNCATED":
-      return "Partly collected";
-    case "UNAVAILABLE":
-      return "Unavailable";
-    case "SKIPPED":
-      return "Skipped";
-    case "FAILED":
-      return "Couldn't collect";
-    default:
-      return state;
-  }
+  return sourceStateText(state);
 }
 
 export function auditSourceReason(reason: string | null | undefined): string | null {
-  if (!reason) return null;
-  return SOURCE_REASON_COPY[reason] ?? null;
+  return sourceReasonText(reason);
 }
 
 /** The Google sources that didn't deliver usable data — what a PARTIAL audit is "limited" by. */
@@ -285,29 +289,13 @@ export function unavailableSources(result: GmbAuditScore): string[] {
 
 /* ----------------------------------------------------------------------------- findings */
 
-const OUTCOME_LABELS: Record<string, string> = {
-  PASS: "Passed",
-  PARTIAL: "Partly met",
-  FAIL: "Failed",
-  UNKNOWN: "Not evaluated (data unavailable)",
-  NA: "Not applicable",
-  OBSERVED: "For information",
-};
-
 export function auditOutcomeLabel(outcome: string): string {
-  return OUTCOME_LABELS[outcome] ?? outcome;
+  return outcomeText(outcome);
 }
 
-const SEVERITY_LABELS: Record<string, string> = {
-  CRITICAL: "Critical",
-  HIGH: "High",
-  MEDIUM: "Medium",
-  LOW: "Low",
-  INFO: "Info",
-};
-
+/** "Urgent", "High priority", … — informational checks have no priority, shown as "Info". */
 export function auditSeverityLabel(severity: string): string {
-  return SEVERITY_LABELS[severity] ?? severity;
+  return priorityText(severity) || "Info";
 }
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 };
@@ -430,7 +418,7 @@ export interface PerformanceTrendTile {
 }
 
 const TREND_CHECKS: Array<[string, string]> = [
-  ["PER_001", "Profile impressions"],
+  ["PER_001", "Times your profile was shown"],
   ["PER_003", "Calls"],
   ["PER_005", "Website clicks"],
   ["PER_004", "Direction requests"],

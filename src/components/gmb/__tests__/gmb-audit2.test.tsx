@@ -60,21 +60,21 @@ describe("Deep audit — AUDIT-2 sections", () => {
     delete (legacy as Partial<GmbAudit>).search_keywords;
     serve(legacy, [makeAuditFinding()]);
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("region", { name: "Top priorities" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Performance on Google" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Fix these first" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Customer actions on Google" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Search terms" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Verification & booking links" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Verification and booking links" })).not.toBeInTheDocument();
   });
 
   it("performance: trend tiles with periods, a skipped un-computable trend, and charts", async () => {
     serve(makeAudit2(), AUDIT2_FINDINGS);
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Performance on Google" });
+    const section = await screen.findByRole("region", { name: "Customer actions on Google" });
     expect(await within(section).findByText("1,200")).toBeInTheDocument();
     expect(within(section).getByText(/Down 30%/)).toBeInTheDocument();
     expect(within(section).getByText(/About the same/)).toBeInTheDocument();
     expect(within(section).queryByText("Website clicks", { selector: "p" })).not.toBeInTheDocument(); // UNKNOWN trend
-    expect(within(section).getByText(/not search positions/)).toBeInTheDocument();
+    expect(within(section).getByText(/not your position in search results/)).toBeInTheDocument();
     expect(within(section).getByText(/observations, not a diagnosis/)).toBeInTheDocument();
     expect(within(section).getAllByTestId("perf-chart").map((c) => c.textContent)).toEqual([
       "Search,Maps",
@@ -86,7 +86,7 @@ describe("Deep audit — AUDIT-2 sections", () => {
   it("performance table view shows a missing week as 'No data', never 0", async () => {
     serve(makeAudit2(), AUDIT2_FINDINGS);
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Performance on Google" });
+    const section = await screen.findByRole("region", { name: "Customer actions on Google" });
     await userEvent.click(within(section).getByRole("button", { name: "Show data table" }));
     const table = within(section).getByRole("table", { name: "Weekly performance" });
     const rows = within(table).getAllByRole("row");
@@ -99,7 +99,7 @@ describe("Deep audit — AUDIT-2 sections", () => {
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "Search terms" });
     expect(within(section).getByText(/These are not search positions/)).toBeInTheDocument();
-    expect(within(section).getByText("Fewer than 15")).toBeInTheDocument();
+    expect(within(section).getByText("Fewer than 15 — Google doesn't share the exact number")).toBeInTheDocument();
     expect(within(section).getByText("Top 3 of 312+ terms")).toBeInTheDocument();
     const row = within(section).getByRole("row", { name: /hair salon vashi/ });
     expect(row).toHaveTextContent("120");
@@ -112,7 +112,7 @@ describe("Deep audit — AUDIT-2 sections", () => {
   it("verification & booking links restate Google's state and the missing actions", async () => {
     serve(makeAudit2(), AUDIT2_FINDINGS);
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Verification & booking links" });
+    const section = await screen.findByRole("region", { name: "Verification and booking links" });
     expect(within(section).getByText("Verified and under owner control")).toBeInTheDocument();
     expect(within(section).getByText(/latest: COMPLETED by SMS/)).toBeInTheDocument();
     expect(within(section).getByText("appointment booking")).toBeInTheDocument();
@@ -123,8 +123,8 @@ describe("Deep audit — AUDIT-2 sections", () => {
     serve(makeAudit2({ performance: null, search_keywords: null, evidence_available: false, analysis: null, business: null }),
       AUDIT2_FINDINGS.map((f) => ({ ...f, evidence: null })));
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("region", { name: "Top priorities" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Performance on Google" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Fix these first" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Customer actions on Google" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Search terms" })).not.toBeInTheDocument();
   });
 });

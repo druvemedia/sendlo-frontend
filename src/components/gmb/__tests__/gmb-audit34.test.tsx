@@ -55,7 +55,7 @@ describe("Search terms — period totals, not monthly values (GMB-AUDIT-3.4)", (
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "Search terms" });
     expect(
-      within(section).getByText(/Figures are totals for Jul – Sep 2026, adding up each month's unique viewers\. Compared with Apr – Jun 2026\./),
+      within(section).getByText(/These are totals for Jul – Sep 2026\. Each month counts each viewer once\. Compared with Apr – Jun 2026\./),
     ).toBeInTheDocument();
     expect(within(section).getByText(/These are not search positions/)).toBeInTheDocument();
     expect(section).not.toHaveTextContent(/monthly totals/i);
@@ -66,14 +66,14 @@ describe("Search terms — period totals, not monthly values (GMB-AUDIT-3.4)", (
     serve(makeAudit2(), AUDIT2_FINDINGS);
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "Search terms" });
-    expect(within(section).getByText("Fewer than 15")).toBeInTheDocument();
+    expect(within(section).getByText("Fewer than 15 — Google doesn't share the exact number")).toBeInTheDocument();
     const keratin = within(section).getByRole("row", { name: /keratin treatment/ });
-    expect(keratin).toHaveTextContent("Not in top list");
+    expect(keratin).toHaveTextContent("Not in the top list");
     expect(keratin).not.toHaveTextContent(/\b0\b/);
   });
 
   it("the period text is derived from the data, with or without a comparison period", () => {
-    expect(searchTermsPeriodText("Oct – Dec 2026", null)).toBe("Figures are totals for Oct – Dec 2026, adding up each month's unique viewers.");
+    expect(searchTermsPeriodText("Oct – Dec 2026", null)).toBe("These are totals for Oct – Dec 2026. Each month counts each viewer once.");
     expect(searchTermsPeriodText(null, null)).toMatch(/totals for the period/);
     expect(searchTermsPeriodText("Jul – Sep 2026", "Apr – Jun 2026")).toMatch(/Compared with Apr – Jun 2026\.$/);
   });
@@ -87,13 +87,13 @@ describe("Performance score vs trends", () => {
     result.source_status.PERFORMANCE = { state: "OK", reason: null, fetched_at: "2026-10-10T10:00:00+00:00" };
     serve(makeAudit2({ result }), AUDIT2_FINDINGS); // PER_001 is down 30%
     renderWithClient(<GmbWorkspace />);
-    const domains = await screen.findByRole("region", { name: "Scores by area" });
-    const perf = within(domains).getByText("Performance").closest("li") as HTMLElement;
+    const domains = await screen.findByRole("region", { name: "Area by area" });
+    const perf = within(domains).getByText("Customer actions").closest("li") as HTMLElement;
     expect(within(perf).getByText(/Scores whether customers call, click through to your website and ask for directions/)).toBeInTheDocument();
     expect(within(perf).getByText(/aren't scored/)).toBeInTheDocument();
-    const section = screen.getByRole("region", { name: "Performance on Google" });
+    const section = screen.getByRole("region", { name: "Customer actions on Google" });
     expect(await within(section).findByText(/Down 30%/)).toBeInTheDocument(); // tiles come from findings (loaded after)
-    expect(within(section).getByText(/not part of the Performance score/)).toBeInTheDocument();
+    expect(within(section).getByText(/not part of the Customer actions score/)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/performance (has )?improved/i);
   });
 });
@@ -105,24 +105,23 @@ describe("Coverage vs data collected", () => {
     serve(makeAudit({ status: "COMPLETED", result }));
     renderWithClient(<GmbWorkspace />);
     expect(await screen.findByText("100%")).toBeInTheDocument();
-    expect(screen.getByText(/Coverage is the share of checks that could be evaluated .* not the share of your Google data that was read/)).toBeInTheDocument();
-    expect(screen.getByText("Partly read: Reviews")).toBeInTheDocument();
-    expect(screen.getByText(/not every item was read; see Data collected/)).toBeInTheDocument();
-    const sources = screen.getByRole("region", { name: "Data collected" });
-    expect(within(sources).getByText(/Partly collected — Only the most recent items were read\./)).toBeInTheDocument();
+    expect(screen.getByText(/This is the share of checks we could do, with important checks counting for more\. It isn't how much of your Google data we read\./)).toBeInTheDocument();
+    expect(screen.getByText(/Partly read: Your reviews — see What we checked\./)).toBeInTheDocument();
+        const sources = screen.getByRole("region", { name: "What we checked" });
+    expect(within(sources).getByText(/Partly read — We read only the most recent ones\./)).toBeInTheDocument();
   });
 
   it("an older response with every source complete shows the definition but no partial note", async () => {
     serve(makeAudit({ status: "COMPLETED" }));
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByText(/Coverage is the share of checks that could be evaluated/)).toBeInTheDocument();
+    expect(await screen.findByText(/This is the share of checks we could do/)).toBeInTheDocument();
     expect(screen.queryByText(/Partly read:/)).not.toBeInTheDocument();
   });
 
   it("missing coverage is a dash, never 0%", async () => {
     serve(makeAudit({ result: makeAuditResult({ coverage_pct: null, overall_score: null }) }));
     renderWithClient(<GmbWorkspace />);
-    const overall = await screen.findByRole("region", { name: "Overall health" });
+    const overall = await screen.findByRole("region", { name: "Your profile health" });
     expect(within(overall).queryByText("0%")).not.toBeInTheDocument();
     expect(within(overall).getAllByText("—").length).toBeGreaterThan(0);
   });

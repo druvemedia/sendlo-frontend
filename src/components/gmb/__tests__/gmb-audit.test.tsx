@@ -52,7 +52,7 @@ const FINDINGS: GmbAuditFinding[] = [
     evidence: { detail: "Last live post was 47 days ago", values: { days_since_last_post: 47 } },
     sendlo_action: { key: "POST_CREATION", type: "SENDLO_AVAILABLE", feature: "post_generation", label: "Create a Google post with Sendlo" },
   }),
-  makeAuditFinding({ finding_id: "F-002", outcome: "PASS", severity: "MEDIUM", title: "Hours are set", current_state: "Meets: Hours are set" }),
+  makeAuditFinding({ finding_id: "F-002", check_id: "HRS_001", outcome: "PASS", severity: "MEDIUM", title: "Opening hours are set", current_state: "Meets: Opening hours are set" }),
 ];
 
 function serve(over: { location?: ReturnType<typeof makeLocation>; audit?: GmbAudit | (() => GmbAudit | Response); findings?: GmbAuditFinding[] } = {}) {
@@ -252,7 +252,7 @@ describe("Deep audit — progress and polling", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(AUDIT_POLL_MS);
       });
-      expect(await screen.findByText("Audit completed with limited data.")).toBeInTheDocument();
+      expect(await screen.findByText("Some Google data wasn't available")).toBeInTheDocument();
       const after = gets;
       await act(async () => {
         await vi.advanceTimersByTimeAsync(AUDIT_POLL_MS * 4);
@@ -297,84 +297,93 @@ describe("Deep audit — progress and polling", () => {
 /* -------------------------------------------------------------------------------- results */
 
 describe("Deep audit — results", () => {
-  it("normal score: overall, band, coverage, confidence, domain cards and the disclaimer", async () => {
+  it("normal score: overall, band, coverage, confidence, area rows and the disclaimer", async () => {
     search = OPEN;
     serve({ audit: makeAudit({ status: "COMPLETED" }) });
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("img", { name: "Overall health score 68 out of 100" })).toBeInTheDocument();
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
+    // GMB-AUDIT-UX-2: the health dial names the stored score and band; areas use the approved names.
+    expect(await screen.findByRole("img", { name: "Profile health 68 out of 100, Needs attention" })).toBeInTheDocument();
+    expect(screen.getAllByText("Needs attention").length).toBeGreaterThan(0);
     expect(screen.getByText("82%")).toBeInTheDocument();
     expect(screen.getByText("Medium")).toBeInTheDocument();
-    for (const label of ["Profile Health", "Categories", "Service Coverage", "Reputation", "Photos", "Posts & Content", "Local Relevance", "Performance"]) {
-      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    const areas = screen.getByRole("region", { name: "Area by area" });
+    for (const label of ["Profile basics", "Categories", "Services", "Reviews", "Photos", "Posts", "What you do & where", "Customer actions"]) {
+      expect(within(areas).getAllByText(label).length).toBeGreaterThan(0);
     }
     expect(screen.getByText(/does not measure where your business appears/i)).toBeInTheDocument();
-    expect(screen.queryByText("Audit completed with limited data.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Some Google data wasn't available")).not.toBeInTheDocument();
   });
 
-  it("insufficient overall data shows 'Insufficient data', never a number", async () => {
+  it("insufficient overall data shows 'No score', never a number", async () => {
     search = OPEN;
     serve({ audit: makeAudit({ result: makeAuditResult({ overall_score: null, overall_band: "INSUFFICIENT_DATA", confidence: 0, confidence_label: "LOW" }) }) });
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("img", { name: "Overall health: insufficient data" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /Overall health score/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Profile health: not enough data to score" })).toBeInTheDocument();
+    expect(screen.getByText("No score")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Profile health \d+ out of 100/ })).not.toBeInTheDocument();
   });
 
-  it("Performance unavailable is 'Insufficient data', not zero", async () => {
+  it("Performance unavailable is 'no data', not zero", async () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("img", { name: "Performance: insufficient data" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /Performance score 0/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/Insufficient data — performance data isn't available yet/)).toBeInTheDocument();
+    const row = await screen.findByRole("button", { name: /^Customer actions: no score yet\./ });
+    expect(screen.queryByRole("button", { name: /^Customer actions: 0 out of 100/ })).not.toBeInTheDocument();
+    expect(within(row).getByText("no data")).toBeInTheDocument();
   });
 
-  it("a critical risk gate shows ACTION REQUIRED with factual wording and the cap", async () => {
+  it("a critical risk gate shows Action required, the cap at 40 and the capping check — in factual wording", async () => {
     search = OPEN;
     const result = makeAuditResult({ overall_score: 40, overall_band: "ACTION_REQUIRED", risk_gate: "CRITICAL", action_required: true });
     serve({
       audit: makeAudit({ status: "COMPLETED", result }),
       findings: [
         ...FINDINGS,
-        makeAuditFinding({ finding_id: "F-110", impact_area: "RISK", severity: "CRITICAL", outcome: "FAIL", title: "Profile is verified", recommendation: "Complete verification." }),
+        makeAuditFinding({ finding_id: "F-110", check_id: "RSK_003", impact_area: "RISK", severity: "CRITICAL", outcome: "FAIL", title: "Profile is verified and under owner control", recommendation: "Complete verification." }),
       ],
     });
     renderWithClient(<GmbWorkspace />);
-    const risk = await screen.findByRole("region", { name: "Critical profile risk detected" });
-    expect(within(risk).getByText("Action required")).toBeInTheDocument();
-    expect(within(risk).getByText(/capped at 40/)).toBeInTheDocument();
-    expect(await within(risk).findByText("Profile is verified")).toBeInTheDocument();
+    const health = await screen.findByRole("region", { name: "Your profile health" });
+    expect(within(health).getByText("Action required")).toBeInTheDocument();
+    expect(within(health).getByRole("img", { name: /Capped at 40/ })).toBeInTheDocument();
+    expect(await within(health).findByText(/“Is your profile verified and under your control\?”/)).toBeInTheDocument();
+    expect(within(health).getByText(/Your score can't go above 40 until this is fixed/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/penali[sz]/i);
   });
 
-  it("a high risk gate shows ATTENTION", async () => {
+  it("a high risk gate shows the cap at 70", async () => {
     search = OPEN;
     serve({ audit: makeAudit({ result: makeAuditResult({ risk_gate: "HIGH" }) }) });
     renderWithClient(<GmbWorkspace />);
-    const risk = await screen.findByRole("region", { name: "High-risk issue detected" });
-    expect(within(risk).getByText("Attention")).toBeInTheDocument();
+    const health = await screen.findByRole("region", { name: "Your profile health" });
+    expect(within(health).getByText("Caps your health score — fix first.")).toBeInTheDocument();
+    expect(within(health).getByText(/Your score can't go above 70/)).toBeInTheDocument();
   });
 
-  it("top priorities join the narrative to the finding's severity, evidence, confidence and Sendlo action", async () => {
+  it("top priorities join the narrative to the finding's evidence, area and details", async () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Top priorities" });
-    expect(within(section).getByText("Add a business description")).toBeInTheDocument();
-    expect(await within(section).findByText("High")).toBeInTheDocument();
-    expect(within(section).getByText("Customers read it to understand what you offer.")).toBeInTheDocument();
-    expect(within(section).getByText("No description is set")).toBeInTheDocument();
-    expect(within(section).getByText("Confidence 100%")).toBeInTheDocument();
+    const section = await screen.findByRole("region", { name: "Fix these first" });
+    expect(within(section).getByText("Add a business description")).toBeInTheDocument(); // AI title, as written
+    expect(within(section).getByText("Write a short description of your services.")).toBeInTheDocument();
+    expect(await within(section).findByText("No description is set")).toBeInTheDocument();
+    expect(within(section).getByText("Profile basics")).toBeInTheDocument();
+    // The AI's reason and the confidence sit with the finding's details.
+    await userEvent.click(within(section).getByRole("button", { name: /Details for Add a business description/ }));
+    const findings = screen.getByRole("region", { name: "All findings" });
+    expect(await within(findings).findByText("Customers read it to understand what you offer.")).toBeInTheDocument();
+    expect(within(findings).getByText(/How sure we are: 100%/)).toBeInTheDocument();
   });
 
   it("without a narrative (evidence expired), priorities come from the findings in backend order", async () => {
     search = OPEN;
     serve({ audit: makeAudit({ analysis: null, business: null, evidence_available: false, analysis_source: "AI" }) });
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Top priorities" });
+    const section = await screen.findByRole("region", { name: "Fix these first" });
     const items = await within(section).findAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Business description is present");
-    expect(items[1]).toHaveTextContent("Posted recently");
+    expect(items[0]).toHaveTextContent("Does your profile have a description?");
+    expect(items[1]).toHaveTextContent("How recent your latest post is");
     expect(screen.getByText(/no longer available for this audit/)).toBeInTheDocument();
   });
 
@@ -382,11 +391,16 @@ describe("Deep audit — results", () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
-    const ai = await screen.findByRole("region", { name: "AI analysis" });
-    expect(within(ai).getByText(/Written by AI from the audit's findings/)).toBeInTheDocument();
-    expect(within(ai).getByText("Your hours are complete.")).toBeInTheDocument();
+    const ai = await screen.findByRole("region", { name: /Written analysis/ });
+    expect(screen.getAllByText(/Written by AI from this audit's findings/).length).toBeGreaterThan(0);
     expect(within(ai).getByText(/Friendly staff/)).toBeInTheDocument();
-    const weeks = within(ai).getAllByText(/^Week \d$/).map((n) => n.textContent);
+    // Strengths and the plan have their own sections and carry the AI badge.
+    const well = screen.getByRole("region", { name: "Already working well" });
+    expect(within(well).getByText("Your hours are complete.")).toBeInTheDocument();
+    expect(within(well).getAllByText("(written by AI)").length).toBeGreaterThan(0);
+    const steps = screen.getByRole("region", { name: "Your next step" });
+    expect(within(steps).getAllByText("Add a description.").length).toBeGreaterThan(0); // week 1 first
+    const weeks = within(steps).getAllByText(/^Week \d$/).map((n) => n.textContent);
     expect(weeks).toEqual(["Week 1", "Week 2"]);
     const action = within(ai).getByRole("link", { name: "Create a Google post with Sendlo" });
     expect(action.getAttribute("href")).toContain("section=posts");
@@ -397,47 +411,49 @@ describe("Deep audit — results", () => {
     search = OPEN;
     serve({ audit: makeAudit({ analysis_source: "TEMPLATE" }) });
     renderWithClient(<GmbWorkspace />);
-    const section = await screen.findByRole("region", { name: "Evidence-based summary" });
-    expect(within(section).getByText(/AI analysis is currently unavailable\. Showing the audit's evidence-based recommendations instead\./)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "AI analysis" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Summary" })).toBeInTheDocument();
+    expect(screen.getByText("Summary built from the audit's checks (the AI analysis wasn't available).")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Written analysis/ })).not.toBeInTheDocument();
   });
 
-  it("PARTIAL is a valid result: 'completed with limited data', the missing sources, and the full report", async () => {
+  it("PARTIAL is a valid result: the limited-data notice, the missing sources, and the full report", async () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByText("Audit completed with limited data.")).toBeInTheDocument();
-    expect(screen.getByText("Performance data unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("Some Google data wasn't available")).toBeInTheDocument();
+    const notice = screen.getByText("Some Google data wasn't available").closest('[role="status"]') as HTMLElement;
+    expect(within(notice).getByText("Customer actions on Google (views, calls, clicks, directions)")).toBeInTheDocument();
+    expect(within(notice).getByText(/Google hasn't switched on customer-action data for Sendlo yet\./)).toBeInTheDocument();
     expect(screen.queryByText(/audit failed/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Scores by area" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Area by area" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "All findings" })).toBeInTheDocument();
   });
 
-  it("findings: server-side outcome and area filters, with every finding field", async () => {
+  it("findings: one request for the full list, areas filter it in backend order, with every finding field", async () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "All findings" });
-    expect(await within(section).findByText("3 findings")).toBeInTheDocument();
+    const nav = await within(section).findByRole("navigation", { name: "Areas" });
+    // Everything to improve: both failed checks, in the order the API returned them.
+    const rows = await within(section).findAllByText(/^(Does your profile have a description\?|How recent your latest post is)$/);
+    expect(rows.map((r) => r.textContent)).toEqual(["Does your profile have a description?", "How recent your latest post is"]);
 
-    await userEvent.click(within(section).getByRole("button", { name: "Failed" }));
-    expect(await within(section).findByText("2 findings")).toBeInTheDocument();
-    expect(count("GET /audits/aud-1/findings?outcome=FAIL")).toBe(1);
-
-    await userEvent.selectOptions(within(section).getByLabelText("Filter by area"), "POSTS");
-    expect(await within(section).findByText("1 finding")).toBeInTheDocument();
-    expect(count("GET /audits/aud-1/findings?domain=POSTS&outcome=FAIL")).toBe(1);
-
-    await userEvent.click(within(section).getByText("Posted recently"));
+    await userEvent.click(within(nav).getByRole("button", { name: /^Posts/ }));
+    expect(within(section).queryByText("Does your profile have a description?")).not.toBeInTheDocument();
+    await userEvent.click(within(section).getByText("How recent your latest post is"));
     expect(within(section).getByText("Last live post was 47 days ago")).toBeInTheDocument();
-    expect(within(section).getByText("Publish a post at least every 7 days.")).toBeInTheDocument();
-    expect(within(section).getByText(/Source: Google Business Profile/)).toBeInTheDocument();
+    expect(within(section).getByText("Post something new, and keep posting on a regular schedule.")).toBeInTheDocument();
+    expect(within(section).getByText(/From Your Google profile · Check: Posted recently \(PST_002\)/)).toBeInTheDocument();
+    expect(within(section).getByText("days since last post: 47")).toBeInTheDocument();
     expect(within(section).getByRole("link", { name: "Create a Google post with Sendlo" })).toBeInTheDocument();
 
-    await userEvent.click(within(section).getByRole("button", { name: "Passed" }));
-    await userEvent.selectOptions(within(section).getByLabelText("Filter by area"), "");
-    expect(await within(section).findByText("1 finding")).toBeInTheDocument();
-    expect(within(section).getByText("Hours are set")).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole("button", { name: /^Profile basics/ }));
+    await userEvent.click(within(section).getByRole("button", { name: /Show the other 1 checks/ }));
+    expect(within(section).getByText("Are your opening hours set?")).toBeInTheDocument();
+    // Filtering never asked the server again (and never with filters).
+    expect(count("GET /audits/aud-1/findings")).toBe(1);
+    expect(seen.some((u) => u.includes("findings?"))).toBe(false);
   });
 
   it("a planned (SENDLO_FUTURE) action is shown as text, not a link", async () => {
@@ -449,8 +465,8 @@ describe("Deep audit — results", () => {
     });
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "All findings" });
-    await userEvent.click(await within(section).findByText("Business description is present"));
-    expect(within(section).getByText("Upload photos to Google from Sendlo (planned)").closest("a")).toBeNull();
+    await userEvent.click(await within(section).findByText("Does your profile have a description?"));
+    expect(within(section).getByText("Planned: upload photos to Google from Sendlo").closest("a")).toBeNull();
   });
 
   it("a domain with insufficient data never shows a 0", async () => {
@@ -459,7 +475,8 @@ describe("Deep audit — results", () => {
     result.domain_scores.PHOTOS = makeDomainScore("PHOTOS", { status: "INSUFFICIENT_DATA", score: null, coverage: 0.3 });
     serve({ audit: makeAudit({ result }) });
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("img", { name: "Photos: insufficient data" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Photos: no score yet\./ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Photos: 0 out of 100/ })).not.toBeInTheDocument();
   });
 });
 
@@ -480,7 +497,7 @@ describe("Deep audit — navigation", () => {
     search = OPEN;
     serve();
     renderWithClient(<GmbWorkspace />);
-    expect(await screen.findByRole("region", { name: "Top priorities" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Fix these first" })).toBeInTheDocument();
   });
 
   it("an audit link without ?location= keeps the audit while the location is canonicalised", async () => {
