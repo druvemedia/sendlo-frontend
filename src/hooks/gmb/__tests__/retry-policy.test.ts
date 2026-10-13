@@ -10,8 +10,9 @@ import { join } from "node:path";
  * is undefined — so an OMITTED `retry` on any GMB call silently becomes a second request. Every call must
  * therefore state `retry: false` itself, at the top level of its own options object.
  *
- * There is no exclusion list: today every GMB query, mutation and imperative fetch declares it. A future
- * call that intentionally retries has to change this test on purpose, in review.
+ * GMB-RECOVERY-1 changed this on purpose: exactly two READ queries may instead name their transient-only
+ * policy from `src/lib/gmbReadRetry.ts` (`ALLOWED_RETRY_POLICIES`, keyed by file — never a mutation, never
+ * another file, never a number/`true`). Any further exception has to change this test on purpose, in review.
  */
 
 const CALLS = ["useQuery", "useSuspenseQuery", "useInfiniteQuery", "useMutation", "fetchQuery", "prefetchQuery", "ensureQueryData"];
@@ -57,7 +58,15 @@ interface CallSite {
   fn: string;
   line: number;
   hasRetryFalse: boolean;
+  /** The identifier given as the call's own top-level `retry:`, if it is one (e.g. `retryX`), else null. */
+  retryPolicy: string | null;
 }
+
+/** The only GMB calls allowed a retry other than `false`: these files' `useQuery`, with exactly this policy. */
+const ALLOWED_RETRY_POLICIES: Record<string, string> = {
+  "src/hooks/gmb/useGmbAccounts.ts": "retryTransientGmbAccountsRead",
+  "src/hooks/gmb/useGmbLocations.ts": "retryTransientGmbLocationsRead",
+};
 
 /** Blanks out comments (keeping newlines, so line numbers stay right) — prose that mentions `useQuery(` is not a call. */
 function withoutComments(source: string): string {
@@ -76,6 +85,7 @@ function findCalls(raw: string): CallSite[] {
       fn: match[1],
       line: source.slice(0, match.index).split("\n").length,
       hasRetryFalse: /(^|[\s,{])retry\s*:\s*false\b/.test(text),
+      retryPolicy: /(^|[\s,{])retry\s*:\s*([A-Za-z_$][\w$]*)\s*(,|$)/.exec(text)?.[2] ?? null,
     });
   }
   return sites;
@@ -103,11 +113,28 @@ describe("GMB retry policy (source guard)", () => {
     expect(findCalls("useMutation({ retry: opts.retry })").map((c) => c.hasRetryFalse)).toEqual([false]);
     // Generics and comments containing the words are handled.
     expect(findCalls("useQuery<Foo[], Error>({ queryFn: f, retry: false }) // useQuery({})").map((c) => c.hasRetryFalse)).toEqual([true]);
+    // A named policy is captured; `opts.retry`, `false`, `true` and numbers are not policy names.
+    expect(findCalls("useQuery({ queryFn: f, retry: retryX, retryDelay: d })").map((c) => c.retryPolicy)).toEqual(["retryX"]);
+    expect(findCalls("useMutation({ retry: opts.retry })").map((c) => c.retryPolicy)).toEqual([null]);
+    expect(findCalls("useQuery({ retry: 1 })").map((c) => c.retryPolicy)).toEqual([null]);
   });
 
-  it("every GMB useQuery / useMutation / fetchQuery states `retry: false` explicitly", () => {
+  it("allows a named retry policy only on its own file's useQuery (never a mutation or another file)", () => {
+    const allowed = (file: string, site: CallSite) =>
+      site.fn === "useQuery" && site.retryPolicy !== null && ALLOWED_RETRY_POLICIES[file] === site.retryPolicy;
+    const [query] = findCalls("useQuery({ retry: retryTransientGmbAccountsRead })");
+    const [mutation] = findCalls("useMutation({ retry: retryTransientGmbAccountsRead })");
+    const [other] = findCalls("useQuery({ retry: retryTransientGmbLocationsRead })");
+    expect(allowed("src/hooks/gmb/useGmbAccounts.ts", query)).toBe(true);
+    expect(allowed("src/hooks/gmb/useGmbAccounts.ts", mutation)).toBe(false);
+    expect(allowed("src/hooks/gmb/useGmbAccounts.ts", other)).toBe(false);
+    expect(allowed("src/hooks/gmb/useGmbPosts.ts", query)).toBe(false);
+  });
+
+  it("every GMB useQuery / useMutation / fetchQuery states `retry: false` explicitly (except the two allowed reads)", () => {
     const roots = ["src/hooks/gmb", "src/components/gmb", "src/app/gmb", "src/app/(protected)/gmb"].map((p) => join(process.cwd(), p));
     const offenders: string[] = [];
+    const allowedSeen: string[] = [];
     let total = 0;
     for (const root of roots) {
       let files: string[] = [];
@@ -117,14 +144,22 @@ describe("GMB retry policy (source guard)", () => {
         continue; // a root that does not exist has nothing to check
       }
       for (const file of files) {
+        const rel = file.replace(process.cwd() + "/", "");
         for (const site of findCalls(readFileSync(file, "utf8"))) {
           total++;
-          if (!site.hasRetryFalse) offenders.push(`${file.replace(process.cwd() + "/", "")}:${site.line} ${site.fn}(…) has no explicit \`retry: false\``);
+          if (site.hasRetryFalse) continue;
+          if (site.fn === "useQuery" && site.retryPolicy !== null && ALLOWED_RETRY_POLICIES[rel] === site.retryPolicy) {
+            allowedSeen.push(rel);
+            continue;
+          }
+          offenders.push(`${rel}:${site.line} ${site.fn}(…) has no explicit \`retry: false\``);
         }
       }
     }
     // Guards the guard: the scan must actually be finding the hooks (22 call sites at the time of writing).
     expect(total).toBeGreaterThanOrEqual(20);
     expect(offenders).toEqual([]);
+    // Exactly the two approved reads use a retry policy — no more, no fewer.
+    expect(allowedSeen.sort()).toEqual(Object.keys(ALLOWED_RETRY_POLICIES).sort());
   });
 });

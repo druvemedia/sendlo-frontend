@@ -6,6 +6,7 @@ import { server } from "../../../../test/msw/server";
 import { GMB_BASE, envelope, errorEnvelope, makeLocation, setAuthenticated } from "@/test/gmb-test-utils";
 import { useDisableGmbLocation, useEnableGmbLocation, useGmbLocations } from "@/hooks/gmb/useGmbLocations";
 import { qk } from "@/lib/queryKeys";
+import { gmbLocationsRetryDelay, retryTransientGmbLocationsRead } from "@/lib/gmbReadRetry";
 
 /** The same defaults `QueryProvider` gives the real app: focus-refetch ON and a retry — the
  * discovery hook has to override both, so tests use these rather than a permissive test client. */
@@ -74,7 +75,7 @@ describe("useGmbLocations — rate-safe live discovery", () => {
     expect(counter.calls).toBe(1);
   });
 
-  it("has no refetchInterval, never goes stale, and has retries off", async () => {
+  it("has no refetchInterval, never goes stale, and retries only through the transient-read policy", async () => {
     const client = appLikeClient();
     countLocationGets();
     const { result } = renderHook(() => useGmbLocations("acc-1"), { wrapper: wrap(client) });
@@ -83,7 +84,10 @@ describe("useGmbLocations — rate-safe live discovery", () => {
     expect(options.refetchInterval).toBe(false);
     expect(options.refetchOnMount).toBe(false);
     expect(options.refetchOnWindowFocus).toBe(false);
-    expect(options.retry).toBe(false);
+    // GMB-RECOVERY-1: not `false` any more — the named transient-only policy (one retry on network/502/503,
+    // never on a 504 or anything else; behaviour covered by gmbReadRetry.hooks.test.tsx).
+    expect(options.retry).toBe(retryTransientGmbLocationsRead);
+    expect(options.retryDelay).toBe(gmbLocationsRetryDelay);
     expect(options.staleTime).toBe(Infinity);
   });
 

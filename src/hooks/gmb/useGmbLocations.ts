@@ -3,14 +3,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { qk } from "@/lib/queryKeys";
+import { gmbLocationsRetryDelay, retryTransientGmbLocationsRead } from "@/lib/gmbReadRetry";
 import { useAuthStore } from "@/store/authStore";
 import type { GmbLocation } from "@/types/gmb";
 
 /**
  * `GET /gmb/accounts/{id}/locations` is a LIVE Google discovery chain, rate-limited 10/60s (contract
  * §17). So, unlike the app-wide query defaults, this query never refetches by itself: not on window
- * focus, not on remount, not on an interval, and never retries a failure. The only fetches are the
- * first load for an account with nothing cached, and an explicit `refetch()` from a user action.
+ * focus, not on remount, not on an interval. The only fetches are the first load for an account with
+ * nothing cached, and an explicit `refetch()` from a user action. GMB-RECOVERY-1: a failure that never
+ * reached the service (network, 502, 503) gets ONE delayed retry; a 504 or any other error never does
+ * (see `lib/gmbReadRetry.ts`).
  */
 export function useGmbLocations(accountId: string | undefined, options: { enabled?: boolean } = {}) {
   const status = useAuthStore((s) => s.status);
@@ -23,7 +26,8 @@ export function useGmbLocations(accountId: string | undefined, options: { enable
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchInterval: false,
-    retry: false,
+    retry: retryTransientGmbLocationsRead,
+    retryDelay: gmbLocationsRetryDelay,
   });
 }
 

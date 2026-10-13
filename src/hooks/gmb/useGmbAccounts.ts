@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gmb } from "@/api/gmb";
 import { qk } from "@/lib/queryKeys";
+import { gmbAccountsRetryDelay, retryTransientGmbAccountsRead } from "@/lib/gmbReadRetry";
 import { useAuthStore } from "@/store/authStore";
 import type { GmbAccount } from "@/types/gmb";
 
@@ -13,9 +14,11 @@ export function useGmbAccounts() {
     queryFn: gmb.listAccounts,
     enabled: status === "authenticated",
     staleTime: 30_000,
-    // No automatic retry and no focus refetch, like every other GMB query: reads happen on load or by hand.
+    // No focus refetch, like every other GMB query. GMB-RECOVERY-1: up to two retries, but only for a
+    // transient gateway/network failure (see `lib/gmbReadRetry.ts`); any other error is shown at once.
     refetchOnWindowFocus: false,
-    retry: false,
+    retry: retryTransientGmbAccountsRead,
+    retryDelay: gmbAccountsRetryDelay,
   });
 }
 

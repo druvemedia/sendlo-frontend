@@ -205,7 +205,10 @@ export function gmbErrorMessage(error: unknown): string {
     case 502:
     case 503:
     case 504:
-      return "Google or a connected service is temporarily unavailable. Please try again shortly.";
+      // GMB-RECOVERY-1: a bare 5xx is usually Sendlo's own gateway/backend (e.g. a restart), not Google.
+      // Known Google-specific failures carry a structured reason and keep their own copy
+      // (`LIVE_ACTION_REASON_MESSAGES`, the OAuth callback's `reason`).
+      return "Sendlo is temporarily unavailable. Please try again shortly.";
     default:
       if (error.status >= 500) return "The server had a problem. Please try again.";
       return getDisplayMessage(error);
