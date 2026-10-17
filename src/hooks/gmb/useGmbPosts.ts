@@ -7,7 +7,7 @@ import { liveGoogleGuards, postBlockedError, postGuards, type PostGuards } from 
 import { qk } from "@/lib/queryKeys";
 import { ApiError } from "@/services/error";
 import { useAuthStore } from "@/store/authStore";
-import type { GmbPagedResult, GmbPost, GmbPostGenerateInput, GmbPostUpdateInput } from "@/types/gmb";
+import type { GmbPagedResult, GmbPost, GmbPostGenerateInput, GmbPostListView, GmbPostUpdateInput } from "@/types/gmb";
 
 export const GMB_POSTS_PAGE_SIZE = 20;
 
@@ -36,12 +36,13 @@ export function useGmbPosts(
   locationId: string | undefined,
   page: number,
   pageSize = GMB_POSTS_PAGE_SIZE,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; view?: GmbPostListView } = {},
 ) {
   const status = useAuthStore((s) => s.status);
+  const view = options.view ?? "all";
   return useQuery({
-    queryKey: qk.gmbPosts(locationId ?? "", page, pageSize),
-    queryFn: () => gmb.listPosts(locationId as string, page, pageSize),
+    queryKey: qk.gmbPosts(locationId ?? "", page, pageSize, view),
+    queryFn: () => gmb.listPosts(locationId as string, page, pageSize, view),
     enabled: status === "authenticated" && !!locationId && (options.enabled ?? true),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -75,9 +76,27 @@ export function useGmbPost(postId: string | undefined) {
  * GET is made. */
 export function patchPost(qc: QueryClient, post: GmbPost) {
   qc.setQueryData(qk.gmbPost(post.id), post);
-  qc.setQueriesData<GmbPagedResult<GmbPost>>({ queryKey: qk.gmbPostsAll(post.gmb_location_id) }, (page) =>
-    page ? { ...page, items: page.items.map((p) => (p.id === post.id ? post : p)) } : page,
-  );
+  let movedView = false;
+  let changesAll = false;
+  qc.setQueriesData<GmbPagedResult<GmbPost>>({ queryKey: qk.gmbPostsAll(post.gmb_location_id) }, (page) => {
+    if (!page) return page;
+    const previous = page.items.find((p) => p.id === post.id && p.workflow_status !== post.workflow_status);
+    if (previous) {
+      movedView = true;
+      // POST-MGMT-2: "all" excludes DISCARDED, so discard/restore change which posts belong in it.
+      if (previous.workflow_status === "DISCARDED" || post.workflow_status === "DISCARDED") changesAll = true;
+    }
+    return { ...page, items: page.items.map((p) => (p.id === post.id ? post : p)) };
+  });
+  // POST-MGMT-1: a workflow change can move the post to another filtered view (e.g. Drafts -> Pending), so
+  // the filtered lists of this location are re-read; the unfiltered "all" view keeps the in-place patch —
+  // except when the post moves into or out of DISCARDED, which "all" excludes: then "all" is re-read too.
+  if (movedView) {
+    void qc.invalidateQueries({
+      queryKey: qk.gmbPostsAll(post.gmb_location_id),
+      predicate: (q) => q.queryKey.length > 6 && (changesAll || q.queryKey[6] !== "all"),
+    });
+  }
 }
 
 /** After a failure that reached the server the state may have changed (PUBLISH_FAILED / PUBLISH_UNKNOWN,
@@ -109,7 +128,7 @@ function assertAllowed(
   qc: QueryClient,
   postId: string,
   allowed: (g: PostGuards) => boolean,
-  kind: "edit" | "approve" | "publish",
+  kind: "edit" | "approve" | "publish" | "discard" | "restore",
 ) {
   const post = cachedPost(qc, postId);
   if (!post) throw postBlockedError(kind);
@@ -226,6 +245,45 @@ export function useUnpublishGmbPostFromGoogle(postId: string) {
       if (error instanceof GmbActionBlockedError) return;
       if (error instanceof ApiError && error.status === 429) return;
       await resyncPost(qc, postId);
+    },
+  });
+}
+
+/**
+ * POST-MGMT-2: Discard / Restore. Only the server's returned post is written to the caches; `patchPost`
+ * re-reads the filtered list views because the workflow state changed. A 409 (the state moved under us, e.g.
+ * a scheduled publish already started) re-reads the post. Never retried.
+ */
+export function useDiscardGmbPost(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      assertAllowed(qc, postId, (g) => g.canDiscard, "discard");
+      return gmb.discardPost(postId);
+    },
+    retry: false,
+    onSuccess: (post) => patchPost(qc, post),
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409 && !(error instanceof GmbActionBlockedError)) {
+        await resyncPost(qc, postId);
+      }
+    },
+  });
+}
+
+export function useRestoreGmbPost(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      assertAllowed(qc, postId, (g) => g.canRestore, "restore");
+      return gmb.restorePost(postId);
+    },
+    retry: false,
+    onSuccess: (post) => patchPost(qc, post),
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409 && !(error instanceof GmbActionBlockedError)) {
+        await resyncPost(qc, postId);
+      }
     },
   });
 }

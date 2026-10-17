@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { GMB_POST_LIST_VIEWS, type GmbPostListView } from "@/types/gmb";
 
 export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "audit" | "actions";
 export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series", "audit", "actions"];
@@ -36,6 +37,9 @@ export function useGmbParams() {
   const audit = params.get("audit") ?? undefined;
   const rawPage = Number(params.get("page"));
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  // POST-MGMT-1: the posts list view; an unknown value falls back to "all".
+  const rawPostView = params.get("postView");
+  const postView = (GMB_POST_LIST_VIEWS.includes(rawPostView as GmbPostListView) ? rawPostView : "all") as GmbPostListView;
 
   const buildHref = useCallback(
     (
@@ -48,6 +52,7 @@ export function useGmbParams() {
         series: string | null;
         audit: string | null;
         page: number | null;
+        postView: GmbPostListView | null;
       }>,
     ) => {
       const sp = new URLSearchParams(params.toString());
@@ -65,6 +70,17 @@ export function useGmbParams() {
       else if (next.audit !== undefined) sp.set("audit", next.audit);
       if (next.page === null || next.page === 1) sp.delete("page");
       else if (next.page !== undefined) sp.set("page", String(next.page));
+      if (next.postView === null || next.postView === "all") sp.delete("postView");
+      else if (next.postView !== undefined) sp.set("postView", next.postView);
+      // A different posts view is a fresh list: first page, no open post.
+      if (next.postView !== undefined) {
+        if (next.page === undefined) sp.delete("page");
+        if (next.post === undefined) sp.delete("post");
+      }
+      // Changing account or section drops the posts view; a location switch keeps it.
+      if ((next.account !== undefined || next.section !== undefined) && next.postView === undefined) {
+        sp.delete("postView");
+      }
 
       // Changing account or section always clears the drill-down.
       if ((next.account !== undefined || next.section !== undefined) && next.location === undefined) {
@@ -96,5 +112,5 @@ export function useGmbParams() {
     [buildHref, router],
   );
 
-  return { account, section, location, review, post, series, audit, page, buildHref, go };
+  return { account, section, location, review, post, series, audit, page, postView, buildHref, go };
 }

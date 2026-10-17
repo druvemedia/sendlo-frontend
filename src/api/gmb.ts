@@ -46,6 +46,7 @@ import type {
   GmbPostUpdateInput,
   GmbReplyStatus,
   GmbReview,
+  GmbPostListView,
 } from "@/types/gmb";
 
 /**
@@ -275,10 +276,12 @@ export const gmb = {
   },
 
   /** Rows carry their full workflow state inline — no per-row detail fetch is ever needed. */
-  listPosts: (locationId: string, page: number, pageSize: number) =>
+  /** `view` (POST-MGMT-1) filters server-side and drops failed generation attempts; omitted = the original
+   * unfiltered list. */
+  listPosts: (locationId: string, page: number, pageSize: number, view?: GmbPostListView) =>
     apiRequestWithMeta<GmbPost[]>(
       BASE,
-      `/gmb/locations/${locationId}/posts?page=${page}&page_size=${pageSize}`,
+      `/gmb/locations/${locationId}/posts?page=${page}&page_size=${pageSize}${view ? `&status=${view}` : ""}`,
     ).then(
       ({ data, metadata }): GmbPagedResult<GmbPost> => ({
         items: data ?? [],
@@ -350,6 +353,12 @@ export const gmb = {
   /** GMB-12H-1: delete the post's exact Google post and mark it UNPUBLISHED. No body. Idempotent. */
   unpublishPostFromGoogle: (postId: string) =>
     apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/google`, { method: "DELETE" }),
+
+  /** POST-MGMT-2: set an unpublished post aside (kept, never deleted; cancels its active schedule). No body. */
+  discardPost: (postId: string) => apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/discard`, { method: "POST" }),
+
+  /** POST-MGMT-2: return a discarded post to review (GENERATED/EDITED). Never approves, schedules or publishes. */
+  restorePost: (postId: string) => apiRequest<GmbPost>(BASE, `/gmb/posts/${postId}/restore`, { method: "POST" }),
 
   /** GMB-12I-1: "Check Google" for a PUBLISH_UNKNOWN post. Read-only on Google; never creates or retries. */
   verifyPostPublication: (postId: string) =>

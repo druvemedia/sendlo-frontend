@@ -12,6 +12,12 @@ import { GmbActionBlockedError } from "@/lib/gmbReply";
  *   PUBLISHED          → edit only                     (editing starts a NEW version; it never edits the live post)
  *   PUBLISH_FAILED     → edit, retry publish*          (a definitive failure — retry is safe, user-initiated)
  *   PUBLISH_UNKNOWN    → edit ONLY                     (outcome unconfirmed: publish/retry are blocked outright)
+ *   DISCARDED          → restore ONLY                  (POST-MGMT-2; restore returns it to GENERATED/EDITED)
+ *
+ *   POST-MGMT-2: discard exists only for GENERATED / EDITED / APPROVED / PUBLISH_FAILED — never for a post
+ *   that is or was live on Google (PUBLISHED / UNPUBLISHED) or whose outcome is unknown (PUBLISH_UNKNOWN),
+ *   nor for any post with a `published_at` (POST-MGMT-3: e.g. a published post the owner then edited — its
+ *   earlier version is still live on Google, and the backend refuses the discard).
  *
  *   * only when post_type === "UPDATE". OFFER and EVENT can be drafted, edited and approved but never
  *     published, so no publish or retry control exists for them in ANY state.
@@ -24,18 +30,28 @@ export interface PostGuards {
   canApprove: boolean;
   canPublish: boolean;
   publishLabel: string;
+  canDiscard: boolean;
+  canRestore: boolean;
 }
 
-const NONE: PostGuards = { canEdit: false, canApprove: false, canPublish: false, publishLabel: "Publish to Google" };
+const NONE: PostGuards = {
+  canEdit: false,
+  canApprove: false,
+  canPublish: false,
+  publishLabel: "Publish to Google",
+  canDiscard: false,
+  canRestore: false,
+};
 
 const BY_STATUS: Record<GmbPostWorkflowStatus, Partial<PostGuards>> = {
-  GENERATED: { canEdit: true, canApprove: true },
-  EDITED: { canEdit: true, canApprove: true },
-  APPROVED: { canEdit: true, canPublish: true },
+  GENERATED: { canEdit: true, canApprove: true, canDiscard: true },
+  EDITED: { canEdit: true, canApprove: true, canDiscard: true },
+  APPROVED: { canEdit: true, canPublish: true, canDiscard: true },
   PUBLISHED: { canEdit: true },
-  PUBLISH_FAILED: { canEdit: true, canPublish: true, publishLabel: "Retry Publish" },
+  PUBLISH_FAILED: { canEdit: true, canPublish: true, publishLabel: "Retry Publish", canDiscard: true },
   PUBLISH_UNKNOWN: { canEdit: true },
   UNPUBLISHED: { canEdit: true },
+  DISCARDED: { canRestore: true },
 };
 
 /**
@@ -66,12 +82,15 @@ export function isPublishSupported(post: Pick<GmbPost, "post_type">): boolean {
   return post.post_type === "UPDATE";
 }
 
-export function postGuards(post: Pick<GmbPost, "workflow_status" | "post_type"> | null | undefined): PostGuards {
+export function postGuards(
+  post: (Pick<GmbPost, "workflow_status" | "post_type"> & Partial<Pick<GmbPost, "published_at">>) | null | undefined,
+): PostGuards {
   if (!post) return NONE;
   const status = post.workflow_status;
   if (!status || !Object.prototype.hasOwnProperty.call(BY_STATUS, status)) return NONE;
   const g = { ...NONE, ...BY_STATUS[status] };
   if (!isPublishSupported(post)) g.canPublish = false;
+  if (post.published_at) g.canDiscard = false;
   return g;
 }
 
@@ -82,6 +101,8 @@ export const POST_BLOCKED_MESSAGES = {
   publishUnsupported: "Publishing OFFER and EVENT posts isn't supported yet.",
   googleUpdate: "This post can't be updated on Google right now. Reload it and try again.",
   unpublish: "This post can't be removed from Google right now. Reload it and try again.",
+  discard: "This post can't be discarded in its current state.",
+  restore: "Only a discarded post can be restored.",
 } as const;
 
 export function postBlockedError(kind: keyof typeof POST_BLOCKED_MESSAGES): GmbActionBlockedError {

@@ -1,4 +1,5 @@
 import type { Period } from "@/types/analytics";
+import type { GmbPostListView } from "@/types/gmb";
 
 export const qk = {
   me: ["me"] as const,
@@ -159,8 +160,8 @@ export const qk = {
   // Local Posts. A post's detail lives under its own root, apart from the per-location list; list rows
   // carry full workflow state inline, so mutations patch cached rows instead of refetching the list.
   gmbPostsAll: (locationId: string) => ["gmb", "locations", locationId, "posts"] as const,
-  gmbPosts: (locationId: string, page: number, pageSize: number) =>
-    ["gmb", "locations", locationId, "posts", page, pageSize] as const,
+  gmbPosts: (locationId: string, page: number, pageSize: number, view: GmbPostListView = "all") =>
+    ["gmb", "locations", locationId, "posts", page, pageSize, view] as const,
   gmbPost: (postId: string) => ["gmb", "posts", postId] as const,
   // GMB-10G recurring post series. There is deliberately NO standalone schedule query key — a one-time
   // schedule (GMB-10F) is only ever read embedded in `gmbPost`/`gmbPosts` above, never fetched on its

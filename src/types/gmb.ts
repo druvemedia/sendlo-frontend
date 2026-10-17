@@ -431,15 +431,28 @@ export type GmbPostWorkflowStatus =
   | "PUBLISH_FAILED"
   | "PUBLISH_UNKNOWN"
   /** GMB-12H-1: the owner removed the live post from Google. Edit-only (a new version → a new Google post). */
-  | "UNPUBLISHED";
+  | "UNPUBLISHED"
+  /** POST-MGMT-2: the owner set an unpublished post aside. The row is kept; Restore returns it to review. */
+  | "DISCARDED";
 
 /** Exactly six values. The deprecated GET_OFFER is deliberately absent (it 422s). */
 export type GmbCtaActionType = "BOOK" | "ORDER" | "SHOP" | "LEARN_MORE" | "SIGN_UP" | "CALL";
+
+/** POST-MGMT-1: the owner-facing views of `GET /gmb/locations/{id}/posts?status=`. Any view lists only
+ * usable posts (a failed, text-less generation attempt never appears); the backend decides membership:
+ * drafts = GENERATED/EDITED, pending = APPROVED (approved, waiting or scheduled to publish), published =
+ * publication HISTORY (POST-MGMT-3: any post with a confirmed, not-removed publication — including one the
+ * owner edited afterwards, so it can also be in drafts/pending/attention; newest publication first), attention = PUBLISH_FAILED/PUBLISH_UNKNOWN, removed = UNPUBLISHED,
+ * discarded = DISCARDED (POST-MGMT-2; "all" excludes discarded posts). */
+export type GmbPostListView = "all" | "drafts" | "pending" | "published" | "attention" | "removed" | "discarded";
+export const GMB_POST_LIST_VIEWS: GmbPostListView[] = ["all", "drafts", "pending", "published", "attention", "removed", "discarded"];
 
 export interface GmbPost {
   id: string;
   gmb_location_id: string;
   post_type: GmbPostType;
+  /** POST-MGMT-1 (additive): the AI generation outcome. A FAILED attempt has no text and no workflow state. */
+  status?: "SUCCEEDED" | "FAILED";
   /** ORIGINAL AI output — never mutated by edit/approve. */
   title: string | null;
   body: string | null;

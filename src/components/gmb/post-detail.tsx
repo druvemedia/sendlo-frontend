@@ -290,7 +290,7 @@ function PostView({ post }: { post: GmbPost }) {
         <PostContent post={post} />
       )}
 
-      {post.workflow_status && !guards.canEdit && (
+      {post.workflow_status && !guards.canEdit && !guards.canRestore && (
         <p className="text-xs text-muted-foreground">No actions are available for this status.</p>
       )}
 

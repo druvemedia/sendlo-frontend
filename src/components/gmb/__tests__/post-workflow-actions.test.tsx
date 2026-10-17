@@ -116,10 +116,10 @@ describe("PostWorkflowActions — OFFER and EVENT never publish", () => {
     expect(button("Approve post")).toBeInTheDocument();
   });
 
-  it.each(["OFFER", "EVENT"] as const)("%s APPROVED offers Edit only", (type) => {
+  it.each(["OFFER", "EVENT"] as const)("%s APPROVED offers Edit (and POST-MGMT-2 Discard) only", (type) => {
     renderActions("APPROVED", type);
     expect(button("Edit post")).toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Edit post", "Discard"]);
   });
 });
 

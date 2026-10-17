@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FileText, Plus, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import { LocationBadges } from "@/components/gmb/location-badges";
@@ -22,13 +23,35 @@ import { GMB_POSTS_PAGE_SIZE, useGmbPosts } from "@/hooks/gmb/useGmbPosts";
 import { ctaLabel, effectiveBody, effectiveTitle, googlePostLine, isPublishSupported, postTypeLabel } from "@/lib/gmbPost";
 import { locationTitle } from "@/lib/gmbLocation";
 import { qk } from "@/lib/queryKeys";
-import type { GmbAccount, GmbLocation, GmbPost } from "@/types/gmb";
+import { GMB_POST_LIST_VIEWS, type GmbAccount, type GmbLocation, type GmbPost, type GmbPostListView } from "@/types/gmb";
+
+/** POST-MGMT-1: the list views. Which posts each holds is decided by the backend (`?status=`), never here. */
+const VIEW_LABEL: Record<GmbPostListView, string> = {
+  all: "All",
+  drafts: "Drafts",
+  pending: "Pending",
+  published: "Published",
+  attention: "Needs attention",
+  removed: "Removed from Google",
+  discarded: "Discarded",
+};
+
+const VIEW_EMPTY: Record<GmbPostListView, { title: string; message: string }> = {
+  all: { title: "No posts yet", message: "Generate a post to get an AI draft you can edit, approve and publish." },
+  drafts: { title: "No drafts", message: "Posts waiting for your review or approval appear here." },
+  pending: { title: "Nothing pending", message: "Approved posts waiting to be published, or scheduled, appear here." },
+  published: { title: "No published posts yet", message: "Posts Sendlo has published to Google appear here, newest first — including ones you've since edited." },
+  attention: { title: "Nothing needs attention", message: "Posts whose publication failed or couldn't be confirmed appear here." },
+  removed: { title: "Nothing removed", message: "Published posts you removed from Google appear here." },
+  discarded: { title: "Nothing discarded", message: "Posts you discard are kept here. Restore one to review it again." },
+};
 
 /**
  * The Posts section: the ACTIVE location's Local Posts → generate / open one → edit, approve, publish.
  * Which location that is comes from the workspace (`useActiveGmbLocation`, switched from the header) —
- * there is no picker here. State lives in the URL (`?location=&post=&page=`); nothing about a post is
- * stored in the browser.
+ * there is no picker here. State lives in the URL (`?location=&post=&page=&postView=`); nothing about a post
+ * is stored in the browser. POST-MGMT-1: the list is filtered server-side by view, and failed (text-less)
+ * generation attempts never appear in it.
  */
 export function PostsPanel({
   account,
@@ -74,9 +97,9 @@ export function PostsPanel({
 
 function LocationPosts({ location }: { location: GmbLocation }) {
   const qc = useQueryClient();
-  const { post: postId, page, buildHref, go } = useGmbParams();
+  const { post: postId, page, postView, buildHref, go } = useGmbParams();
   // The list page isn't needed while a single post is open.
-  const query = useGmbPosts(location.id, page, GMB_POSTS_PAGE_SIZE, { enabled: !postId });
+  const query = useGmbPosts(location.id, page, GMB_POSTS_PAGE_SIZE, { enabled: !postId, view: postView });
   const [generating, setGenerating] = useState(false);
   const [unavailableId, setUnavailableId] = useState<string | null>(null);
 
@@ -134,6 +157,16 @@ function LocationPosts({ location }: { location: GmbLocation }) {
             </div>
           )}
 
+          <Tabs value={postView} onValueChange={(v) => go({ postView: v as GmbPostListView })}>
+            <TabsList aria-label="Filter posts" className="flex-wrap">
+              {GMB_POST_LIST_VIEWS.map((v) => (
+                <TabsTrigger key={v} value={v}>
+                  {VIEW_LABEL[v]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+
           {query.isPending && <GmbLoading rows={3} label="Loading posts" />}
           {query.isError && <GmbErrorState error={query.error} onRetry={() => query.refetch()} />}
 
@@ -150,11 +183,7 @@ function LocationPosts({ location }: { location: GmbLocation }) {
                 }
               />
             ) : (
-              <GmbEmptyState
-                icon={FileText}
-                title="No posts yet"
-                message="Generate a post to get an AI draft you can edit, approve and publish."
-              />
+              <GmbEmptyState icon={FileText} title={VIEW_EMPTY[postView].title} message={VIEW_EMPTY[postView].message} />
             ))}
 
           {query.data && query.data.items.length > 0 && (
@@ -187,6 +216,7 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
     <ul className="divide-y divide-border rounded-2xl border border-border">
       {posts.map((p) => {
         const created = formatDateTime(p.created_at);
+        const published = p.published_at ? formatDateTime(p.published_at) : null;
         const google = googlePostLine(p);
         const button = ctaLabel(p.edited_cta_action_type);
         return (
@@ -214,6 +244,7 @@ function PostRows({ posts, hrefForPost }: { posts: GmbPost[]; hrefForPost: (id: 
                 </span>
                 <span className="mt-1.5 line-clamp-2 block text-sm text-muted-foreground">{effectiveBody(p) || "No text."}</span>
                 <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  {published && <span>Published {published}</span>}
                   {created && <span>Created {created}</span>}
                   {button && <span>Button: {button}</span>}
                   {google && <span>On Google: {google}</span>}
