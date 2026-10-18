@@ -103,6 +103,7 @@ export const POST_BLOCKED_MESSAGES = {
   unpublish: "This post can't be removed from Google right now. Reload it and try again.",
   discard: "This post can't be discarded in its current state.",
   restore: "Only a discarded post can be restored.",
+  publishPhotoPending: "This post's photo isn't ready yet. Confirm that you want to publish it without a photo.",
 } as const;
 
 export function postBlockedError(kind: keyof typeof POST_BLOCKED_MESSAGES): GmbActionBlockedError {

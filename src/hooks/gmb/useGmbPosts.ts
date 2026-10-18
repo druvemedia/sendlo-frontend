@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { gmb } from "@/api/gmb";
 import { GmbActionBlockedError } from "@/lib/gmbReply";
 import { liveGoogleGuards, postBlockedError, postGuards, type PostGuards } from "@/lib/gmbPost";
+import { photoPublishRisk } from "@/lib/gmbPostMedia";
 import { qk } from "@/lib/queryKeys";
 import { ApiError } from "@/services/error";
 import { useAuthStore } from "@/store/authStore";
@@ -194,8 +195,13 @@ export function useApproveGmbPost(postId: string) {
 export function usePublishGmbPost(postId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
+    /** Fix B: `withoutPhoto` is the owner's explicit choice to publish while the photo is not ready (or its
+     * state is unknown). Without it, a cached post whose photo is not ready is refused locally — no request. */
+    mutationFn: async (options: { withoutPhoto?: boolean } | void) => {
       assertAllowed(qc, postId, (g) => g.canPublish, "publish");
+      if (!(options && options.withoutPhoto) && photoPublishRisk(cachedPost(qc, postId)) !== null) {
+        throw postBlockedError("publishPhotoPending");
+      }
       return gmb.publishPost(postId);
     },
     retry: false,

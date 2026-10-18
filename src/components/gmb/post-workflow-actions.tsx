@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, CheckCircle2, CloudUpload, Loader2, Pencil, Send, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/shared/error-banner";
@@ -14,6 +15,8 @@ import {
 } from "@/hooks/gmb/useGmbPosts";
 import { gmbErrorMessage, gmbLiveActionMessage } from "@/lib/gmbErrors";
 import { liveGoogleGuards, postGuards } from "@/lib/gmbPost";
+import { photoPublishRisk, type PhotoPublishRisk } from "@/lib/gmbPostMedia";
+import { qk } from "@/lib/queryKeys";
 import type { GmbPost } from "@/types/gmb";
 
 /**
@@ -30,6 +33,9 @@ import type { GmbPost } from "@/types/gmb";
  *   POST-MGMT-2: "Discard" (GENERATED / EDITED / APPROVED / PUBLISH_FAILED only, confirmed first; keeps the
  *            row) and "Restore" (DISCARDED only; back to review — never approves or publishes). Discard is a
  *            separate thing from "Unpublish from Google" and never exists for a post that is or was live.
+ *   Fix B: Publish / Retry Publish while the photo is not ready (`image_status` PENDING, or a status this
+ *            client does not know) first asks "Publish without a photo?" — "Wait for photo" sends nothing;
+ *            "Publish without photo" publishes once. Checked against the freshest cached post at click time.
  *   OFFER / EVENT   Edit / Approve where the state permits — and NO publish or Retry Publish element in
  *            any state (they are omitted from the tree, not disabled).
  *
@@ -55,6 +61,8 @@ export function PostWorkflowActions({
   const restore = useRestoreGmbPost(post.id);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [photoRisk, setPhotoRisk] = useState<PhotoPublishRisk>(null);
+  const qc = useQueryClient();
 
   const guards = postGuards(post);
   const live = liveGoogleGuards(post);
@@ -76,6 +84,18 @@ export function PostWorkflowActions({
     action();
   }
 
+  function requestPublish() {
+    if (busy) return;
+    // The freshest copy (the detail query polls a PENDING image), never only the props this rendered with.
+    const latest = qc.getQueryData<GmbPost>(qk.gmbPost(post.id)) ?? post;
+    const risk = photoPublishRisk(latest);
+    if (risk !== null) {
+      setPhotoRisk(risk);
+      return;
+    }
+    run(() => publish.mutate());
+  }
+
   return (
     <div className="space-y-3">
       {error != null && <ErrorBanner message={gmbErrorMessage(error)} />}
@@ -90,7 +110,7 @@ export function PostWorkflowActions({
         )}
 
         {guards.canPublish && (
-          <Button size="sm" disabled={busy} onClick={() => run(() => publish.mutate())}>
+          <Button size="sm" disabled={busy} onClick={requestPublish}>
             {publish.isPending ? (
               <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
@@ -157,6 +177,26 @@ export function PostWorkflowActions({
         onConfirm={() => {
           setConfirmUnpublish(false);
           run(() => unpublish.mutate());
+        }}
+      />
+
+      <ConfirmDialog
+        open={photoRisk !== null}
+        onOpenChange={(open) => {
+          if (!open) setPhotoRisk(null);
+        }}
+        title="Publish without a photo?"
+        description={
+          photoRisk === "unknown"
+            ? "We can't confirm this post's photo is ready. If you publish now, it may go to Google without a photo, and a photo won't be added afterwards."
+            : "This post's photo is still being generated. If you publish now, the post goes to Google without a photo, and the photo won't be added afterwards. It's usually ready within a minute."
+        }
+        cancelLabel="Wait for photo"
+        confirmLabel="Publish without photo"
+        loading={publish.isPending}
+        onConfirm={() => {
+          setPhotoRisk(null);
+          run(() => publish.mutate({ withoutPhoto: true }));
         }}
       />
 

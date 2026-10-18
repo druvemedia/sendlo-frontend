@@ -128,6 +128,24 @@ export function postMediaState(post: Pick<GmbPost, "image_status" | "google_medi
   }
 }
 
+/**
+ * Fix B: does publishing this post NOW risk going to Google without its photo? True while the backend still
+ * reports the AI thumbnail as `PENDING` (queued or being generated — publishing then sends text only and the
+ * photo is never added afterwards), and for any `image_status` this client does not recognise (never assumed
+ * ready). Every known settled state — `SUCCEEDED`, `FAILED`, `SKIPPED`, `EXPIRED` — and "no image requested"
+ * (`null`) keep the existing publish behaviour. Applies to every post the Publish action can reach.
+ */
+const KNOWN_IMAGE_STATUSES: readonly string[] = ["SKIPPED", "PENDING", "SUCCEEDED", "FAILED", "EXPIRED"];
+
+export type PhotoPublishRisk = "pending" | "unknown" | null;
+
+export function photoPublishRisk(post: Pick<GmbPost, "image_status"> | null | undefined): PhotoPublishRisk {
+  const status = post?.image_status;
+  if (status == null) return null;
+  if (status === "PENDING") return "pending";
+  return KNOWN_IMAGE_STATUSES.includes(status) ? null : "unknown";
+}
+
 /** Accessible alt text for the rendered thumbnail — describes what it's a photo OF (this post), never
  * empty (a decorative `alt=""` would be wrong here: the image is the post's own content, not chrome). */
 export function postThumbnailAlt(post: Pick<GmbPost, "title" | "edited_title" | "post_type">): string {
