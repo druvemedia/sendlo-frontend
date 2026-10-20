@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { http, HttpResponse } from "msw";
 import { screen, within } from "@testing-library/react";
@@ -84,10 +84,65 @@ afterEach(() => vi.restoreAllMocks());
 
 /* --------------------------------------------------------------------------------------- copy */
 
+/**
+ * SHA-256 of the approved copy's canonical, LF-terminated bytes — exactly the blob Git stores, and the digest
+ * gmb-service pins for its `display_copy.json`. `.gitattributes` checks the file out with LF everywhere.
+ */
+const COPY_SHA256 = "2945b924b23a9bb10c4486960f3b9efa479284afa42d415599e3872a5899e47d";
+const COPY_PATH = path.join(process.cwd(), "src/lib/gmb-audit-copy.json");
+
+/**
+ * The committed LF bytes of a checkout. The ONLY difference tolerated is a whole-file CRLF checkout (a Windows clone
+ * made with `core.autocrlf=true` before the `eol=lf` attribute existed); mixed endings or a stray CR are rejected, and
+ * every other byte must match the pin exactly. `latin1` maps bytes 1:1, so no byte is reinterpreted.
+ */
+function canonicalCopyBytes(raw: Buffer): Buffer {
+  const text = raw.toString("latin1");
+  const lf = text.replace(/\r\n/g, "\n");
+  if (lf.includes("\r")) throw new Error("gmb-audit-copy.json contains a stray carriage return");
+  const crlfCount = text.split("\r\n").length - 1;
+  if (crlfCount !== 0 && crlfCount !== lf.split("\n").length - 1) {
+    throw new Error("gmb-audit-copy.json mixes CRLF and LF line endings");
+  }
+  return Buffer.from(lf, "latin1");
+}
+
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
 describe("Shared display copy (GMB-AUDIT-UX-2.1)", () => {
-  it("is the approved file shared byte-for-byte with the PDF (gmb-service display_copy.json pins the same hash)", () => {
-    const bytes = readFileSync(path.join(process.cwd(), "src/lib/gmb-audit-copy.json"));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("2945b924b23a9bb10c4486960f3b9efa479284afa42d415599e3872a5899e47d");
+  it("is the approved file shared with the PDF (gmb-service display_copy.json pins the same hash)", () => {
+    expect(sha256(canonicalCopyBytes(readFileSync(COPY_PATH)))).toBe(COPY_SHA256);
+  });
+
+  it("pins the approved content independent of the checkout's line endings, and still exactly", () => {
+    const lf = canonicalCopyBytes(readFileSync(COPY_PATH));
+    const crlf = Buffer.from(lf.toString("latin1").replace(/\n/g, "\r\n"), "latin1");
+    // 1–2. The same approved copy, checked out with LF or with CRLF, hashes to the one pinned digest.
+    expect(lf.includes(0x0d)).toBe(false);
+    expect(sha256(canonicalCopyBytes(lf))).toBe(COPY_SHA256);
+    expect(sha256(canonicalCopyBytes(crlf))).toBe(COPY_SHA256);
+    // 3. A real content change fails, in either line-ending form.
+    const edited = Buffer.from(lf.toString("latin1").replace("Looks good", "Looks fine"), "latin1");
+    expect(edited.equals(lf)).toBe(false);
+    expect(sha256(canonicalCopyBytes(edited))).not.toBe(COPY_SHA256);
+    expect(sha256(canonicalCopyBytes(Buffer.from(edited.toString("latin1").replace(/\n/g, "\r\n"), "latin1")))).not.toBe(
+      COPY_SHA256,
+    );
+    // 4. A partly converted file (first line CRLF, the rest LF) is rejected, not normalized.
+    const [first, ...rest] = lf.toString("latin1").split("\n");
+    expect(() => canonicalCopyBytes(Buffer.from(`${first}\r\n${rest.join("\n")}`, "latin1"))).toThrow(
+      "mixes CRLF and LF",
+    );
+    // 5. A stray carriage return (not part of a CRLF pair) is rejected.
+    expect(() => canonicalCopyBytes(Buffer.from(lf.toString("latin1").replace("\n", "\r"), "latin1"))).toThrow(
+      "stray carriage return",
+    );
+  });
+
+  it("is checked out with LF on every platform (.gitattributes)", () => {
+    const attributes = path.join(process.cwd(), ".gitattributes");
+    const rules = existsSync(attributes) ? readFileSync(attributes, "utf8").split(/\r?\n/) : [];
+    expect(rules).toContain("src/lib/gmb-audit-copy.json text eol=lf");
   });
 
   it("every check has a title, an about line and a next step; informational advice is a tip", () => {

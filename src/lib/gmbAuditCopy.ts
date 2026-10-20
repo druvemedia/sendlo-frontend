@@ -9,7 +9,8 @@ import type { GmbAuditFinding } from "@/types/gmb";
  * stored text, never to invented wording.
  *
  * `gmb-audit-copy.json` is byte-identical with gmb-service's `app/services/audit/display_copy.json` (the PDF uses
- * it); both test suites pin its SHA-256 so the web report and the PDF can't drift apart.
+ * it); both test suites pin the SHA-256 of its LF bytes (Git checks it out with LF: `.gitattributes`) so the web
+ * report and the PDF can't drift apart.
  */
 
 export interface CheckCopy {
