@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "../../../test/msw/server";
 import { apiRequest } from "@/services/interceptor";
 import { ApiError } from "@/services/error";
+import { blobBytes, fetchBlobClass } from "@/test/fetch-blob";
 
 const BASE = "http://api.test";
 
@@ -39,9 +40,23 @@ describe("apiRequest responseType: 'blob'", () => {
       responseType: "blob",
     });
 
-    expect(blob).toBeInstanceOf(Blob);
+    // A real Blob of the fetch realm (see `fetchBlobClass`), carrying exactly the bytes that were served.
+    expect(blob).toBeInstanceOf(await fetchBlobClass());
     expect(blob.type).toContain("image/png");
     expect(blob.size).toBe(bytes.byteLength);
+    expect(await blobBytes(blob)).toEqual(Array.from(bytes));
+  });
+
+  it("the Blob check is strict: only a Blob from fetch's own realm passes, never a look-alike", async () => {
+    const FetchBlob = await fetchBlobClass();
+    // Exactly what `apiRequest` returns for a blob route: `await response.blob()`.
+    expect(await new Response(new Uint8Array([1, 2, 3])).blob()).toBeInstanceOf(FetchBlob);
+    // A plain object shaped like a Blob, or one claiming to be one, is not accepted.
+    expect({ size: 3, type: "image/png", arrayBuffer: async () => new ArrayBuffer(3) }).not.toBeInstanceOf(FetchBlob);
+    expect({ [Symbol.toStringTag]: "Blob", size: 3, type: "image/png" }).not.toBeInstanceOf(FetchBlob);
+    // The realm seam this guards: when the test environment's global Blob is a different class (jsdom), its blobs
+    // are not fetch-realm blobs either — so asserting against the global `Blob` would test the environment.
+    if (FetchBlob !== Blob) expect(new Blob(["x"])).not.toBeInstanceOf(FetchBlob);
   });
 
   it("maps a JSON error envelope on a blob route to ApiError (status + message + code)", async () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../../../test/msw/server";
+import { blobBytes, fetchBlobClass } from "@/test/fetch-blob";
 
 // Isolate the endpoint layer from the JWT refresh machinery — these tests only
 // assert URL / method / query / body / envelope-unwrap wiring.
@@ -77,8 +78,10 @@ describe("api/review — console endpoint layer", () => {
     );
 
     const blob = await review.getCampaignQr("c1", "svg");
-    expect(blob).toBeInstanceOf(Blob);
+    // A real Blob of the fetch realm (see `fetchBlobClass`), carrying exactly the served SVG bytes.
+    expect(blob).toBeInstanceOf(await fetchBlobClass());
     expect(blob.type).toContain("image/svg+xml");
+    expect(await blobBytes(blob)).toEqual(Array.from(bytes));
   });
 
   it("analytics timeseries forwards business_id + metric + scope as query params", async () => {
