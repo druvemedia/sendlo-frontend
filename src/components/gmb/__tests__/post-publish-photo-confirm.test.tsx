@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { http, HttpResponse, delay } from "msw";
+import { http, HttpResponse, delay, type JsonBodyType } from "msw";
 import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,7 +28,7 @@ function renderActions(over: Partial<GmbPost> = {}, cached?: Partial<GmbPost>) {
   return utils;
 }
 
-function servePublish(status = 200, body: unknown = envelope(makePost({ workflow_status: "PUBLISHED" }))) {
+function servePublish(status = 200, body: JsonBodyType = envelope(makePost({ workflow_status: "PUBLISHED" }))) {
   server.use(
     http.post(`${P}/publish`, async () => {
       await delay(30);
