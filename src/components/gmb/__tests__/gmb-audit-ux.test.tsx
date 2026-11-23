@@ -88,7 +88,7 @@ afterEach(() => vi.restoreAllMocks());
  * SHA-256 of the approved copy's canonical, LF-terminated bytes — exactly the blob Git stores, and the digest
  * gmb-service pins for its `display_copy.json`. `.gitattributes` checks the file out with LF everywhere.
  */
-const COPY_SHA256 = "2945b924b23a9bb10c4486960f3b9efa479284afa42d415599e3872a5899e47d";
+const COPY_SHA256 = "92ee2b2d70e092ea50dd32192c84485ac00f0236e92bf3d36235a1bc53ad4f3b";
 const COPY_PATH = path.join(process.cwd(), "src/lib/gmb-audit-copy.json");
 
 /**

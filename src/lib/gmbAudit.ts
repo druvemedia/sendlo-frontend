@@ -370,7 +370,9 @@ const ACTION_TARGETS: Record<string, AuditActionTarget> = {
   REVIEW_AUTOMATION: { kind: "gmb", section: "locations" },
   BUSINESS_CONTEXT: { kind: "gmb", section: "locations" },
   OWNER_SERVICES: { kind: "gmb", section: "locations" },
-  REVIEW_COLLECTOR: { kind: "route", href: "/reviews" },
+  // REVIEW_COLLECTOR deliberately has no target (owner decision D3, 2026-11-23): its rating-based routing is being
+  // removed, so the audit never recommends it; the backend no longer sends it, and an old payload shows plain text.
+  // GOOGLE_MEDIA_WRITE (photo upload) has no web screen — it is in the Sendlo mobile app — so it is shown as text.
 };
 
 export function auditActionTarget(key: string | null | undefined): AuditActionTarget | null {

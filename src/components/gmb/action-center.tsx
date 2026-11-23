@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, ChevronLeft, ChevronRight, ListChecks, Loader2, Unplug } from "lucide-react";
+import { BadgeCheck, ChevronLeft, ChevronRight, ExternalLink, ListChecks, Loader2, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/reviews/confirm-dialog";
@@ -16,13 +16,16 @@ import {
   ACTION_STATUS_LABELS,
   ACTION_VIEWS,
   DISMISS_REASON_LABELS,
+  GOOGLE_BUSINESS_PROFILE_URL,
   actionErrorMessage,
+  fixWorkflowTarget,
   verificationText,
 } from "@/lib/gmbActions";
 import { auditDomainLabel } from "@/lib/gmbAudit";
 import type {
   GmbAccount,
   GmbActionDismissReason,
+  GmbActionFix,
   GmbActionStatus,
   GmbActionView,
   GmbAuditAction,
@@ -36,6 +39,11 @@ const SELECT_CLASS =
  * GMB-AUDIT-5 Action Center: the active location's issues from its audits, as a to-do list. The owner moves an
  * item through To do / In progress / Marked done / Dismissed; whether it is actually FIXED is only ever decided
  * by a later audit ("Verified fixed"). Nothing here changes the Google profile.
+ *
+ * GMB-AUTOFIX-P1: each item says where it can be fixed today (`action.fix`): a button into the existing Sendlo
+ * workflow (replies, posts, series, business details, services, reconnect), and/or step-by-step instructions for
+ * Google Business Profile with a link to Google's own site. Older backends send no `fix`; the card then shows the
+ * previous "Sendlo can help" line.
  */
 export function ActionCenterPanel({
   account,
@@ -65,12 +73,12 @@ export function ActionCenterPanel({
       state={activeLocation}
       empty={<GmbEmptyState icon={ListChecks} title="No locations yet" message="Discover your locations first." />}
     >
-      {(location) => <LocationActions key={location.id} location={location} />}
+      {(location) => <LocationActions key={location.id} location={location} onReconnect={onReconnect} />}
     </ActiveLocationGate>
   );
 }
 
-function LocationActions({ location }: { location: GmbLocation }) {
+function LocationActions({ location, onReconnect }: { location: GmbLocation; onReconnect: () => void }) {
   const { go } = useGmbParams();
   const [view, setView] = useState<GmbActionView>("open");
   const [page, setPage] = useState(1);
@@ -136,7 +144,7 @@ function LocationActions({ location }: { location: GmbLocation }) {
         ) : (
           <ul className="space-y-3">
             {items.map((a) => (
-              <ActionCard key={a.id} action={a} locationId={location.id} />
+              <ActionCard key={a.id} action={a} locationId={location.id} onReconnect={onReconnect} />
             ))}
           </ul>
         )}
@@ -194,7 +202,15 @@ const DONE_FEEDBACK: Partial<Record<GmbActionStatus, string>> = {
   OPEN: "Moved back to your to-do list.",
 };
 
-function ActionCard({ action, locationId }: { action: GmbAuditAction; locationId: string }) {
+function ActionCard({
+  action,
+  locationId,
+  onReconnect,
+}: {
+  action: GmbAuditAction;
+  locationId: string;
+  onReconnect: () => void;
+}) {
   const { go } = useGmbParams();
   const update = useUpdateActionStatus();
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -231,7 +247,14 @@ function ActionCard({ action, locationId }: { action: GmbAuditAction; locationId
         {action.title}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">{action.recommendation}</p>
-      {sendlo && <p className="mt-1 text-xs text-muted-foreground">Sendlo can help: {sendlo}</p>}
+      {action.fix ? (
+        !fixed &&
+        action.status !== "DISMISSED" && (
+          <FixGuide fix={action.fix} locationId={locationId} onReconnect={onReconnect} idPrefix={titleId} />
+        )
+      ) : (
+        sendlo && <p className="mt-1 text-xs text-muted-foreground">Sendlo can help: {sendlo}</p>
+      )}
       {verification && (
         <p className={fixed ? "mt-2 text-xs text-emerald-800 dark:text-success" : "mt-2 text-xs text-muted-foreground"}>
           {verification}
@@ -310,5 +333,85 @@ function ActionCard({ action, locationId }: { action: GmbAuditAction; locationId
         </label>
       </ConfirmDialog>
     </li>
+  );
+}
+
+/** Where to fix an action today. Never changes anything itself: it opens an existing Sendlo screen, starts the
+ * existing reconnect flow, or shows instructions for Google Business Profile (linking only Google's fixed URL). */
+function FixGuide({
+  fix,
+  locationId,
+  onReconnect,
+  idPrefix,
+}: {
+  fix: GmbActionFix;
+  locationId: string;
+  onReconnect: () => void;
+  idPrefix: string;
+}) {
+  const { go } = useGmbParams();
+  const [open, setOpen] = useState(false);
+  if (fix.mode !== "GUIDED_EXISTING" && fix.mode !== "MANUAL_OUTSIDE") return null;
+  const target = fixWorkflowTarget(fix);
+  const steps = fix.manual?.steps ?? [];
+  const inSendlo = fix.mode === "GUIDED_EXISTING" && target !== null;
+  const stepsId = `${idPrefix}-google-steps`;
+  return (
+    <div className="mt-3 rounded-xl border border-border/70 bg-muted/30 p-3">
+      <p className="text-xs font-medium">{inSendlo ? "Fix this in Sendlo" : "Fix this on Google"}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {target?.kind === "section" && (
+          <Button
+            size="sm"
+            variant={inSendlo ? "default" : "outline"}
+            onClick={() => go({ section: target.section, location: locationId })}
+          >
+            {target.label}
+          </Button>
+        )}
+        {target?.kind === "reconnect" && (
+          <Button size="sm" variant={inSendlo ? "default" : "outline"} onClick={onReconnect}>
+            {target.label}
+          </Button>
+        )}
+        {target?.kind === "mobile-only" && (
+          <span className="text-xs text-muted-foreground">{target.label}: use the Sendlo mobile app.</span>
+        )}
+        {steps.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            aria-controls={stepsId}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? "Hide steps" : inSendlo || target?.kind === "mobile-only" ? "Or do it on Google" : "How to fix this on Google"}
+          </Button>
+        )}
+      </div>
+      {fix.workflow && !fix.workflow.available && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {fix.workflow.label} isn&apos;t available right now, so make this change on Google instead.
+        </p>
+      )}
+      {open && steps.length > 0 && (
+        <div id={stepsId} className="mt-2">
+          <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+            {steps.map((step, i) => (
+              <li key={i}>{step}</li>
+            ))}
+          </ol>
+          <a
+            href={GOOGLE_BUSINESS_PROFILE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary underline underline-offset-2"
+          >
+            Open Google Business Profile <ExternalLink className="size-3" aria-hidden="true" />
+            <span className="sr-only">(opens in a new tab)</span>
+          </a>
+        </div>
+      )}
+    </div>
   );
 }

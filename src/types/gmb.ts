@@ -1207,6 +1207,30 @@ export interface GmbAuditAction {
   };
   expires_at: string;
   version: number;
+  /** GMB-AUTOFIX-P1 (additive; absent from older backends): where this issue can be fixed today. */
+  fix?: GmbActionFix;
+}
+
+/** How an action can be resolved today. Sendlo never changes the Google profile from the Action Center itself. */
+export type GmbActionFixMode = "GUIDED_EXISTING" | "MANUAL_OUTSIDE" | "NONE";
+
+export type GmbActionFixWorkflowKey =
+  | "REVIEW_REPLIES"
+  | "REVIEW_AUTOMATION"
+  | "POSTS"
+  | "POST_SERIES"
+  | "LOCATION_PHOTOS"
+  | "OWNER_SERVICES"
+  | "BUSINESS_CONTEXT"
+  | "GOOGLE_RECONNECT";
+
+export interface GmbActionFix {
+  mode: GmbActionFixMode | string;
+  /** An existing Sendlo workflow: the primary path for GUIDED_EXISTING, a related screen for MANUAL_OUTSIDE.
+   * `available` is false when the feature is switched off on this deployment (the mode is then MANUAL_OUTSIDE). */
+  workflow: { key: GmbActionFixWorkflowKey | string; label: string; available: boolean } | null;
+  /** What the owner does in Google Business Profile: fixed Sendlo text plus Google's own entry point. */
+  manual: { key: string; url: string; steps: string[] } | null;
 }
 
 export interface GmbActionSummary {

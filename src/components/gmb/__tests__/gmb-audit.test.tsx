@@ -460,13 +460,13 @@ describe("Deep audit — results", () => {
     search = OPEN;
     serve({
       findings: [
-        makeAuditFinding({ sendlo_action: { key: "GOOGLE_MEDIA_WRITE", type: "SENDLO_FUTURE", feature: "google_media_write", label: "Upload photos to Google from Sendlo (planned)" } }),
+        makeAuditFinding({ sendlo_action: { key: "GOOGLE_SERVICES_WRITE", type: "SENDLO_FUTURE", feature: "google_services_write", label: "Publish services to Google from Sendlo (planned)" } }),
       ],
     });
     renderWithClient(<GmbWorkspace />);
     const section = await screen.findByRole("region", { name: "All findings" });
     await userEvent.click(await within(section).findByText("Does your profile have a description?"));
-    expect(within(section).getByText("Planned: upload photos to Google from Sendlo").closest("a")).toBeNull();
+    expect(within(section).getByText("Planned: add services to Google from Sendlo").closest("a")).toBeNull();
   });
 
   it("a domain with insufficient data never shows a 0", async () => {

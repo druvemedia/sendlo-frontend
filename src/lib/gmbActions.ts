@@ -1,6 +1,8 @@
 import { ApiError } from "@/services/error";
 import type {
   GmbActionDismissReason,
+  GmbActionFix,
+  GmbActionFixWorkflowKey,
   GmbActionStatus,
   GmbActionVerification,
   GmbActionView,
@@ -49,6 +51,44 @@ export function actionErrorMessage(error: unknown): string {
   if (error.status === 429) return "Too many changes in a short time. Please try again in a minute.";
   return "That change couldn't be saved. Please try again.";
 }
+
+/* ------------------------------------------------------------------------ fix guidance (GMB-AUTOFIX-P1) */
+
+/** The `/gmb` workspace sections a fix can open (a subset of `GmbSection`). */
+export type FixWorkflowSection = "reviews" | "posts" | "post-series" | "locations";
+
+/** Where each Sendlo workflow lives in the web `/gmb` workspace. `null` = not in the web app (photo upload is in the
+ * Sendlo mobile app); "reconnect" starts the existing reconnect flow instead of navigating. Business details,
+ * services and reply automation are all on the location's page (Locations section). */
+export const FIX_WORKFLOW_SECTIONS: Record<GmbActionFixWorkflowKey, FixWorkflowSection | "reconnect" | null> = {
+  REVIEW_REPLIES: "reviews",
+  REVIEW_AUTOMATION: "locations",
+  POSTS: "posts",
+  POST_SERIES: "post-series",
+  LOCATION_PHOTOS: null,
+  OWNER_SERVICES: "locations",
+  BUSINESS_CONTEXT: "locations",
+  GOOGLE_RECONNECT: "reconnect",
+};
+
+export type FixWorkflowTarget =
+  | { kind: "section"; section: FixWorkflowSection; label: string }
+  | { kind: "reconnect"; label: string }
+  | { kind: "mobile-only"; label: string };
+
+/** The web target of an action's workflow, or null when there is none to offer: no workflow, the feature is switched
+ * off on this deployment, or a key this build doesn't know (a newer backend). */
+export function fixWorkflowTarget(fix: GmbActionFix | undefined): FixWorkflowTarget | null {
+  const w = fix?.workflow;
+  if (!w || !w.available || !Object.prototype.hasOwnProperty.call(FIX_WORKFLOW_SECTIONS, w.key)) return null;
+  const target = FIX_WORKFLOW_SECTIONS[w.key as GmbActionFixWorkflowKey];
+  if (target === "reconnect") return { kind: "reconnect", label: w.label };
+  if (target === null) return { kind: "mobile-only", label: w.label };
+  return { kind: "section", section: target, label: w.label };
+}
+
+/** Google's own Business Profile entry point. The server sends it too; only this exact URL is ever linked. */
+export const GOOGLE_BUSINESS_PROFILE_URL = "https://business.google.com/";
 
 /* ----------------------------------------------------------------------------- schedules */
 
