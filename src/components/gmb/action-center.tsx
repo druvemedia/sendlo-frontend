@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/reviews/confirm-dialog";
 import { ActiveLocationGate } from "@/components/gmb/active-location-gate";
 import { AuditSeverityBadge } from "@/components/gmb/audit-badges";
 import { formatDateTime } from "@/components/gmb/format";
+import { FixPanel } from "@/components/gmb/fix-panel";
 import { GmbEmptyState, GmbErrorState, GmbLoading } from "@/components/gmb/gmb-states";
 import type { ActiveGmbLocationState } from "@/components/gmb/use-active-gmb-location";
 import { useGmbParams } from "@/components/gmb/use-gmb-params";
@@ -249,9 +250,22 @@ function ActionCard({
       <p className="mt-1 text-sm text-muted-foreground">{action.recommendation}</p>
       {action.fix ? (
         !fixed &&
-        action.status !== "DISMISSED" && (
+        action.status !== "DISMISSED" &&
+        (action.fix.mode === "AI_PROPOSAL" ? (
+          <>
+            <FixPanel action={action} locationId={locationId} onReconnect={onReconnect} />
+            {action.fix.manual && (
+              <FixGuide
+                fix={{ ...action.fix, mode: "MANUAL_OUTSIDE", workflow: null }}
+                locationId={locationId}
+                onReconnect={onReconnect}
+                idPrefix={titleId}
+              />
+            )}
+          </>
+        ) : (
           <FixGuide fix={action.fix} locationId={locationId} onReconnect={onReconnect} idPrefix={titleId} />
-        )
+        ))
       ) : (
         sendlo && <p className="mt-1 text-xs text-muted-foreground">Sendlo can help: {sendlo}</p>
       )}

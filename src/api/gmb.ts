@@ -2,6 +2,9 @@ import { apiRequest, apiRequestWithMeta } from "@/services/interceptor";
 import { env } from "@/config/env";
 import type {
   GmbAccount,
+  GmbAuditFix,
+  GmbFixCreateResult,
+  GmbFixQuota,
   GmbOwnerService,
   GmbOwnerServiceInput,
   GmbOwnerServicesCreateResult,
@@ -552,6 +555,43 @@ export const gmb = {
   /** 409 INVALID_STATUS_TRANSITION / VERSION_CONFLICT / ACTION_VERIFIED_FIXED; same status = no-op. */
   updateActionStatus: (actionId: string, input: GmbActionStatusInput) =>
     apiRequest<GmbAuditAction>(BASE, `/gmb/actions/${actionId}`, { method: "PATCH", body: input }),
+
+  // ------------------------------------------------------------- GMB-AUTOFIX-P2: description fixes
+  /** 201 {fix, quota}; 403 PLAN_REQUIRED; 409 FIX_DISABLED / FIX_ALREADY_ACTIVE / GOOGLE_AUTH_FAILED; 422 rules;
+   * 429 PROPOSAL_LIMIT_REACHED; 503 ENTITLEMENT_UNAVAILABLE. Never publishes anything. */
+  createFix: (actionId: string, input: { source: "AI" | "OWNER"; text?: string }, idempotencyKey?: string) =>
+    apiRequest<GmbFixCreateResult>(BASE, `/gmb/actions/${actionId}/fixes`, {
+      method: "POST",
+      body: input,
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    }),
+
+  getFix: (fixId: string) => apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}`),
+
+  /** Newest first. */
+  listLocationFixes: (locationId: string) =>
+    apiRequest<GmbAuditFix[]>(BASE, `/gmb/locations/${locationId}/fixes?page=1&page_size=50`),
+
+  getFixQuota: (locationId: string) => apiRequest<GmbFixQuota>(BASE, `/gmb/locations/${locationId}/fix-quota`),
+
+  editFix: (fixId: string, input: { text: string; expected_version: number }) =>
+    apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}`, { method: "PUT", body: input }),
+
+  regenerateFix: (fixId: string) =>
+    apiRequest<GmbFixCreateResult>(BASE, `/gmb/fixes/${fixId}/regenerate`, { method: "POST" }),
+
+  /** Consent is bound to the exact text: send the `proposed_value_hash` of the version the owner reviewed. */
+  approveFix: (fixId: string, input: { expected_version: number; approved_value_hash: string; consent: true }) =>
+    apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}/approve`, { method: "POST", body: input }),
+
+  rejectFix: (fixId: string, input: { expected_version: number }) =>
+    apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}/reject`, { method: "POST", body: input }),
+
+  cancelFix: (fixId: string, input: { expected_version: number }) =>
+    apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}/cancel`, { method: "POST", body: input }),
+
+  retryFix: (fixId: string, input: { expected_version: number }) =>
+    apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}/retry`, { method: "POST", body: input }),
 
   // ------------------------------------------------------------- GMB-AUDIT-5: recurring audits
   getAuditScheduleOptions: () => apiRequest<GmbAuditScheduleOptions>(BASE, "/gmb/audit-schedules/options"),

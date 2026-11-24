@@ -1212,7 +1212,8 @@ export interface GmbAuditAction {
 }
 
 /** How an action can be resolved today. Sendlo never changes the Google profile from the Action Center itself. */
-export type GmbActionFixMode = "GUIDED_EXISTING" | "MANUAL_OUTSIDE" | "NONE";
+/** `AI_PROPOSAL` (GMB-AUTOFIX-P2) appears only while the backend has GMB_FIX_ENABLED on, for the description checks. */
+export type GmbActionFixMode = "GUIDED_EXISTING" | "MANUAL_OUTSIDE" | "NONE" | "AI_PROPOSAL";
 
 export type GmbActionFixWorkflowKey =
   | "REVIEW_REPLIES"
@@ -1231,6 +1232,80 @@ export interface GmbActionFix {
   workflow: { key: GmbActionFixWorkflowKey | string; label: string; available: boolean } | null;
   /** What the owner does in Google Business Profile: fixed Sendlo text plus Google's own entry point. */
   manual: { key: string; url: string; steps: string[] } | null;
+  /** GMB-AUTOFIX-P2: present with mode AI_PROPOSAL. */
+  proposal?: { kind: "DESCRIPTION" | string; sources: Array<"AI" | "OWNER" | string> };
+}
+
+/* ------------------------------------------------------------------ GMB-AUTOFIX-P2: description fixes */
+
+export type GmbFixStatus =
+  | "GENERATING"
+  | "PROPOSED"
+  | "APPROVED"
+  | "EXECUTING"
+  | "ACCEPTED_PENDING_GOOGLE"
+  | "APPLIED"
+  | "UNKNOWN"
+  | "STALE"
+  | "FAILED"
+  | "REJECTED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "SUPERSEDED"
+  | "REVERTED_BY_GOOGLE";
+
+export interface GmbAuditFix {
+  id: string;
+  action_id: string | null;
+  location_id: string;
+  check_id: string;
+  fix_kind: "DESCRIPTION" | string;
+  status: GmbFixStatus | string;
+  version: number;
+  is_terminal: boolean;
+  proposal_source: "AI" | "OWNER" | string;
+  owner_edited: boolean;
+  /** False once the 30-day content window has passed: `values` is then null (hashes and history remain). */
+  content_available: boolean;
+  values: { current: string | null; proposed: string | null; approved: string | null } | null;
+  /** Echo back as `approved_value_hash` when approving — binds consent to the exact text shown. */
+  proposed_value_hash: string | null;
+  max_length: number;
+  validation: Array<{ code: string; message: string }>;
+  ai: { provider: string | null; model: string | null } | null;
+  approval: { approved_at: string | null; consent_text_version: string | null } | null;
+  execution: {
+    attempt_count: number;
+    next_attempt_at: string | null;
+    write_started: boolean;
+    failure_code: string | null;
+    failure_retryable: boolean;
+    google_result_code: string | null;
+    applied_at: string | null;
+    readback_checked_at: string | null;
+    pending_recheck_until: string | null;
+  };
+  allowed: { edit: boolean; approve: boolean; reject: boolean; cancel: boolean; retry: boolean; regenerate: boolean };
+  in_progress: boolean;
+  proposal_expires_at: string | null;
+  proposal_expired: boolean;
+  content_expires_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  completed_at: string | null;
+}
+
+export interface GmbFixQuota {
+  used: number;
+  limit: number;
+  remaining: number;
+  resets_at: string;
+}
+
+export interface GmbFixCreateResult {
+  fix: GmbAuditFix;
+  quota: GmbFixQuota;
+  created?: boolean;
 }
 
 export interface GmbActionSummary {

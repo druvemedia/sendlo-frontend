@@ -11,6 +11,8 @@ export interface ApiErrorDetail {
   /** GMB-12H-1: a stable code on a live-post action error (e.g. `"NOT_PUBLISHED"`). Read it only through
    * `gmbLiveActionReason` (`src/lib/gmbErrors.ts`); never render it. */
   reason?: string;
+  /** GMB-AUTOFIX-P2: on 429 `PROPOSAL_LIMIT_REACHED`, when the location's monthly AI quota resets (ISO, UTC). */
+  resets_at?: string;
 }
 
 export interface ApiResponseMetadata {

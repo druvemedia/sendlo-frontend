@@ -182,6 +182,11 @@ export const qk = {
   gmbActions: (locationId: string, view: string, page: number, pageSize: number) =>
     ["gmb", "actions", "list", locationId, view, page, pageSize] as const,
   gmbActionSummary: (locationId: string) => ["gmb", "actions", "summary", locationId] as const,
+  // GMB-AUTOFIX-P2: description fixes. `gmbFixesAll` invalidates every list/quota/fix.
+  gmbFixesAll: () => ["gmb", "fixes"] as const,
+  gmbLocationFixes: (locationId: string) => ["gmb", "fixes", "location", locationId] as const,
+  gmbFixQuota: (locationId: string) => ["gmb", "fixes", "quota", locationId] as const,
+  gmbFix: (fixId: string) => ["gmb", "fixes", "one", fixId] as const,
   gmbAuditScheduleOptions: () => ["gmb", "audit-schedule-options"] as const,
   gmbAuditSchedule: (locationId: string) => ["gmb", "locations", locationId, "audit-schedule"] as const,
   gmbAuditHistory: (locationId: string, status: string, page: number, pageSize: number) =>
