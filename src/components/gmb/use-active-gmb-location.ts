@@ -88,7 +88,7 @@ export function useActiveGmbLocation(account: GmbAccount | undefined): ActiveGmb
   useEffect(() => {
     if (!accountId || !activeId || urlAccount !== accountId) return;
     const urlInvalid = !!urlId && !locations.some((l) => l.id === urlId);
-    if (section === "reviews" || section === "posts" || section === "audit") {
+    if (section === "reviews" || section === "posts" || section === "photos" || section === "audit") {
       if (urlId !== activeId) {
         if (urlInvalid) setStaleFor(accountId);
         // An open audit is kept through canonicalisation (a link may carry `?audit=` without `?location=`);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { CalendarClock, ClipboardCheck, FileText, Link2, ListChecks, MapPin, Star } from "lucide-react";
+import { CalendarClock, ClipboardCheck, FileText, ImageIcon, Link2, ListChecks, MapPin, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/shared/error-banner";
@@ -16,6 +16,7 @@ import { ConnectionPanel } from "@/components/gmb/connection-panel";
 import { GmbEmptyState, GmbErrorState } from "@/components/gmb/gmb-states";
 import { GmbLocationSwitcher } from "@/components/gmb/location-switcher";
 import { LocationsPanel } from "@/components/gmb/locations-panel";
+import { PhotosPanel } from "@/components/gmb/photos-panel";
 import { PostSeriesPanel } from "@/components/gmb/post-series-panel";
 import { PostsPanel } from "@/components/gmb/posts-panel";
 import { ReviewsPanel } from "@/components/gmb/reviews-panel";
@@ -29,7 +30,7 @@ import { locationTitle } from "@/lib/gmbLocation";
 /**
  * The `/gmb` workspace: connect Google, pick an account, discover and enable locations. Reuses the
  * console's `ChannelWorkspaceLayout`; state lives in the URL (`?account=&section=&location=`).
- * Sections: Locations, Reviews, Posts, Post series, Deep audit, Action Center, Connection.
+ * Sections: Locations, Reviews, Posts, Post series, Photos, Deep audit, Action Center, Connection.
  *
  * The mental model is Google account → ONE active location → Reviews / Posts / location settings. The
  * active location is resolved once (`useActiveGmbLocation`), shown in the header, switched from the
@@ -162,6 +163,12 @@ export function GmbWorkspace() {
       label: "Post series",
       icon: CalendarClock,
       content: <PostSeriesPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
+    },
+    {
+      id: "photos",
+      label: "Photos",
+      icon: ImageIcon,
+      content: <PhotosPanel account={selected} activeLocation={activeLocation} onReconnect={connect.start} />,
     },
     {
       id: "audit",

@@ -2,6 +2,10 @@ import { apiRequest, apiRequestWithMeta } from "@/services/interceptor";
 import { env } from "@/config/env";
 import type {
   GmbAccount,
+  GmbLocationPhoto,
+  GmbPhotoBatch,
+  GmbPhotoStatus,
+  GmbPhotoSyncResult,
   GmbAuditFix,
   GmbFixCreateResult,
   GmbFixQuota,
@@ -593,8 +597,81 @@ export const gmb = {
   retryFix: (fixId: string, input: { expected_version: number }) =>
     apiRequest<GmbAuditFix>(BASE, `/gmb/fixes/${fixId}/retry`, { method: "POST", body: input }),
 
+  // ------------------------------------------------------------- GMB-PHOTOS-1: business photos
+  /**
+   * `multipart/form-data`: one `files` part per file plus `category`. Answers 202 with per-file results — the files
+   * are only validated, re-encoded and stored privately here; the photo worker uploads them to Google later. Optional
+   * `Idempotency-Key`: resending the same files with the same key replays the original batch (`replayed: true`); the
+   * same key with other files is 409 `IDEMPOTENCY_KEY_MISMATCH`. 409 `FEATURE_DISABLED` / `LOCATION_NOT_READY` /
+   * `ACCOUNT_DISCONNECTED`; 422 bad category or too many files; 429 rate-limited.
+   */
+  uploadPhotos: (locationId: string, files: File[], category: string, idempotencyKey?: string) => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    form.append("category", category);
+    return apiRequest<GmbPhotoBatch>(BASE, `/gmb/locations/${locationId}/photos`, {
+      method: "POST",
+      body: form,
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    });
+  },
+
+  /** One upload's original per-file results plus every accepted photo's CURRENT state and a progress summary. */
+  getPhotoBatch: (locationId: string, batchId: string) =>
+    apiRequest<GmbPhotoBatch>(BASE, `/gmb/locations/${locationId}/photo-batches/${batchId}`),
+
+  /** Photos uploaded through Sendlo, newest first (`page_size` ≤ 100). Works even while uploads are switched off. */
+  listPhotos: (locationId: string, page: number, pageSize: number, status?: GmbPhotoStatus) => {
+    const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (status) q.set("status", status);
+    return apiRequestWithMeta<GmbLocationPhoto[]>(BASE, `/gmb/locations/${locationId}/photos?${q.toString()}`).then(
+      ({ data, metadata }): GmbPagedResult<GmbLocationPhoto> => ({
+        items: data ?? [],
+        meta: {
+          page: metadata?.page ?? page,
+          page_size: metadata?.page_size ?? pageSize,
+          total: metadata?.total ?? (data ?? []).length,
+        },
+      }),
+    );
+  },
+
+  /** Owner-only preview of Sendlo's private copy, as raw `image/jpeg` bytes (there is no URL). 404 once it is gone. */
+  getPhotoImage: (locationId: string, photoId: string) =>
+    apiRequest<Blob>(BASE, `/gmb/locations/${locationId}/photos/${photoId}/image`, { responseType: "blob" }),
+
+  /** Re-queue a FAILED (retryable) photo. An UNKNOWN photo — Google may already have it — is refused (409
+   * `DUPLICATE_RISK_NOT_ACCEPTED`) unless the owner explicitly accepts the duplicate risk. */
+  retryPhoto: (locationId: string, photoId: string, acceptDuplicateRisk = false) =>
+    apiRequest<GmbLocationPhoto>(BASE, `/gmb/locations/${locationId}/photos/${photoId}/retry`, {
+      method: "POST",
+      body: { accept_duplicate_risk: acceptDuplicateRisk },
+    }),
+
+  /** Deletes Sendlo's record and private copy only — NEVER the Google photo. A PUBLISHED/UNKNOWN photo is refused
+   * (409 `PHOTO_ON_GOOGLE`) unless `keepOnGoogle` is true; 409 `PHOTO_UPLOADING` while it is being uploaded. */
+  deletePhoto: (locationId: string, photoId: string, keepOnGoogle = false) =>
+    apiRequest<{ private_copy_deleted: boolean }>(
+      BASE,
+      `/gmb/locations/${locationId}/photos/${photoId}${keepOnGoogle ? "?keep_on_google=true" : ""}`,
+      { method: "DELETE" },
+    ),
+
+  /** Deletes the PUBLISHED photo from Google and marks it REMOVED; the confirmation is part of the request. Repeating
+   * it is a no-op. Sendlo's record and private copy are kept. */
+  deletePhotoFromGoogle: (locationId: string, photoId: string) =>
+    apiRequest<GmbLocationPhoto>(BASE, `/gmb/locations/${locationId}/photos/${photoId}/google`, {
+      method: "DELETE",
+      body: { confirm: true },
+    }),
+
+  /** Read-only check against Google: marks REMOVED only the Sendlo photos Google confirms are gone. Never uploads or
+   * deletes anything; an inconclusive Google answer aborts with nothing changed (502 + reason). */
+  syncPhotos: (locationId: string) =>
+    apiRequest<GmbPhotoSyncResult>(BASE, `/gmb/locations/${locationId}/photos/sync`, { method: "POST" }),
+
   // ------------------------------------------------------------- GMB-AUDIT-5: recurring audits
-  getAuditScheduleOptions: () => apiRequest<GmbAuditScheduleOptions>(BASE, "/gmb/audit-schedules/options"),
+  getAuditScheduleOptions:() => apiRequest<GmbAuditScheduleOptions>(BASE, "/gmb/audit-schedules/options"),
 
   /** The location's live schedule, or null when it has none. */
   getLocationAuditSchedule: (locationId: string) =>

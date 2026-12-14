@@ -187,6 +187,16 @@ export const qk = {
   gmbLocationFixes: (locationId: string) => ["gmb", "fixes", "location", locationId] as const,
   gmbFixQuota: (locationId: string) => ["gmb", "fixes", "quota", locationId] as const,
   gmbFix: (fixId: string) => ["gmb", "fixes", "one", fixId] as const,
+  // GMB-PHOTOS-1: everything is under the location, so `gmbPhotosAll` drops one location's list, batches and
+  // previews together and can never touch another location's photos.
+  gmbPhotosAll: (locationId: string) => ["gmb", "locations", locationId, "photos"] as const,
+  gmbPhotos: (locationId: string, page: number, pageSize: number) =>
+    ["gmb", "locations", locationId, "photos", "list", page, pageSize] as const,
+  gmbPhotoBatch: (locationId: string, batchId: string) =>
+    ["gmb", "locations", locationId, "photos", "batch", batchId] as const,
+  /** The stored copy never changes after upload, so one fetch per photo id is enough. */
+  gmbPhotoImage: (locationId: string, photoId: string) =>
+    ["gmb", "locations", locationId, "photos", "image", photoId] as const,
   gmbAuditScheduleOptions: () => ["gmb", "audit-schedule-options"] as const,
   gmbAuditSchedule: (locationId: string) => ["gmb", "locations", locationId, "audit-schedule"] as const,
   gmbAuditHistory: (locationId: string, status: string, page: number, pageSize: number) =>

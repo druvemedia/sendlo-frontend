@@ -1259,7 +1259,10 @@ export interface GmbAuditFix {
   action_id: string | null;
   location_id: string;
   check_id: string;
-  fix_kind: "DESCRIPTION" | string;
+  /** `SERVICE_ITEMS` (GMB-AUTOFIX P3) fixes share the list/read routes but not this shape: `values` and
+   * `proposed_value_hash` are null, `execution` differs, and they carry `services`/`lifecycle`. This build has no
+   * services-fix UI, so they are filtered out wherever a fix is rendered (`latestFixFor`). */
+  fix_kind: "DESCRIPTION" | "SERVICE_ITEMS" | string;
   status: GmbFixStatus | string;
   version: number;
   is_terminal: boolean;
@@ -1369,4 +1372,101 @@ export interface GmbAuditScheduleInput {
   local_time: string;
   time_zone: string;
   expected_version?: number;
+}
+
+/* ------------------------------------------------------------------ GMB-PHOTOS-1: business photos */
+
+/** Google location-media gallery categories offered for bulk upload (COVER/PROFILE are deliberately not offered). */
+export const GMB_PHOTO_CATEGORIES = [
+  "ADDITIONAL",
+  "EXTERIOR",
+  "INTERIOR",
+  "PRODUCT",
+  "AT_WORK",
+  "FOOD_AND_DRINK",
+  "MENU",
+  "COMMON_AREA",
+  "ROOMS",
+  "TEAMS",
+] as const;
+export type GmbPhotoCategory = (typeof GMB_PHOTO_CATEGORIES)[number];
+
+/**
+ * QUEUED (stored privately in Sendlo, waiting for the worker) → UPLOADING → PUBLISHED; or FAILED
+ * (`failure_retryable` says whether Retry applies), UNKNOWN (Google MAY have it — never retried automatically),
+ * REMOVED (deleted from Google through Sendlo, or found missing by a sync).
+ */
+export type GmbPhotoStatus = "QUEUED" | "UPLOADING" | "PUBLISHED" | "FAILED" | "UNKNOWN" | "REMOVED";
+
+/** A photo uploaded through Sendlo. Never carries a storage key, Google media name or URL — bytes come only from the
+ * owner-only preview route. */
+export interface GmbLocationPhoto {
+  id: string;
+  location_id: string;
+  batch_id: string | null;
+  batch_index: number | null;
+  category: GmbPhotoCategory | string;
+  status: GmbPhotoStatus | string;
+  filename: string | null;
+  width: number;
+  height: number;
+  size_bytes: number;
+  created_at: string;
+  published_at: string | null;
+  removed_at: string | null;
+  /** OWNER (removed through Sendlo) | SYNC (found missing on Google). */
+  removal_source: string | null;
+  failure_reason: string | null;
+  failure_message: string | null;
+  failure_retryable: boolean | null;
+  attempt_count: number;
+  next_attempt_at: string | null;
+  /** False once Sendlo's private copy is gone (retention): no preview, no retry. */
+  has_local_copy: boolean;
+  /** FAILED+retryable, or UNKNOWN (that retry needs `accept_duplicate_risk`). */
+  can_retry: boolean;
+  can_delete_from_google: boolean;
+  /** PUBLISHED/UNKNOWN: deleting only Sendlo's record needs `keep_on_google=true`. */
+  may_be_on_google: boolean;
+}
+
+export interface GmbPhotoRejection {
+  index: number;
+  filename: string | null;
+  reason: string;
+  /** Owner-facing text from the backend. */
+  message: string;
+}
+
+export interface GmbPhotoBatchProgress {
+  queued: number;
+  uploading: number;
+  published: number;
+  failed: number;
+  unknown: number;
+  removed: number;
+  accepted: number;
+  rejected: number;
+  /** No accepted photo is still QUEUED or UPLOADING. */
+  done: boolean;
+}
+
+export interface GmbPhotoBatch {
+  batch_id: string;
+  location_id: string;
+  category: GmbPhotoCategory | string;
+  file_count: number;
+  created_at: string | null;
+  replayed: boolean;
+  accepted: GmbLocationPhoto[];
+  rejected: GmbPhotoRejection[];
+  progress: GmbPhotoBatchProgress;
+}
+
+export interface GmbPhotoSyncResult {
+  checked: number;
+  still_on_google: number;
+  removed: number;
+  not_checked: number;
+  google_media_total: number;
 }

@@ -55,17 +55,17 @@ export function actionErrorMessage(error: unknown): string {
 /* ------------------------------------------------------------------------ fix guidance (GMB-AUTOFIX-P1) */
 
 /** The `/gmb` workspace sections a fix can open (a subset of `GmbSection`). */
-export type FixWorkflowSection = "reviews" | "posts" | "post-series" | "locations";
+export type FixWorkflowSection = "reviews" | "posts" | "post-series" | "photos" | "locations";
 
-/** Where each Sendlo workflow lives in the web `/gmb` workspace. `null` = not in the web app (photo upload is in the
- * Sendlo mobile app); "reconnect" starts the existing reconnect flow instead of navigating. Business details,
- * services and reply automation are all on the location's page (Locations section). */
-export const FIX_WORKFLOW_SECTIONS: Record<GmbActionFixWorkflowKey, FixWorkflowSection | "reconnect" | null> = {
+/** Where each Sendlo workflow lives in the web `/gmb` workspace. "reconnect" starts the existing reconnect flow instead
+ * of navigating. Business details, services and reply automation are all on the location's page (Locations section).
+ * GMB-PHOTOS-1: photo upload has its own web section (Photos). */
+export const FIX_WORKFLOW_SECTIONS: Record<GmbActionFixWorkflowKey, FixWorkflowSection | "reconnect"> = {
   REVIEW_REPLIES: "reviews",
   REVIEW_AUTOMATION: "locations",
   POSTS: "posts",
   POST_SERIES: "post-series",
-  LOCATION_PHOTOS: null,
+  LOCATION_PHOTOS: "photos",
   OWNER_SERVICES: "locations",
   BUSINESS_CONTEXT: "locations",
   GOOGLE_RECONNECT: "reconnect",
@@ -73,8 +73,7 @@ export const FIX_WORKFLOW_SECTIONS: Record<GmbActionFixWorkflowKey, FixWorkflowS
 
 export type FixWorkflowTarget =
   | { kind: "section"; section: FixWorkflowSection; label: string }
-  | { kind: "reconnect"; label: string }
-  | { kind: "mobile-only"; label: string };
+  | { kind: "reconnect"; label: string };
 
 /** The web target of an action's workflow, or null when there is none to offer: no workflow, the feature is switched
  * off on this deployment, or a key this build doesn't know (a newer backend). */
@@ -83,7 +82,6 @@ export function fixWorkflowTarget(fix: GmbActionFix | undefined): FixWorkflowTar
   if (!w || !w.available || !Object.prototype.hasOwnProperty.call(FIX_WORKFLOW_SECTIONS, w.key)) return null;
   const target = FIX_WORKFLOW_SECTIONS[w.key as GmbActionFixWorkflowKey];
   if (target === "reconnect") return { kind: "reconnect", label: w.label };
-  if (target === null) return { kind: "mobile-only", label: w.label };
   return { kind: "section", section: target, label: w.label };
 }
 

@@ -4,8 +4,17 @@ import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { GMB_POST_LIST_VIEWS, type GmbPostListView } from "@/types/gmb";
 
-export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "audit" | "actions";
-export const GMB_SECTIONS: GmbSection[] = ["connection", "locations", "reviews", "posts", "post-series", "audit", "actions"];
+export type GmbSection = "connection" | "locations" | "reviews" | "posts" | "post-series" | "photos" | "audit" | "actions";
+export const GMB_SECTIONS: GmbSection[] = [
+  "connection",
+  "locations",
+  "reviews",
+  "posts",
+  "post-series",
+  "photos",
+  "audit",
+  "actions",
+];
 
 /**
  * The `/gmb` workspace state lives entirely in the URL query

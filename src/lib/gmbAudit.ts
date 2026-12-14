@@ -357,7 +357,7 @@ export function evidenceLines(values: Record<string, unknown> | undefined | null
 /* ------------------------------------------------------------------------- Sendlo actions */
 
 export type AuditActionTarget =
-  | { kind: "gmb"; section: "posts" | "post-series" | "reviews" | "locations" }
+  | { kind: "gmb"; section: "posts" | "post-series" | "reviews" | "photos" | "locations" }
   | { kind: "route"; href: string };
 
 /** Where an AVAILABLE Sendlo action lives in the app. Planned (`SENDLO_FUTURE`) actions have no target. */
@@ -372,7 +372,9 @@ const ACTION_TARGETS: Record<string, AuditActionTarget> = {
   OWNER_SERVICES: { kind: "gmb", section: "locations" },
   // REVIEW_COLLECTOR deliberately has no target (owner decision D3, 2026-11-23): its rating-based routing is being
   // removed, so the audit never recommends it; the backend no longer sends it, and an old payload shows plain text.
-  // GOOGLE_MEDIA_WRITE (photo upload) has no web screen — it is in the Sendlo mobile app — so it is shown as text.
+  // GMB-PHOTOS-1: photo upload has a web screen now. Whether uploads are switched on is the backend's call; the
+  // Photos section explains it if they are off (the Action Center also reports it per item via `fix.workflow`).
+  GOOGLE_MEDIA_WRITE: { kind: "gmb", section: "photos" },
 };
 
 export function auditActionTarget(key: string | null | undefined): AuditActionTarget | null {

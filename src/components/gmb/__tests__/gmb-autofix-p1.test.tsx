@@ -87,7 +87,7 @@ describe("fixWorkflowTarget", () => {
     expect(fixWorkflowTarget({ mode: "GUIDED_EXISTING", workflow: workflow("GOOGLE_RECONNECT", "Reconnect"), manual: null }))
       .toEqual({ kind: "reconnect", label: "Reconnect" });
     expect(fixWorkflowTarget({ mode: "GUIDED_EXISTING", workflow: workflow("LOCATION_PHOTOS", "Upload"), manual: null }))
-      .toEqual({ kind: "mobile-only", label: "Upload" });
+      .toEqual({ kind: "section", section: "photos", label: "Upload" });
   });
 
   it("offers nothing for a switched-off workflow, an unknown key, or no workflow", () => {
@@ -102,7 +102,7 @@ describe("fixWorkflowTarget", () => {
 describe("Review Collector is never linked as a recommendation (D3)", () => {
   it("an audit's Sendlo action REVIEW_COLLECTOR has no link target; other actions keep theirs", () => {
     expect(auditActionTarget("REVIEW_COLLECTOR")).toBeNull();
-    expect(auditActionTarget("GOOGLE_MEDIA_WRITE")).toBeNull(); // photo upload: mobile app only, shown as text
+    expect(auditActionTarget("GOOGLE_MEDIA_WRITE")).toEqual({ kind: "gmb", section: "photos" }); // GMB-PHOTOS-1 web screen
     expect(auditActionTarget("REVIEW_REPLIES")).toEqual({ kind: "gmb", section: "reviews" });
   });
 });
@@ -163,13 +163,16 @@ describe("Action Center fix guidance (GMB-AUTOFIX-P1)", () => {
     expect(search).toContain("section=locations");
   });
 
-  it("photo upload is mobile-only on the web, with the Google steps as an alternative", async () => {
+  it("photo upload opens the web Photos section for the same location (GMB-PHOTOS-1), with the Google steps as an alternative", async () => {
     serve([action({ check_id: "PHO_001", fix: { mode: "GUIDED_EXISTING", workflow: workflow("LOCATION_PHOTOS", "Upload photos to Google with Sendlo"), manual: manual("PHOTOS") } })]);
     renderWithClient(<GmbWorkspace />);
     const item = await card();
-    expect(item).toHaveTextContent("Upload photos to Google with Sendlo: use the Sendlo mobile app.");
-    expect(within(item).queryByRole("button", { name: /Upload photos/ })).not.toBeInTheDocument();
+    expect(item).toHaveTextContent("Fix this in Sendlo");
+    expect(item).not.toHaveTextContent("mobile app");
     expect(within(item).getByRole("button", { name: "Or do it on Google" })).toBeInTheDocument();
+    await userEvent.click(within(item).getByRole("button", { name: "Upload photos to Google with Sendlo" }));
+    expect(search).toContain("section=photos");
+    expect(search).toContain("location=loc-1");
   });
 
   it("a switched-off workflow says so and falls back to the Google steps", async () => {
