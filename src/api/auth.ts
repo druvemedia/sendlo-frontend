@@ -21,6 +21,7 @@ import {
   VerifyCodeInput,
   UpdateProfileInput,
 } from "@/types/auth";
+import type { DeletionInfo, DeletionRequestView, InAppDeletionInput } from "@/types/accountDeletion";
 
 const BASE = env.authApiUrl;
 
@@ -78,6 +79,28 @@ export const auth = {
   logout: () => apiRequest<null>(BASE, "/auth/logout", { method: "POST" }),
 
   getMe: () => apiRequest<User>(BASE, "/auth/me"),
+
+  /* ---------------------------------------------- Account deletion (V1.1, ACCOUNT_DELETION_ENABLED) */
+  // Every route below answers 404 while the feature is off: treat that as "not available", never as an error.
+
+  /** Public, no session: the approved wording (summary, timeline, billing, per-category outcome). */
+  getDeletionInfo: () =>
+    apiRequest<DeletionInfo>(BASE, "/auth/public/deletion-request/info", { auth: false }),
+
+  /** 202: emails a deletion-scoped code to the account email — re-verification for accounts without a password. */
+  requestDeletionOtp: () => apiRequest<null>(BASE, "/auth/me/deletion-request/otp", { method: "POST" }),
+
+  /**
+   * 202 creates the request, 200 returns the one already open. EVERY session is revoked on creation, so the caller
+   * must drop its tokens locally and never refresh afterwards. 401 = wrong password/code (not an expired session,
+   * hence no silent refresh + resend); 422 = neither credential sent; 429 = rate-limited.
+   */
+  createDeletionRequest: (input: InAppDeletionInput) =>
+    apiRequest<DeletionRequestView>(BASE, "/auth/me/deletion-request", {
+      method: "POST",
+      body: input,
+      reauthOn401: false,
+    }),
 
   updateProfile: (input: UpdateProfileInput) => apiRequest<User>(BASE, "/auth/me", { method: "PATCH", body: input }),
 

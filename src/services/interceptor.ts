@@ -16,6 +16,12 @@ interface RequestOptions {
    * and surface as `ApiError` exactly like the JSON path.
    */
   responseType?: "json" | "blob";
+  /**
+   * Defaults to true: a 401 triggers one silent refresh + resend. Pass false for an endpoint whose 401 means "the
+   * credential in the BODY is wrong" (re-verification by password/code), where a resend can only repeat the same
+   * wrong answer and count it against the attempt limit twice.
+   */
+  reauthOn401?: boolean;
   /** Internal — set by the single reactive-retry path below. Never pass this yourself. */
   _retried?: boolean;
 }
@@ -35,7 +41,9 @@ async function request<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<ApiEnvelope<T>> {
-  const { method = "GET", body, auth = true, headers: extraHeaders, responseType = "json", _retried } = options;
+  const { method = "GET", body, auth = true, headers: extraHeaders, responseType = "json", reauthOn401 = true } = options;
+  // A caller that opted out is treated as already retried, so neither 401 path below resends.
+  const _retried = options._retried || !reauthOn401;
   const isFormData = body instanceof FormData;
 
   // Content-Type is omitted for FormData — the browser sets it itself, including the multipart

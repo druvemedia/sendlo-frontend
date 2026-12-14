@@ -19,6 +19,7 @@ import { useLogin } from "@/hooks/auth/useLogin";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 import { getDeviceId } from "@/lib/deviceId";
+import { useDeletionInfo } from "@/hooks/auth/useAccountDeletion";
 
 const schema = z.object({
   identifier: z.string().min(1, "Enter your email or phone number"),
@@ -67,6 +68,7 @@ export default function LoginPage() {
       </div>
 
       {apiError && <ErrorBanner message={getDisplayMessage(apiError)} />}
+      {apiError?.status === 401 && <DeletionRequestHint />}
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <FormField label="Email or phone number" htmlFor="identifier" error={errors.identifier?.message}>
@@ -128,5 +130,23 @@ export default function LoginPage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+/**
+ * Account deletion (V1.1): a user with an open deletion request can't sign in, and the backend keeps that 401
+ * generic on purpose. Only after a 401, and only while the deletion feature is live (its public wording loads),
+ * point to where the request can be checked or cancelled.
+ */
+function DeletionRequestHint() {
+  const info = useDeletionInfo();
+  if (!info.isSuccess) return null;
+  return (
+    <p className="-mt-4 text-xs text-muted-foreground">
+      Asked to delete your account?{" "}
+      <Link href="/account-deletion" className="font-medium text-primary hover:underline">
+        Check or cancel the request
+      </Link>
+    </p>
   );
 }

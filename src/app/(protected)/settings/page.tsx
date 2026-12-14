@@ -8,8 +8,10 @@ import { SettingsSecurityPanel } from "@/components/settings/settings-security-p
 import { SettingsAccountsPanel } from "@/components/settings/settings-accounts-panel";
 import { SettingsAppearancePanel } from "@/components/settings/settings-appearance-panel";
 import { SettingsNotificationsPanel } from "@/components/settings/settings-notifications-panel";
+import { SettingsDeleteAccountPanel } from "@/components/settings/settings-delete-account-panel";
+import { useDeletionInfo } from "@/hooks/auth/useAccountDeletion";
 
-const SECTION_IDS = ["profile", "security", "accounts", "notifications", "appearance"];
+const SECTION_IDS = ["profile", "security", "accounts", "notifications", "appearance", "delete-account"];
 
 export default function SettingsPage() {
   return (
@@ -22,10 +24,17 @@ export default function SettingsPage() {
 function SettingsPageInner() {
   const searchParams = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const defaultSectionId = requestedTab && SECTION_IDS.includes(requestedTab) ? requestedTab : undefined;
+  // Account deletion is offered only while the backend serves its wording (a 404 means the feature is off: the
+  // entry point is hidden, with no error).
+  const deletion = useDeletionInfo();
+  const sectionIds = deletion.isSuccess ? SECTION_IDS : SECTION_IDS.filter((id) => id !== "delete-account");
+  const defaultSectionId = requestedTab && sectionIds.includes(requestedTab) ? requestedTab : undefined;
 
   return (
     <SettingsLayout
+      // A `?tab=delete-account` link can only open that tab once `info` has loaded: remount for that case alone, so
+      // nobody else's open tab is reset when the tab list grows.
+      key={requestedTab === "delete-account" && deletion.isSuccess ? "deletion-link" : "base"}
       crumb="Account / Settings"
       title="Settings"
       description="Manage your account, security, and connected channels."
@@ -36,6 +45,9 @@ function SettingsPageInner() {
         { id: "accounts", label: "Connected Accounts", content: <SettingsAccountsPanel /> },
         { id: "notifications", label: "Notifications", content: <SettingsNotificationsPanel /> },
         { id: "appearance", label: "Appearance", content: <SettingsAppearancePanel /> },
+        ...(deletion.isSuccess
+          ? [{ id: "delete-account", label: "Delete account", content: <SettingsDeleteAccountPanel /> }]
+          : []),
       ]}
     />
   );

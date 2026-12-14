@@ -40,6 +40,8 @@ export const qk = {
   notifications: (page: number) => ["notifications", "list", page] as const,
   notificationUnreadCount: ["notifications", "unread-count"] as const,
   notificationPreferences: ["notifications", "preferences"] as const,
+  /** Public, identical for everyone (no account data). */
+  accountDeletionInfo: ["account-deletion", "info"] as const,
 
   // Review Collector — console surface (PLAN §12.2). Hierarchical so a mutation can
   // invalidate a whole subtree (`["review", "businesses", id]`) or the domain root
