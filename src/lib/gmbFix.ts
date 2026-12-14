@@ -124,9 +124,15 @@ export function formatUtcDate(iso: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-/** The newest fix for an action, from a location's newest-first history. */
+/** The newest DESCRIPTION fix for an action, from a location's newest-first history. The history is kind-aware on the
+ * backend (GMB-AUTOFIX P3): a `SERVICE_ITEMS` fix has `values: null`, a different `execution` shape and its own
+ * approval route, so it is never picked up by the description panel. */
 export function latestFixFor(fixes: GmbAuditFix[] | undefined, actionId: string): GmbAuditFix | null {
-  return (fixes ?? []).find((f) => f.action_id === actionId) ?? null;
+  return (fixes ?? []).find((f) => f.action_id === actionId && isDescriptionFix(f)) ?? null;
+}
+
+export function isDescriptionFix(fix: Pick<GmbAuditFix, "fix_kind">): boolean {
+  return fix.fix_kind === "DESCRIPTION";
 }
 
 /** A fix that no longer occupies the item: the owner may start a new one. */

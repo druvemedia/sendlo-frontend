@@ -380,3 +380,25 @@ describe("Consent is bound to one exact proposal (audit M1)", () => {
     expect(within(panel).getByRole("button", { name: "Approve and publish" })).toBeDisabled();
   });
 });
+
+describe("services fixes are never handled as description text (GMB-AUTOFIX P3 guard)", () => {
+  it("an AI_PROPOSAL of another kind gets the Google steps, not the description panel", async () => {
+    serve([action({ check_id: "SVC_001", fix: { mode: "AI_PROPOSAL", workflow: null,
+      manual: { key: "SERVICES", url: "https://business.google.com/", steps: ["Open your profile."] },
+      proposal: { kind: "SERVICE_ITEMS", sources: ["AI", "OWNER"] } } })]);
+    renderWithClient(<GmbWorkspace />);
+    const item = await card();
+    expect(within(item).queryByRole("region", { name: "Fix with Sendlo" })).not.toBeInTheDocument();
+    expect(within(item).getByRole("button", { name: "How to fix this on Google" })).toBeInTheDocument();
+  });
+
+  it("a SERVICE_ITEMS fix in the location's history is not shown or acted on as a description", async () => {
+    fixes = [fix({ id: "svc-1", fix_kind: "SERVICE_ITEMS", values: null, proposed_value_hash: null })];
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    const panel = within(await card()).getByRole("region", { name: "Fix with Sendlo" });
+    expect(await within(panel).findByRole("button", { name: /Draft with AI/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole("checkbox", { name: /publishing exactly this text/ })).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Last draft/)).not.toBeInTheDocument();
+  });
+});

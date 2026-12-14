@@ -253,7 +253,11 @@ function ActionCard({
         action.status !== "DISMISSED" &&
         (action.fix.mode === "AI_PROPOSAL" ? (
           <>
-            <FixPanel action={action} locationId={locationId} onReconnect={onReconnect} />
+            {/* The panel drafts DESCRIPTION text only. A proposal kind this build doesn't handle (e.g. a future
+                services proposal) must never be treated as description text: it gets the Google steps alone. */}
+            {isDescriptionProposal(action.fix) && (
+              <FixPanel action={action} locationId={locationId} onReconnect={onReconnect} />
+            )}
             {action.fix.manual && (
               <FixGuide
                 fix={{ ...action.fix, mode: "MANUAL_OUTSIDE", workflow: null }}
@@ -352,6 +356,11 @@ function ActionCard({
 
 /** Where to fix an action today. Never changes anything itself: it opens an existing Sendlo screen, starts the
  * existing reconnect flow, or shows instructions for Google Business Profile (linking only Google's fixed URL). */
+/** `proposal` is always sent with AI_PROPOSAL; an older payload without it was description-only (GMB-AUTOFIX-P2). */
+function isDescriptionProposal(fix: GmbActionFix): boolean {
+  return (fix.proposal?.kind ?? "DESCRIPTION") === "DESCRIPTION";
+}
+
 function FixGuide({
   fix,
   locationId,
@@ -388,9 +397,6 @@ function FixGuide({
             {target.label}
           </Button>
         )}
-        {target?.kind === "mobile-only" && (
-          <span className="text-xs text-muted-foreground">{target.label}: use the Sendlo mobile app.</span>
-        )}
         {steps.length > 0 && (
           <Button
             size="sm"
@@ -399,7 +405,7 @@ function FixGuide({
             aria-controls={stepsId}
             onClick={() => setOpen((o) => !o)}
           >
-            {open ? "Hide steps" : inSendlo || target?.kind === "mobile-only" ? "Or do it on Google" : "How to fix this on Google"}
+            {open ? "Hide steps" : inSendlo ? "Or do it on Google" : "How to fix this on Google"}
           </Button>
         )}
       </div>
