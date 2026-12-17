@@ -73,8 +73,8 @@ function onCreate(respond: () => Response | Promise<Response>) {
   );
 }
 
-async function fillPasswordAndConfirm(password = "s3cret!") {
-  await userEvent.type(await screen.findByLabelText("Password"), password);
+async function fillCodeAndConfirm(code = "123456") {
+  await userEvent.type(await screen.findByLabelText("Verification code"), code);
   await userEvent.click(screen.getByRole("checkbox", { name: /requests deletion of my Sendlo account/ }));
 }
 
@@ -105,23 +105,23 @@ describe("Settings → Delete account", () => {
     expect(screen.getByText(INFO.retention_notice as string)).toBeInTheDocument();
   });
 
-  it("needs the confirmation and a credential before it can be sent", async () => {
+  it("needs the confirmation and a code before it can be sent", async () => {
     serve();
     renderWithClient(<SettingsDeleteAccountPanel />);
     const submit = await screen.findByRole("button", { name: "Request account deletion" });
     expect(submit).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("Password"), "s3cret!");
+    await userEvent.type(screen.getByLabelText("Verification code"), "123456");
     expect(submit).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox", { name: /requests deletion of my Sendlo account/ }));
     expect(submit).toBeEnabled();
   });
 
-  it("sends one request with the password and reason, then hands over without claiming anything is deleted", async () => {
+  it("sends one request with the code and reason, then hands over without claiming anything is deleted", async () => {
     serve();
     let release!: () => void;
     onCreate(() => new Promise((r) => { release = () => r(HttpResponse.json(envelope(view()), { status: 202 })); }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await fillPasswordAndConfirm();
+    await fillCodeAndConfirm();
     await userEvent.type(screen.getByLabelText(/Why are you leaving/), "Too busy");
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
     const pending = await screen.findByRole("button", { name: "Sending request…" });
@@ -129,34 +129,33 @@ describe("Settings → Delete account", () => {
     await userEvent.click(pending);
     release();
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/account-deletion"));
-    expect(posts).toEqual([{ path: "/api/v1/auth/me/deletion-request", body: { password: "s3cret!", reason: "Too busy" } }]);
+    expect(posts).toEqual([{ path: "/api/v1/auth/me/deletion-request", body: { otp_code: "123456", reason: "Too busy" } }]);
     expect(readDeletionReceipt()?.request.id).toBe("del-1");
   });
 
-  it("a wrong password is reported once — never silently re-sent after a token refresh", async () => {
+  it("a wrong code is reported once — never silently re-sent after a token refresh", async () => {
     serve();
-    onCreate(() => HttpResponse.json(errorEnvelope("Password is incorrect"), { status: 401 }));
+    onCreate(() => HttpResponse.json(errorEnvelope("Invalid verification code"), { status: 401 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await fillPasswordAndConfirm("wrong");
+    await fillCodeAndConfirm("000000");
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
-    expect(await screen.findByText("That password or code isn't right. Check it and try again.")).toBeInTheDocument();
+    expect(await screen.findByText("That code isn't right. Check it and try again.")).toBeInTheDocument();
     expect(posts).toHaveLength(1);
     expect(replace).not.toHaveBeenCalled();
     expect(readDeletionReceipt()).toBeNull();
   });
 
-  it("re-verifies a passwordless account with an emailed code", async () => {
+  it("says where the backend sent the code", async () => {
     serve();
     let otpSent = 0;
     server.use(http.post(`${AUTH}/me/deletion-request/otp`, () => {
       otpSent++;
-      return HttpResponse.json(envelope(null, "A verification code was sent"), { status: 202 });
+      return HttpResponse.json(envelope({ channel: "phone", destination: "+91******10" }, "A verification code was sent"), { status: 202 });
     }));
     onCreate(() => HttpResponse.json(envelope(view()), { status: 202 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await userEvent.click(await screen.findByRole("radio", { name: /A code sent to my email/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
-    expect(await screen.findByText("A code was sent to asha@example.com.")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Send me a code" }));
+    expect(await screen.findByText("A code was sent to +91******10.")).toBeInTheDocument();
     expect(otpSent).toBe(1);
     await userEvent.type(screen.getByLabelText("Verification code"), "123456");
     await userEvent.click(screen.getByRole("checkbox", { name: /requests deletion of my Sendlo account/ }));
@@ -169,7 +168,7 @@ describe("Settings → Delete account", () => {
     serve();
     onCreate(() => HttpResponse.json(errorEnvelope("Too many requests"), { status: 429 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await fillPasswordAndConfirm();
+    await fillCodeAndConfirm();
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
     expect(await screen.findByText(/Too many attempts/)).toBeInTheDocument();
   });
@@ -179,14 +178,15 @@ describe("Settings → Delete account", () => {
     const msg = "Account deletion is temporarily unavailable. Please try again later.";
     onCreate(() => HttpResponse.json(errorEnvelope(msg, [{ code: "TEMPORARILY_UNAVAILABLE", message: msg }]), { status: 503 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await fillPasswordAndConfirm();
+    await fillCodeAndConfirm();
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
     expect(await screen.findByText(/Sendlo can't accept deletion requests right now\. Nothing was changed/)).toBeInTheDocument();
+    expect(screen.getByText(/your code wasn't used/)).toBeInTheDocument();
     expect(posts).toHaveLength(1);
     expect(replace).not.toHaveBeenCalled();
     expect(readDeletionReceipt()).toBeNull();
     expect(useAuthStore.getState().status).toBe("authenticated");
-    // The owner can send it again — one click, one request.
+    // The same code can be sent again by the owner — one click, one request.
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
     await waitFor(() => expect(posts).toHaveLength(2));
   });
@@ -196,16 +196,14 @@ describe("Settings → Delete account", () => {
     let otpSent = 0;
     server.use(http.post(`${AUTH}/me/deletion-request/otp`, () => {
       otpSent++;
-      return HttpResponse.json(envelope(null, "A verification code was sent"), { status: 202 });
+      return HttpResponse.json(envelope({ channel: "email", destination: "a***@example.com" }), { status: 202 });
     }));
     onCreate(() => HttpResponse.json(envelope(view()), { status: 202 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await userEvent.click(await screen.findByRole("radio", { name: /A code sent to my email/ }));
-    await userEvent.type(screen.getByLabelText("Verification code"), "123456");
-    await userEvent.click(screen.getByRole("checkbox", { name: /requests deletion of my Sendlo account/ }));
+    await fillCodeAndConfirm();
     const reason = screen.getByLabelText(/Why are you leaving/);
     const submit = screen.getByRole("button", { name: "Request account deletion" });
-    const sendCode = screen.getByRole("button", { name: "Email me a code" });
+    const sendCode = screen.getByRole("button", { name: "Send me a code" });
 
     fireEvent.change(reason, { target: { value: "x".repeat(501) } });
     expect(reason).toHaveAttribute("aria-invalid", "true");
@@ -227,14 +225,15 @@ describe("Settings → Delete account", () => {
     expect(posts[0].body).toEqual({ otp_code: "123456", reason: "🙂".repeat(500) });
   });
 
-  it("a reason refused by the backend is explained as a reason problem, not a missing credential", async () => {
+  it("a reason refused by the backend is explained as a reason problem, not a missing code", async () => {
     serve();
     onCreate(() => HttpResponse.json(errorEnvelope("Reason must be at most 500 characters", [{ field: "reason", message: "too_long" }]), { status: 422 }));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await fillPasswordAndConfirm();
+    await fillCodeAndConfirm();
     await userEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
-    expect(await screen.findByText(/Your reason is too long — keep it to 500 characters or fewer\./)).toBeInTheDocument();
-    expect(screen.queryByText("Enter your password, or a verification code from your email.")).not.toBeInTheDocument();
+    expect(await screen.findByText(/Your reason is too long — keep it to 500 characters or fewer\. Then send a new code/)).toBeInTheDocument();
+    expect(screen.queryByText("Enter the verification code we sent you.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
   });
 
   it("names the code problem the backend reports", async () => {
@@ -244,16 +243,14 @@ describe("Settings → Delete account", () => {
     server.use(http.post(`${AUTH}/me/deletion-request/otp`, () =>
       HttpResponse.json(errorEnvelope("Please wait", [{ code: "OTP_COOLDOWN", message: "Please wait" }]), { status: 429 })));
     renderWithClient(<SettingsDeleteAccountPanel />);
-    await userEvent.click(await screen.findByRole("radio", { name: /A code sent to my email/ }));
-    await userEvent.type(screen.getByLabelText("Verification code"), "123456");
-    await userEvent.click(screen.getByRole("checkbox", { name: /requests deletion of my Sendlo account/ }));
+    await fillCodeAndConfirm();
     const submit = screen.getByRole("button", { name: "Request account deletion" });
     await userEvent.click(submit);
     expect(await screen.findByText("That code has expired. Send a new code, then try again.")).toBeInTheDocument();
     answer = { status: 429, code: "OTP_ATTEMPTS_EXCEEDED" };
     await userEvent.click(submit);
     expect(await screen.findByText("Too many incorrect codes. Send a new code, then try again.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send me a code" }));
     expect(await screen.findByText("A code was sent a moment ago. Wait a minute before asking for another.")).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
   });

@@ -1,102 +1,76 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { OtpInput } from "@/components/shared/otp-input";
-import { ErrorBanner } from "@/components/shared/error-banner";
+import { CodeStep } from "@/components/shared/code-step";
 import { useRegistrationStore } from "@/store/registrationStore";
 import { useRegisterVerifyOtp } from "@/hooks/auth/useRegisterVerifyOtp";
 import { useRegisterResendOtp } from "@/hooks/auth/useRegisterResendOtp";
-import { useCountdown } from "@/hooks/useCountdown";
+import { formatPhone } from "@/lib/phone";
 import { ApiError } from "@/services/error";
-import { getDisplayMessage } from "@/services/errorMessages";
-
-const RESEND_COOLDOWN_SECONDS = 60;
 
 export default function RegisterVerifyPage() {
-  const router = useRouter();
   const pendingChannel = useRegistrationStore((s) => s.pendingChannel);
   const pendingValue = useRegistrationStore((s) => s.pendingValue);
+  const setStep = useRegistrationStore((s) => s.setStep);
   const reset = useRegistrationStore((s) => s.reset);
-
   const verifyOtp = useRegisterVerifyOtp();
   const resendOtp = useRegisterResendOtp();
-  const cooldown = useCountdown();
-  const [code, setCode] = useState("");
-  const [locked, setLocked] = useState(false);
 
-  const apiError = verifyOtp.error instanceof ApiError ? verifyOtp.error : null;
+  if (!pendingChannel) return null;
+  const isPhone = pendingChannel === "phone";
 
-  useEffect(() => {
-    if (apiError?.status === 404) {
-      toast.error("That registration session expired. Let's start again.");
-      reset();
-      router.replace("/register");
-    }
-    if (apiError?.status === 429) setLocked(true);
-  }, [apiError, reset, router]);
-
-  function handleComplete(value: string) {
-    if (!pendingChannel) return;
-    verifyOtp.mutate(
-      { channel: pendingChannel, code: value },
-      {
-        onError: () => setCode(""), // only the code field clears/refocuses on a wrong-code error
+  async function orRestart(action: Promise<unknown>) {
+    try {
+      await action;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        toast.error("That registration session expired. Let's start again.");
+        reset(); // RegisterLayout returns to step 1
       }
-    );
-  }
-
-  function handleResend() {
-    if (!pendingChannel) return;
-    resendOtp.mutate(pendingChannel, {
-      onSuccess: () => {
-        toast.success(`Code sent to ${pendingValue}`);
-        cooldown.start(RESEND_COOLDOWN_SECONDS);
-        setLocked(false);
-        setCode("");
-      },
-    });
+      throw error;
+    }
   }
 
   return (
     <div className="space-y-7">
       <div className="space-y-1.5">
-        <h1 className="text-[26px] font-semibold tracking-tight text-balance">Verify your {pendingChannel}</h1>
+        <h1 className="text-[26px] font-semibold tracking-tight text-balance">
+          Verify your {isPhone ? "mobile number" : "email"}
+        </h1>
         <p className="text-sm text-muted-foreground">
-          Enter the 6-digit code we sent to <span className="font-medium text-foreground">{pendingValue}</span>.
+          Enter the 6-digit code we sent to{" "}
+          <span className="font-medium text-foreground">{pendingValue && formatPhone(pendingValue)}</span>.
         </p>
       </div>
 
-      {apiError && apiError.status !== 404 && (
-        <ErrorBanner
-          message={
-            locked
-              ? "Too many incorrect attempts. Request a new code to keep trying."
-              : getDisplayMessage(apiError)
+      <div className="space-y-3">
+        <CodeStep
+          key={pendingChannel}
+          onSubmit={(code) => orRestart(verifyOtp.mutateAsync({ channel: pendingChannel, code }))}
+          onResend={() => orRestart(resendOtp.mutateAsync(pendingChannel))}
+          errorMessage={(error) =>
+            error.code === "ACCOUNT_EXISTS" ? (
+              <>
+                You already have an account with this {isPhone ? "number" : "email"}.{" "}
+                <Link href={isPhone ? "/login" : "/recover"} className="font-medium underline">
+                  {isPhone ? "Log in instead" : "Recover it instead"}
+                </Link>
+              </>
+            ) : undefined
           }
         />
-      )}
-
-      <OtpInput
-        value={code}
-        onChange={setCode}
-        onComplete={handleComplete}
-        disabled={verifyOtp.isPending || locked}
-        error={Boolean(apiError) && apiError?.status !== 404}
-      />
-
-      <Button
-        type="button"
-        variant="outline"
-        className="h-12 w-full rounded-xl text-[15px]"
-        disabled={cooldown.isActive || resendOtp.isPending}
-        onClick={handleResend}
-      >
-        {cooldown.isActive ? `Resend code in 0:${String(cooldown.remaining).padStart(2, "0")}` : "Resend code"}
-      </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          className="h-10 w-full rounded-xl"
+          onClick={() => (isPhone ? reset() : setStep("add_missing_identifier"))}
+        >
+          Use a different {isPhone ? "number" : "email"}
+        </Button>
+      </div>
     </div>
   );
 }

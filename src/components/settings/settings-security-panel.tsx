@@ -9,9 +9,8 @@ import { useSessions } from "@/hooks/auth/useSessions";
 import { useLoginHistory } from "@/hooks/auth/useLoginHistory";
 import { useRevokeAllSessions } from "@/hooks/auth/useRevokeAllSessions";
 import { useGoogleUnlink } from "@/hooks/auth/useGoogleUnlink";
-import { VerifyPhoneDialog } from "@/components/instagram/verify-phone-dialog";
-import { ChangePasswordDialog } from "@/components/settings/change-password-dialog";
-import { ChangeEmailDialog } from "@/components/settings/change-email-dialog";
+import { ChangeIdentifierDialog } from "@/components/settings/change-identifier-dialog";
+import { formatPhone } from "@/lib/phone";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
 
@@ -27,7 +26,6 @@ export function SettingsSecurityPanel() {
   const revokeAll = useRevokeAllSessions();
   const googleUnlink = useGoogleUnlink();
 
-  const [passwordOpen, setPasswordOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
 
@@ -35,18 +33,9 @@ export function SettingsSecurityPanel() {
     <div className="space-y-5">
       <div className="rounded-2xl border border-border bg-card p-6">
         <p className="text-[15px] font-semibold tracking-tight">Security</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">Passwords, sign-in methods, and where you&apos;re logged in.</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">Sign-in methods, and where you&apos;re logged in.</p>
 
         <div className="mt-4 divide-y divide-border">
-          <div className="flex items-center justify-between py-3.5">
-            <div>
-              <p className="text-[13.5px] font-medium">Password</p>
-              <p className="text-xs text-muted-foreground">Change your account password</p>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => setPasswordOpen(true)}>
-              Change password
-            </Button>
-          </div>
           <div className="flex items-center justify-between py-3.5">
             <div>
               <p className="text-[13.5px] font-medium">Email</p>
@@ -59,7 +48,7 @@ export function SettingsSecurityPanel() {
           <div className="flex items-center justify-between py-3.5">
             <div>
               <p className="text-[13.5px] font-medium">Phone</p>
-              <p className="text-xs text-muted-foreground">{user?.phone ?? "Not added yet"}</p>
+              <p className="text-xs text-muted-foreground">{user?.phone ? formatPhone(user.phone) : "Not added yet"}</p>
             </div>
             <Button variant="outline" size="sm" onClick={() => setPhoneOpen(true)}>
               {user?.phone ? "Change phone" : "Add phone"}
@@ -211,9 +200,8 @@ export function SettingsSecurityPanel() {
         )}
       </div>
 
-      <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
-      <ChangeEmailDialog open={emailOpen} onClose={() => setEmailOpen(false)} />
-      <VerifyPhoneDialog open={phoneOpen} onClose={() => setPhoneOpen(false)} />
+      <ChangeIdentifierDialog channel="email" open={emailOpen} onClose={() => setEmailOpen(false)} />
+      <ChangeIdentifierDialog channel="phone" open={phoneOpen} onClose={() => setPhoneOpen(false)} />
     </div>
   );
 }

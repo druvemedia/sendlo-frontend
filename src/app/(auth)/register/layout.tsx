@@ -9,7 +9,7 @@ const STEP_PATH: Record<RegistrationFlowStep, string> = {
   start: "/register",
   verify_otp: "/register/verify",
   add_missing_identifier: "/register/add-identifier",
-  set_password: "/register/set-password",
+  complete: "/register/complete",
   done: "/register",
 };
 
@@ -39,7 +39,7 @@ export default function RegisterLayout({ children }: { children: React.ReactNode
 
   useEffect(() => {
     if (!hydrated || step === "done") return;
-    const expected = registrationId ? STEP_PATH[step] : "/register";
+    const expected = (registrationId && STEP_PATH[step]) || "/register";
     if (pathname !== expected) router.replace(expected);
   }, [hydrated, step, registrationId, pathname, router]);
 

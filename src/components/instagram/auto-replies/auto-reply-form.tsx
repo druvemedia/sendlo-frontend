@@ -15,7 +15,7 @@ import { FormField } from "@/components/shared/form-field";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { CapabilityErrorPanel } from "@/components/shared/capability-error-panel";
 import { SubmitButton, type SubmitState } from "@/components/shared/submit-button";
-import { VerifyPhoneDialog } from "@/components/instagram/verify-phone-dialog";
+import { ChangeIdentifierDialog } from "@/components/settings/change-identifier-dialog";
 import { ButtonEditor, ButtonValue } from "./button-editor";
 import { MediaPicker } from "./media-picker";
 import { IgPreview } from "./ig-preview";
@@ -1294,7 +1294,7 @@ export function AutoReplyForm({ mode, instagramAccountId, automation }: AutoRepl
         />
       </div>
     </form>
-    <VerifyPhoneDialog open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
+    <ChangeIdentifierDialog channel="phone" open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
     {mode === "edit" && automation && (
       <TestAutomationDialog
         open={testDialogOpen}

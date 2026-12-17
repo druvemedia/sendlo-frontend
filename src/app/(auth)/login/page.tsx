@@ -3,116 +3,126 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm, Controller } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 
-import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
+import { CodeStep } from "@/components/shared/code-step";
 import { FormField } from "@/components/shared/form-field";
-import { PasswordInput } from "@/components/shared/password-input";
 import { ErrorBanner } from "@/components/shared/error-banner";
-import { SubmitButton, type SubmitState } from "@/components/shared/submit-button";
+import { PhoneInput } from "@/components/shared/phone-input";
+import { SubmitButton } from "@/components/shared/submit-button";
 import { GoogleButton } from "@/components/auth/google-button";
-import { useLogin } from "@/hooks/auth/useLogin";
+import { useRequestLoginCode, useVerifyLoginCode } from "@/hooks/auth/useLogin";
+import { useDeletionInfo } from "@/hooks/auth/useAccountDeletion";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
-import { getDeviceId } from "@/lib/deviceId";
-import { useDeletionInfo } from "@/hooks/auth/useAccountDeletion";
-
-const schema = z.object({
-  identifier: z.string().min(1, "Enter your email or phone number"),
-  password: z.string().min(1, "Enter your password"),
-  remember: z.boolean(),
-});
-
-type FormValues = z.infer<typeof schema>;
+import { checkIndianMobile, formatPhone } from "@/lib/phone";
 
 export default function LoginPage() {
   const router = useRouter();
-  const login = useLogin();
-  const [submitState, setSubmitState] = useState<SubmitState>("idle");
+  const requestCode = useRequestLoginCode();
+  const verifyCode = useVerifyLoginCode();
+  const [phone, setPhone] = useState("");
+  const [phoneError, setPhoneError] = useState<string>();
+  const [remember, setRemember] = useState(true);
+  /** The number the code went to (E.164); unset while it is being entered. */
+  const [sentTo, setSentTo] = useState<string>();
 
-  const {
-    register,
-    handleSubmit,
-    control,
-    formState: { errors },
-  } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { identifier: "", password: "", remember: true },
-  });
+  function sendCode(e: React.FormEvent) {
+    e.preventDefault();
+    const { e164, error } = checkIndianMobile(phone);
+    setPhoneError(error);
+    if (e164) requestCode.mutate(e164, { onSuccess: () => setSentTo(e164) });
+  }
 
-  function onSubmit(values: FormValues) {
-    setSubmitState("loading");
-    login.mutate(
-      { ...values, device_id: getDeviceId() },
-      {
-        onSuccess: () => {
-          setSubmitState("success");
-          setTimeout(() => router.push("/dashboard"), 550);
-        },
-        onError: () => setSubmitState("idle"),
-      }
+  if (sentTo) {
+    return (
+      <div className="space-y-7">
+        <div className="space-y-1.5">
+          <h1 className="text-[26px] font-semibold tracking-tight text-balance">Enter the code</h1>
+          <p className="text-sm text-muted-foreground">
+            If <span className="font-medium text-foreground">{formatPhone(sentTo)}</span> is your Sendlo number, we sent
+            it a 6-digit code.
+          </p>
+        </div>
+
+        <CodeStep
+          onSubmit={async (code) => {
+            await verifyCode.mutateAsync({ phone: sentTo, code, remember });
+            router.push("/dashboard");
+          }}
+          onResend={() => requestCode.mutateAsync(sentTo)}
+          // The code was right but the backend still refused (a suspended account, or one with an open deletion
+          // request): it answers a bare 401 on purpose, so don't call it a wrong code. The hint below covers deletion.
+          errorMessage={(error) => (error.code === "UNAUTHORIZED" ? "This number can't sign in right now." : undefined)}
+        />
+
+        <Button type="button" variant="ghost" className="h-10 w-full rounded-xl" onClick={() => setSentTo(undefined)}>
+          Use a different number
+        </Button>
+
+        {/* The answer above never says whether the number has an account, so say here what to try next. */}
+        <div className="space-y-1 text-center text-xs text-muted-foreground">
+          <p>
+            No code? Your account may not have this number yet.{" "}
+            <Link href="/recover" className="font-medium text-primary hover:underline">
+              Use your email instead
+            </Link>{" "}
+            or{" "}
+            <Link href="/register" className="font-medium text-primary hover:underline">
+              create an account
+            </Link>
+            .
+          </p>
+          <DeletionRequestHint />
+        </div>
+      </div>
     );
   }
 
-  const apiError = login.error instanceof ApiError ? login.error : null;
+  const apiError = requestCode.error instanceof ApiError ? requestCode.error : null;
 
   return (
     <div className="space-y-7">
       <div className="space-y-1.5">
         <h1 className="text-[26px] font-semibold tracking-tight text-balance">Welcome back 👋</h1>
-        <p className="text-sm text-muted-foreground">Sign in to continue managing your customers.</p>
+        <p className="text-sm text-muted-foreground">Sign in with a code sent to your mobile number.</p>
       </div>
 
       {apiError && <ErrorBanner message={getDisplayMessage(apiError)} />}
-      {apiError?.status === 401 && <DeletionRequestHint />}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-        <FormField label="Email or phone number" htmlFor="identifier" error={errors.identifier?.message}>
-          <Input
-            id="identifier"
-            autoComplete="username"
-            placeholder="Enter your email or phone number"
-            disabled={submitState !== "idle"}
-            className="h-12 rounded-xl text-[15px]"
-            {...register("identifier")}
-          />
-        </FormField>
-
+      <form onSubmit={sendCode} className="space-y-4" noValidate>
         <FormField
-          label="Password"
-          htmlFor="password"
-          error={errors.password?.message}
+          label="Mobile number"
+          htmlFor="phone"
+          error={phoneError}
           action={
-            <Link href="/forgot-password" className="text-xs font-medium text-primary hover:underline">
-              Forgot password?
+            <Link href="/recover" className="text-xs font-medium text-primary hover:underline">
+              Can&apos;t use your number?
             </Link>
           }
         >
-          <PasswordInput
-            id="password"
-            autoComplete="current-password"
-            placeholder="••••••••"
-            disabled={submitState !== "idle"}
-            {...register("password")}
+          <PhoneInput
+            id="phone"
+            disabled={requestCode.isPending}
+            className="h-12 rounded-xl text-[15px]"
+            value={phone}
+            onValueChange={setPhone}
           />
         </FormField>
 
-        <Controller
-          name="remember"
-          control={control}
-          render={({ field }) => (
-            <label className="flex items-center gap-2 pt-1 text-sm text-muted-foreground">
-              <Checkbox checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
-              Remember me
-            </label>
-          )}
-        />
+        <label className="flex items-center gap-2 pt-1 text-sm text-muted-foreground">
+          <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
+          Remember me
+        </label>
 
-        <SubmitButton state={submitState} idleLabel="Continue" loadingLabel="Signing you in…" className="mt-2" />
+        <SubmitButton
+          state={requestCode.isPending ? "loading" : "idle"}
+          idleLabel="Send code"
+          loadingLabel="Sending code…"
+          className="mt-2"
+        />
       </form>
 
       <div className="flex items-center gap-3">
@@ -134,15 +144,15 @@ export default function LoginPage() {
 }
 
 /**
- * Account deletion (V1.1): a user with an open deletion request can't sign in, and the backend keeps that 401
- * generic on purpose. Only after a 401, and only while the deletion feature is live (its public wording loads),
- * point to where the request can be checked or cancelled.
+ * Account deletion (V1.1): a user with an open deletion request can't sign in and gets no code, and the backend
+ * never says so. While the deletion feature is live (its public wording loads), point to where the request can be
+ * checked or cancelled.
  */
 function DeletionRequestHint() {
   const info = useDeletionInfo();
   if (!info.isSuccess) return null;
   return (
-    <p className="-mt-4 text-xs text-muted-foreground">
+    <p>
       Asked to delete your account?{" "}
       <Link href="/account-deletion" className="font-medium text-primary hover:underline">
         Check or cancel the request

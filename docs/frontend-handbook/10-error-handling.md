@@ -15,7 +15,7 @@ Every error, from every service, is one of exactly three shapes (see
 **B. Request validation error** (`errors[].field` + `errors[].type` present, no `code`):
 ```json
 { "success": false, "message": "Validation failed", "data": null,
-  "errors": [{ "field": "body.password", "message": "String should have at least 8 characters", "type": "string_too_short" }],
+  "errors": [{ "field": "body.name", "message": "String should have at least 1 character", "type": "string_too_short" }],
   "metadata": null }
 ```
 
@@ -41,7 +41,7 @@ Every error, from every service, is one of exactly three shapes (see
 ```
 ┌─────────────────────────────────────────┐
 │  ⚠ Invalid credentials                   │
-│  Check your email/phone and password.    │
+│  That code isn't right. Try again.       │
 └─────────────────────────────────────────┘
 ```
 
@@ -55,7 +55,7 @@ function handleCapabilityError(error: ApiError, navigate: NavigateFn) {
   switch (error.code) {
     case "EMAIL_NOT_VERIFIED": return navigate("VerifyEmail");
     case "PHONE_NOT_VERIFIED": return navigate("VerifyPhone");
-    case "PASSWORD_NOT_SET": return navigate("SetPassword");
+    case "PASSWORD_NOT_SET": return navigate("VerifyPhone"); // old name: no way to sign in
     case "INSTAGRAM_NOT_CONNECTED": return navigate("ConnectInstagram");
     case "INSTAGRAM_RECONNECT_REQUIRED": return navigate("ReconnectInstagram");
     default: return navigate("GenericErrorScreen");
@@ -112,7 +112,7 @@ function handleCapabilityError(error: ApiError, navigate: NavigateFn) {
 ### 422 Unprocessable Entity
 
 Two sub-cases (see §10.1 shapes A vs B):
-- **Business-rule 422** (e.g. weak password, invalid regex) — usually one entry in `errors[]` with a
+- **Business-rule 422** (e.g. malformed phone number, invalid regex) — usually one entry in `errors[]` with a
   human-actionable message; show it inline, ideally client-mirrored before submit (see
   [Chapter 12](12-forms.md)).
 - **Schema 422** — one entry per invalid field; map `errors[].field` (a dotted path like
@@ -134,7 +134,7 @@ function applyFieldErrors(errors: ApiErrorDetail[], setFieldError: (field: strin
 | Source | Window | Frontend behavior |
 |---|---|---|
 | OTP resend cooldown | 60s | Disable resend button, run a live countdown matching the server window |
-| OTP daily quota / brute-force login lock | Hours | Static message, **no countdown** (too long to usefully display) — e.g. `"Too many attempts. Please try again later or contact support."` |
+| 24-hour code limit (`OTP_DAILY_LIMIT`) | Hours | Static message, **no countdown** (too long to usefully display) — e.g. `"Too many attempts. Please try again later or contact support."` |
 | General IP rate limit on an endpoint | 60s | Disable the action briefly; retry is safe after the window |
 
 **UI example** (OTP resend, mid-cooldown):
@@ -183,7 +183,7 @@ export function getDisplayMessage(error: ApiError): string {
     const map: Record<string, string> = {
       EMAIL_NOT_VERIFIED: "Please verify your email address.",
       PHONE_NOT_VERIFIED: "Please verify your phone number.",
-      PASSWORD_NOT_SET: "Please set a password or link a Google account.",
+      PASSWORD_NOT_SET: "Please add a verified mobile number or link a Google account.",
       INSTAGRAM_NOT_CONNECTED: "Please connect your Instagram account first.",
       INSTAGRAM_RECONNECT_REQUIRED: "Your Instagram connection has expired. Please reconnect.",
       UNAUTHORIZED: "Invalid credentials.",

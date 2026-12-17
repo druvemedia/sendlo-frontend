@@ -1,5 +1,8 @@
 # 18. Backend Features Not Yet Implemented
 
+> **Updated 2026-12-15:** people sign in with a code sent to their mobile number; passwords are gone. Contract:
+> [Authentication](../frontend-integration/01-authentication.md).
+
 ## 18.1 The rule for this chapter
 
 Every feature below is something a typical SaaS product (and the generic brief this handbook was
@@ -75,8 +78,8 @@ What genuinely remains unbuilt/unavailable within billing, so you don't over-bui
 
 ## 18.4 Notifications
 
-- **Current status**: `AuthSecurityEvent` is published on every security-relevant change (password/
-  email/phone change, Google link/unlink, mass session revoke, failed login) — but **it has zero
+- **Current status**: `AuthSecurityEvent` is published on every security-relevant change (email/phone
+  change, Google link/unlink, mass session revoke, failed login) — but **it has zero
   consumers**. There is no notifications table, no push-notification integration, no in-app bell/feed
   data source.
 - **What partially exists instead**: auth-service sends a **best-effort security email** directly

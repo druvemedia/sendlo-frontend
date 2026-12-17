@@ -20,6 +20,12 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Sendlo docs
+
+- [Sign-in by SMS code](docs/OTP_AUTHENTICATION.md): flows, rules, limits, open tests.
+- [API contract](docs/frontend-integration/README.md) and [handbook](docs/frontend-handbook/README.md), copied from the backend
+  repository's `docs/`, which is current when they differ.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

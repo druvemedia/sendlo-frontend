@@ -4,20 +4,18 @@ import { useMutation } from "@tanstack/react-query";
 import { auth } from "@/api/auth";
 import { useRegistrationStore } from "@/store/registrationStore";
 
-export function useRegisterAddIdentifier() {
+export function useRegisterAddEmail() {
   const registrationId = useRegistrationStore((s) => s.registrationId);
   const setPending = useRegistrationStore((s) => s.setPending);
   const setStep = useRegistrationStore((s) => s.setStep);
 
   return useMutation({
-    mutationFn: (input: { email?: string; phone?: string }) => {
+    mutationFn: (email: string) => {
       if (!registrationId) throw new Error("No registration in progress");
-      return auth.registerAddIdentifier({ registration_id: registrationId, ...input });
+      return auth.registerAddIdentifier({ registration_id: registrationId, email });
     },
-    onSuccess: (_data, variables) => {
-      const channel: "email" | "phone" = variables.email ? "email" : "phone";
-      const value = variables.email ?? variables.phone ?? "";
-      setPending({ channel, value });
+    onSuccess: (_data, email) => {
+      setPending({ channel: "email", value: email });
       setStep("verify_otp");
     },
   });

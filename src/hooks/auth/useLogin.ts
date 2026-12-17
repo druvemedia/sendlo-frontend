@@ -2,22 +2,20 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { auth } from "@/api/auth";
-import { useAuthStore } from "@/store/authStore";
-import { tokenStorage } from "@/lib/tokenStorage";
-import { LoginInput } from "@/types/auth";
+import { useStoreSession } from "@/hooks/auth/useStoreSession";
+import { getDeviceId } from "@/lib/deviceId";
 
-export function useLogin() {
-  const setTokens = useAuthStore((s) => s.setTokens);
+/** Always succeeds for a valid number, whether or not it has an account: never branch the UI on it. */
+export function useRequestLoginCode() {
+  return useMutation({ retry: false, mutationFn: (phone: string) => auth.loginRequestCode({ phone }) });
+}
 
+export function useVerifyLoginCode() {
+  const storeSession = useStoreSession();
   return useMutation({
-    mutationFn: async (input: LoginInput & { remember: boolean }) => {
-      const { remember, ...body } = input;
-      const tokens = await auth.login(body);
-      return { tokens, remember };
-    },
-    onSuccess: ({ tokens, remember }) => {
-      setTokens(tokens);
-      tokenStorage.write(tokens.refresh_token, remember);
-    },
+    retry: false,
+    mutationFn: ({ phone, code }: { phone: string; code: string; remember: boolean }) =>
+      auth.loginVerifyCode({ phone, code, device_id: getDeviceId() }),
+    onSuccess: (tokens, { remember }) => storeSession(tokens, remember),
   });
 }

@@ -20,12 +20,12 @@ Every error in every service funnels through the same three FastAPI exception ha
 
 | Exception | HTTP status | `error_code` | Raised for |
 |---|---|---|---|
-| `ValidationException` | 422 | `VALIDATION_ERROR` | Business-rule validation failures raised explicitly in service code (as opposed to Pydantic schema errors — see 7.2) — weak password, empty/oversized keyword, invalid regex, mismatched registration state |
-| `UnauthorizedException` | 401 | `UNAUTHORIZED` | Missing/invalid/expired token, wrong password, bad OTP code, revoked/reused refresh token |
+| `ValidationException` | 422 | `VALIDATION_ERROR` | Business-rule validation failures raised explicitly in service code (as opposed to Pydantic schema errors — see 7.2) — empty/oversized keyword, invalid regex, mismatched registration state |
+| `UnauthorizedException` | 401 | `UNAUTHORIZED` | Missing/invalid/expired token, wrong or expired OTP code (`OTP_INVALID` / `OTP_EXPIRED`), revoked/reused refresh token |
 | `ForbiddenException` (and its subclass `CapabilityDeniedException`) | 403 | `FORBIDDEN` (base) or one of `EMAIL_NOT_VERIFIED` / `PHONE_NOT_VERIFIED` / `PASSWORD_NOT_SET` / `INSTAGRAM_NOT_CONNECTED` / `INSTAGRAM_RECONNECT_REQUIRED` | Capability gate failures (see [Authentication §9](01-authentication.md#9-the-capability-gate)); also raw Meta webhook signature failures (backend-internal, never seen by frontend) |
 | `NotFoundException` | 404 | `NOT_FOUND` | Automation/Instagram account not found or not owned by caller; expired/unknown `registration_id` |
 | `ConflictException` | 409 | `CONFLICT` | Duplicate email/phone/keyword; optimistic-concurrency version mismatch on automation update; duplicate Google-linked account |
-| `RateLimitException` | 429 | `RATE_LIMITED` | IP rate limits, OTP cooldown/daily-quota, login brute-force lock, automation cooldown/trigger-limit (backend-internal only — never surfaced to frontend, see note below) |
+| `RateLimitException` | 429 | `RATE_LIMITED` | IP rate limits; code limits (`OTP_COOLDOWN`, `OTP_DAILY_LIMIT`, `OTP_ATTEMPTS_EXCEEDED`); automation cooldown/trigger-limit (backend-internal only — never surfaced to frontend, see note below) |
 | `ExternalServiceException` | 502 | `EXTERNAL_SERVICE_ERROR` | Google token exchange failed, Meta Graph API call failed, SMTP/MSG91 send failed |
 
 > **Note**: `CooldownActive`/`TriggerLimitExceeded` (both subclass `RateLimitException`) are raised
@@ -50,7 +50,7 @@ one entry per invalid field:
   "data": null,
   "errors": [
     { "field": "body.email", "message": "value is not a valid email address", "type": "value_error" },
-    { "field": "body.password", "message": "String should have at least 8 characters", "type": "string_too_short" }
+    { "field": "body.name", "message": "String should have at least 1 character", "type": "string_too_short" }
   ],
   "metadata": null
 }
@@ -88,7 +88,7 @@ goes through `AppException`.
 | 409 (duplicate identifier/keyword) | Inline field error pointing at the exact field that collided |
 | 409 (optimistic concurrency) | Toast/banner: "This was changed elsewhere — refreshing" + auto-refetch, per [§04 §5](04-frontend-architecture.md#5-optimistic-updates) |
 | 422 (schema) | Per-field inline errors from `errors[].field`/`message` |
-| 422 (business rule, e.g. weak password/invalid regex) | Inline error, ideally client-mirrored ahead of submission (password policy, regex compile check) so the round trip is rare |
+| 422 (business rule, e.g. invalid regex) | Inline error, ideally client-mirrored ahead of submission (regex compile check) so the round trip is rare |
 | 429 | Disable the retry action and show a countdown/backoff message; distinguish "resend cooldown" (short, ~60s) from "daily quota"/"brute-force lock" (long — don't show a live countdown for these, just a static "try again later") |
 | 502 | "A connected service (Google/Instagram) is temporarily unavailable" — retry button, since this is transient by nature |
 | 500 | Generic fallback + support/request-id surface |
@@ -140,7 +140,7 @@ resources are worth polling at all:
 - **Typing indicators** — not implemented; there is no chat/DM-reading feature at all (Sendlo only
   *sends* automated DMs — it never reads a conversation thread).
 - **Live notifications feed** — not implemented. `AuthSecurityEvent` is published for every
-  security-relevant change (password/email/phone change, Google link/unlink, mass session revoke,
+  security-relevant change (email/phone change, Google link/unlink, mass session revoke,
   failed login) but **nothing consumes it** — there is no notifications table, no push service, no
   in-app bell icon data source. If your product needs "you have 3 new notifications," that requires a
   new consumer service; today the event is captured but goes nowhere.

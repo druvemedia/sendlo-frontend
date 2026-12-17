@@ -18,7 +18,7 @@ interface RequestOptions {
   responseType?: "json" | "blob";
   /**
    * Defaults to true: a 401 triggers one silent refresh + resend. Pass false for an endpoint whose 401 means "the
-   * credential in the BODY is wrong" (re-verification by password/code), where a resend can only repeat the same
+   * credential in the BODY is wrong" (re-verification by code), where a resend can only repeat the same
    * wrong answer and count it against the attempt limit twice.
    */
   reauthOn401?: boolean;

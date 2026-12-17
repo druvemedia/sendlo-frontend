@@ -13,6 +13,7 @@ import { useUploadAvatar } from "@/hooks/auth/useUploadAvatar";
 import { useDeleteAvatar } from "@/hooks/auth/useDeleteAvatar";
 import { ApiError } from "@/services/error";
 import { getDisplayMessage } from "@/services/errorMessages";
+import { formatPhone } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
 const AVATAR_ACCEPT = "image/jpeg,image/png,image/webp";
@@ -212,7 +213,7 @@ export function SettingsProfilePanel() {
             <div className="flex items-center justify-between py-3.5">
               <div>
                 <p className="text-[13.5px] font-medium">Phone</p>
-                <p className="text-xs text-muted-foreground">{user.phone ?? "Not added yet"}</p>
+                <p className="text-xs text-muted-foreground">{user.phone ? formatPhone(user.phone) : "Not added yet"}</p>
               </div>
               <span
                 className={

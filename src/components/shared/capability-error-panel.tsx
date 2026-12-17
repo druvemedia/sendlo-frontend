@@ -15,7 +15,7 @@ interface CapabilityErrorPanelProps {
 const COPY: Record<string, { title: string; message: string }> = {
   EMAIL_NOT_VERIFIED: { title: "Verify your email", message: "You need to verify your email before this will work." },
   PHONE_NOT_VERIFIED: { title: "Verify your phone", message: "You need to verify your phone number before this will work." },
-  PASSWORD_NOT_SET: { title: "Set a password", message: "Set a password for your account before this will work." },
+  PASSWORD_NOT_SET: { title: "Add your mobile number", message: "Add a verified mobile number to your account before this will work." },
   INSTAGRAM_NOT_CONNECTED: { title: "Connect Instagram", message: "You need to connect an Instagram account before this will work." },
   INSTAGRAM_RECONNECT_REQUIRED: { title: "Reconnect Instagram", message: "Your Instagram connection has expired — reconnect to keep this working." },
 };
@@ -35,9 +35,10 @@ export function CapabilityErrorPanel({ error, onVerifyPhone, onConnectInstagram,
         <p className="text-[13.5px] font-semibold">{copy.title}</p>
         <p className="mt-0.5 text-[12.5px] text-muted-foreground">{copy.message}</p>
         <div className="mt-2.5">
-          {code === "PHONE_NOT_VERIFIED" && (
+          {/* PASSWORD_NOT_SET is the backend's old name for "no way to sign in": the fix is a verified number too. */}
+          {(code === "PHONE_NOT_VERIFIED" || code === "PASSWORD_NOT_SET") && (
             <Button type="button" size="sm" className="rounded-lg" onClick={onVerifyPhone}>
-              Verify phone
+              {code === "PASSWORD_NOT_SET" ? "Add mobile number" : "Verify phone"}
             </Button>
           )}
           {(code === "INSTAGRAM_NOT_CONNECTED" || code === "INSTAGRAM_RECONNECT_REQUIRED") && (
@@ -45,7 +46,7 @@ export function CapabilityErrorPanel({ error, onVerifyPhone, onConnectInstagram,
               {code === "INSTAGRAM_RECONNECT_REQUIRED" ? "Reconnect Instagram" : "Connect Instagram"}
             </Button>
           )}
-          {(code === "EMAIL_NOT_VERIFIED" || code === "PASSWORD_NOT_SET") && (
+          {code === "EMAIL_NOT_VERIFIED" && (
             <Button type="button" size="sm" className="rounded-lg" render={<Link href="/settings?tab=security" />}>
               Go to Settings
             </Button>

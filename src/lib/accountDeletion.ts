@@ -129,13 +129,14 @@ export function deletionRequestError(error: unknown): string {
     case "OTP_DAILY_LIMIT":
       return "Too many codes have been requested today. Try again tomorrow.";
   }
-  if (error.status === 401) return "That password or code isn't right. Check it and try again.";
+  if (error.status === 401) return "That code isn't right. Check it and try again.";
   if (error.status === 422) {
     const field = errorField(error);
     if (field === "reason" || field?.endsWith(".reason")) {
       return `Your reason is too long — keep it to ${DELETION_REASON_MAX} characters or fewer. Then send a new code: the one you entered can't be used again.`;
     }
-    return "Enter your password, or a verification code from your email.";
+    if (field === "otp_code" || field?.endsWith(".otp_code")) return "Enter the verification code we sent you.";
+    return "Something you entered wasn't accepted. Check it and try again.";
   }
   if (error.status === 429) return "Too many attempts. Wait a few minutes, then try again.";
   if (error.status === 404) return "Account deletion isn't available right now.";

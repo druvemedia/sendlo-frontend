@@ -13,12 +13,19 @@ brief asked for that isn't implemented is explicitly labeled **"Not implemented 
 This directory is structured for direct publishing to GitBook, Docusaurus, or Mintlify — each numbered
 file is one page/section.
 
+> **Updated 2026-12-15: sign-in is by SMS code, there are no passwords** ([Authentication](01-authentication.md)).
+> **Migrated:** Sendlo backend, website and mobile application. **Not migrated and explicitly excluded:** Admin panel
+> frontend and separate PHP landing-page CMS. How this website does it: [OTP_AUTHENTICATION.md](../OTP_AUTHENTICATION.md).
+>
+> Only the sign-in parts of this folder and of `frontend-handbook/` were brought up to date here. The other parts are older
+> snapshots; the backend repository's `docs/` is current.
+
 ## Contents
 
 1. [Overview](00-overview.md) — what Sendlo is, architecture, request flow, microservice-by-microservice
    breakdown, and what the brief asked for that doesn't exist in this backend.
 2. [Authentication](01-authentication.md) — every login method, registration state machine, token
-   model, refresh rotation/reuse detection, the capability gate, password policy, state diagrams.
+   model, refresh rotation/reuse detection, the capability gate, step-up, state diagrams.
 3. [API Reference](02-api-reference.md) — every real endpoint across all four services: method, URL,
    auth requirement, request/response shapes, every documented error, rate limits, frontend notes.
 4. [Data Models & TypeScript Interfaces](03-data-models-and-types.md) — every response shape and the

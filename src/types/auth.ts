@@ -10,14 +10,13 @@ export interface User {
   google_linked: boolean;
   created_at: string; // ISO 8601
 }
-// NOTE: there is no `has_password`/`has_credential` field here — see docs §9.7.
 
 export interface Session {
   id: string; // UUID — also the JWT `sid` claim for that device
   device_name: string | null;
   browser: string | null;
   os: string | null;
-  login_method: "EMAIL_PASSWORD" | "PHONE_PASSWORD" | "GOOGLE";
+  login_method: string; // "PHONE_OTP", "GOOGLE", "APPLE"; on older sessions also "EMAIL_PASSWORD", "PHONE_PASSWORD"
   created_at: string;
   last_seen_at: string | null;
   is_current: boolean;
@@ -42,26 +41,24 @@ export interface TokenResponse {
 
 export interface RegistrationStep {
   registration_id: string; // opaque — never parse
-  next_step: "verify_otp" | "add_missing_identifier" | "set_password";
+  next_step: "verify_otp" | "add_missing_identifier" | "complete";
 }
 
 // --- Request input types ---
-export interface RegisterStartInput { name: string; email?: string; phone?: string }
+export interface RegisterStartInput { name: string; phone: string }
 export interface RegisterResendOtpInput { registration_id: string; channel: "email" | "phone" }
 export interface RegisterVerifyOtpInput { registration_id: string; channel: "email" | "phone"; code: string }
-export interface RegisterAddIdentifierInput { registration_id: string; email?: string; phone?: string }
-export interface RegisterSetPasswordInput {
-  registration_id: string;
-  password: string;
-  device_id?: string;
-  device_name?: string;
-}
-export interface LoginInput { identifier: string; password: string; device_id?: string; device_name?: string }
+export interface RegisterAddIdentifierInput { registration_id: string; email: string }
+export interface RegisterCompleteInput { registration_id: string; device_id?: string; device_name?: string }
+export interface LoginCodeInput { phone: string }
+export interface LoginVerifyInput { phone: string; code: string; device_id?: string; device_name?: string }
 export interface GoogleCallbackInput { code: string; redirect_uri?: string; device_id?: string; device_name?: string }
-export interface ForgotPasswordInput { identifier: string }
-export interface ResetPasswordInput { identifier: string; code: string; new_password: string }
+export interface RecoverySession { recovery_token: string; expires_in: number }
+export interface RecoveryPhoneInput { recovery_token: string; phone: string }
+export interface RecoveryPhoneVerifyInput { recovery_token: string; code: string; device_id?: string; device_name?: string }
+/** Where a code was sent, masked by the backend. */
+export interface StepUpChallenge { channel: "phone" | "email"; destination: string }
 export interface UpdateProfileInput { name: string }
-export interface ChangePasswordInput { current_password: string; new_password: string }
-export interface ChangeEmailStartInput { new_email: string }
-export interface ChangePhoneStartInput { new_phone: string }
+export interface ChangeEmailStartInput { new_email: string; otp_code?: string }
+export interface ChangePhoneStartInput { new_phone: string; otp_code?: string }
 export interface VerifyCodeInput { code: string }

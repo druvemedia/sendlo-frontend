@@ -24,6 +24,18 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname),
   poweredByHeader: false,
+  // The password screens of earlier releases: their links are in old emails and bookmarks.
+  async redirects() {
+    return [
+      ...["/forgot-password", "/reset-password"].map((source) => ({
+        source,
+        destination: "/recover",
+        permanent: false,
+      })),
+      // The old "set a password" sign-up step: a stale tab or bookmark starts sign-up again.
+      { source: "/register/set-password", destination: "/register", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

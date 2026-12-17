@@ -9,8 +9,8 @@ import { RegisterProgress } from "@/components/auth/register-progress";
 
 /**
  * The brand panel isn't static — it reads the route to tell the login-vs-register story
- * differently. /register and its sub-steps (verify, add-identifier, set-password) get the
- * "journey" framing; everything else (login, forgot/reset password) gets the "welcome back"
+ * differently. /register and its sub-steps (verify, add-identifier, complete) get the
+ * "journey" framing; everything else (login, recover) gets the "welcome back"
  * framing, since those all feel like returning to an existing workspace.
  */
 export function BrandPanelContent() {

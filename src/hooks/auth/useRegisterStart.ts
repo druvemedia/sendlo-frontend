@@ -11,9 +11,7 @@ export function useRegisterStart() {
   return useMutation({
     mutationFn: (input: RegisterStartInput) => auth.registerStart(input),
     onSuccess: (data, variables) => {
-      const channel: "email" | "phone" = variables.email ? "email" : "phone";
-      const value = variables.email ?? variables.phone ?? "";
-      start({ registrationId: data.registration_id, channel, value });
+      start({ registrationId: data.registration_id, channel: "phone", value: variables.phone });
     },
   });
 }

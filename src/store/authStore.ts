@@ -11,7 +11,7 @@ interface AuthState {
 /**
  * Kept deliberately dumb: no side effects (no storage reads/writes) inside the store itself —
  * persisting tokens and clearing the query cache on logout are the caller's job
- * (AuthProvider, useLogin/useRegisterSetPassword, useLogout). See
+ * (AuthProvider, useStoreSession, useLogout). See
  * docs/frontend-handbook/07-state-management.md §7.2.
  */
 export const useAuthStore = create<AuthState>((set) => ({

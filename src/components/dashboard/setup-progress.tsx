@@ -5,7 +5,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Check, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { VerifyPhoneDialog } from "@/components/instagram/verify-phone-dialog";
+import { ChangeIdentifierDialog } from "@/components/settings/change-identifier-dialog";
 import { useMe } from "@/hooks/auth/useMe";
 import { useInstagramStatus } from "@/hooks/instagram/useInstagramStatus";
 import { useAutomations } from "@/hooks/automation/useAutomations";
@@ -142,7 +142,7 @@ export function SetupProgress() {
         ))}
       </div>
 
-      <VerifyPhoneDialog open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
+      <ChangeIdentifierDialog channel="phone" open={phoneDialogOpen} onClose={() => setPhoneDialogOpen(false)} />
     </section>
   );
 }

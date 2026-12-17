@@ -64,9 +64,8 @@ export interface DeletionRequestView {
   progress: DeletionProgressItem[];
 }
 
-/** Exactly one of `password` / `otp_code` re-verifies the owner. */
 export interface InAppDeletionInput {
-  password?: string;
-  otp_code?: string;
+  /** From `requestDeletionOtp`: re-verifies the owner. */
+  otp_code: string;
   reason?: string;
 }

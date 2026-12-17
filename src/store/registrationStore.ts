@@ -5,7 +5,7 @@ export type RegistrationFlowStep =
   | "start"
   | "verify_otp"
   | "add_missing_identifier"
-  | "set_password"
+  | "complete"
   | "done";
 
 interface RegistrationState {

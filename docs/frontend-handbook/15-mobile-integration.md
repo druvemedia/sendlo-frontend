@@ -1,5 +1,8 @@
 # 15. Mobile Integration (Expo)
 
+> **Updated 2026-12-15:** people sign in with a code sent to their mobile number; passwords are gone. Contract:
+> [Authentication](../frontend-integration/01-authentication.md).
+
 ## 15.1 Secure Storage
 
 Refresh tokens (and, optionally, access tokens) must go in `expo-secure-store`, never
