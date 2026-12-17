@@ -36,6 +36,7 @@ import {
   photoCategoryLabel,
   photoErrorMessage,
   photoErrorReason,
+  photoFailureGuidance,
   photoFileIssues,
   photoSelectionProblem,
   photoStatusLabel,
@@ -419,6 +420,7 @@ function PhotoCard({
   const error = retry.error ?? removeGoogle.error ?? removeLocal.error;
   const label = photo.filename ?? "Photo";
   const tone = photoStatusTone(photo.status);
+  const guidance = photoFailureGuidance(photo);
   const close = () => setConfirm(null);
 
   return (
@@ -453,6 +455,7 @@ function PhotoCard({
         {photo.status === "FAILED" && photo.failure_message && (
           <p className="text-xs text-destructive">{photo.failure_message}</p>
         )}
+        {guidance && <p className="text-xs text-muted-foreground">{guidance}</p>}
         {photo.status === "UNKNOWN" && (
           <p className="text-xs text-muted-foreground">
             The request to Google timed out after it was sent, so Google may already have added this photo. Check your

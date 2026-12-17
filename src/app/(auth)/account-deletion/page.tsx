@@ -119,14 +119,23 @@ export default function AccountDeletionPage() {
       </div>
     );
   }
+  // Reached without a request from this tab: straight from a link (e.g. a store listing), from the sign-in screen, or
+  // after a refresh (the receipt is never persisted). The hosted page handles all three: a new request, its status,
+  // and cancellation, each confirmed with a code — so nothing here claims a request exists or what state it is in.
   return (
     <div className="space-y-3">
       <h1 className="text-xl font-semibold tracking-tight">Account deletion</h1>
       <p className="text-sm text-muted-foreground">
-        If you asked to delete your Sendlo account, you can&apos;t sign in while the request is open. Check where it is,
-        or cancel it within the cancellation period, on the status page — you&apos;ll confirm it&apos;s you with a code.
+        You can ask for your Sendlo account to be deleted without signing in. You&apos;ll confirm it&apos;s you with a
+        code sent to your email address or mobile number.
       </p>
-      {statusLink}
+      <p className="text-sm text-muted-foreground">
+        If you already asked, you can&apos;t sign in while the request is open. Check where it is, or cancel it within the
+        cancellation period, on the same page.
+      </p>
+      <a href={deletionStatusPageUrl()} className="text-sm font-medium underline">
+        Request deletion, or check or cancel a request
+      </a>
       <div>
         <Link href="/login" className="text-sm underline">
           Back to sign in

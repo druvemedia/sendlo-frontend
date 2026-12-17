@@ -12,11 +12,11 @@ import { useMe } from "@/hooks/auth/useMe";
 import { useCreateDeletionRequest, useDeletionInfo, useRequestDeletionOtp } from "@/hooks/auth/useAccountDeletion";
 import {
   DELETION_OUTCOME_LABELS,
+  DELETION_REASON_MAX,
+  deletionReasonLength,
   deletionRequestError,
   saveDeletionReceipt,
 } from "@/lib/accountDeletion";
-
-const REASON_MAX = 2000;
 
 type Method = "password" | "code";
 
@@ -50,7 +50,11 @@ export function SettingsDeleteAccountPanel() {
   if (!info.data) return null; // 404 = switched off (the tab is hidden too); any other failure is shown by the page
 
   const credential = method === "password" ? password.length > 0 : code.trim().length >= 4;
-  const canSubmit = understood && credential && reason.length <= REASON_MAX && !create.isPending;
+  // The backend checks the reason only after it has used up the code, so a too-long reason blocks both sending and
+  // spending a code here.
+  const reasonLength = deletionReasonLength(reason);
+  const reasonTooLong = reasonLength > DELETION_REASON_MAX;
+  const canSubmit = understood && credential && !reasonTooLong && !create.isPending;
 
   const submit = () => {
     const trimmedReason = reason.trim();
@@ -112,6 +116,28 @@ export function SettingsDeleteAccountPanel() {
         <h3 id={`${ids}-confirm`} className="text-[15px] font-semibold tracking-tight">
           Confirm it&apos;s you
         </h3>
+        <div className="space-y-1">
+          <label htmlFor={`${ids}-reason`} className="block text-xs font-medium">
+            Why are you leaving? (optional)
+          </label>
+          <Textarea
+            id={`${ids}-reason`}
+            rows={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            aria-invalid={reasonTooLong || undefined}
+            aria-describedby={`${ids}-reason-count`}
+          />
+          <p
+            id={`${ids}-reason-count`}
+            className={reasonTooLong ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+          >
+            {reasonTooLong
+              ? `Keep it to ${DELETION_REASON_MAX} characters or fewer (now ${reasonLength}). Shorten it before you send or enter a code.`
+              : `${reasonLength} / ${DELETION_REASON_MAX} characters`}
+          </p>
+        </div>
+
         <fieldset className="space-y-2">
           <legend className="text-xs font-medium">Verify with</legend>
           <label className="flex items-center gap-2 text-sm">
@@ -138,7 +164,12 @@ export function SettingsDeleteAccountPanel() {
           </div>
         ) : (
           <div className="space-y-2">
-            <Button variant="outline" size="sm" disabled={otp.isPending} onClick={() => otp.mutate()}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={otp.isPending || reasonTooLong}
+              onClick={() => otp.mutate()}
+            >
               {otp.isPending && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
               {otp.isSuccess ? "Send a new code" : "Email me a code"}
             </Button>
@@ -162,16 +193,6 @@ export function SettingsDeleteAccountPanel() {
             />
           </div>
         )}
-
-        <div className="space-y-1">
-          <label htmlFor={`${ids}-reason`} className="block text-xs font-medium">
-            Why are you leaving? (optional)
-          </label>
-          <Textarea id={`${ids}-reason`} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
-          {reason.length > REASON_MAX && (
-            <p className="text-xs text-destructive">Keep it to {REASON_MAX} characters or fewer.</p>
-          )}
-        </div>
 
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />

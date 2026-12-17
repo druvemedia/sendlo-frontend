@@ -15,7 +15,7 @@ import {
 import { gmb } from "@/api/gmb";
 import { ApiError } from "@/services/error";
 import { qk } from "@/lib/queryKeys";
-import { photoFileIssues, photoSelectionProblem, photoStatusLabel } from "@/lib/gmbPhotos";
+import { photoFailureGuidance, photoFileIssues, photoSelectionProblem, photoStatusLabel } from "@/lib/gmbPhotos";
 import type { GmbLocationPhoto, GmbPhotoBatch } from "@/types/gmb";
 
 /* GMB-PHOTOS-1: the Photos section. Real worker state only (no fake progress), confirmation before anything that
@@ -71,6 +71,9 @@ function serve(locations = [makeLocation({ enabled: true })]) {
       return HttpResponse.json({ ...envelope(items), metadata: { request_id: "r", page: 1, page_size: 20, total: items.length } });
     }),
     http.get(`${GMB_BASE}/gmb/locations/:loc/photo-batches/:id`, () => HttpResponse.json(envelope(batch()))),
+    // Previews aren't under test here (jsdom has no object URLs): a photo with a local copy shows "Preview unavailable".
+    http.get(`${GMB_BASE}/gmb/locations/:loc/photos/:id/image`, () =>
+      HttpResponse.json(errorEnvelope("Not found"), { status: 404 })),
   );
 }
 
@@ -124,6 +127,22 @@ describe("photo helpers", () => {
     expect(photoStatusLabel({ status: "UPLOADING", removal_source: null })).toBe("Sending to Google…");
     expect(photoStatusLabel({ status: "UNKNOWN", removal_source: null })).toBe("Google may have this photo");
     expect(photoStatusLabel({ status: "REMOVED", removal_source: "SYNC" })).toBe("No longer on Google");
+  });
+
+  it("tells a temporary storage failure apart from a photo that has to be uploaded again (P1)", () => {
+    const g = (over: Partial<GmbLocationPhoto>) => photoFailureGuidance(photo({ published_at: null, ...over }));
+    expect(g({ status: "FAILED", failure_reason: "STORAGE_UNAVAILABLE", can_retry: true }))
+      .toMatch(/temporary storage problem.*Retry in a few minutes/);
+    for (const reason of ["LOCAL_COPY_MISSING", "LOCAL_COPY_UNUSABLE", "OWNERSHIP_CHANGED"]) {
+      expect(g({ status: "FAILED", failure_reason: reason, can_retry: false })).toBe("This upload can't be retried. Upload the photo again to add it.");
+    }
+    // Retryable on paper but Sendlo's copy has expired: `can_retry` (the backend's answer) decides.
+    expect(g({ status: "FAILED", failure_reason: "STORAGE_UNAVAILABLE", can_retry: false })).toMatch(/Upload the photo again/);
+    expect(g({ status: "FAILED", failure_reason: "GOOGLE_UNAVAILABLE", can_retry: true })).toBeNull();
+    expect(g({ status: "FAILED", failure_reason: "GOOGLE_REJECTED", can_retry: false })).toBeNull();
+    expect(g({ status: "QUEUED", failure_reason: "STORAGE_UNAVAILABLE" })).toMatch(/try again automatically/);
+    expect(g({ status: "QUEUED", failure_reason: null })).toBeNull();
+    expect(g({ status: "UNKNOWN", failure_reason: "CREATE_OUTCOME_UNKNOWN", can_retry: true })).toBeNull();
   });
 
   it("keys are scoped by location, so one location's invalidation never touches another's", () => {
@@ -279,6 +298,71 @@ describe("Photos section (GMB-PHOTOS-1)", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ accept_duplicate_risk: false });
+  });
+
+  it("a temporary storage failure says so and offers Retry; a missing copy offers only a new upload (P1)", async () => {
+    const failed = { status: "FAILED" as const, published_at: null, can_delete_from_google: false, may_be_on_google: false };
+    photosByLocation["loc-1"] = [
+      photo({ ...failed, id: "ph-1", filename: "storage.jpg", failure_reason: "STORAGE_UNAVAILABLE",
+        failure_message: "The stored photo could not be read right now; retry later", failure_retryable: true,
+        can_retry: true, has_local_copy: true }),
+      photo({ ...failed, id: "ph-2", filename: "missing.jpg", failure_reason: "LOCAL_COPY_MISSING",
+        failure_message: "The stored photo is missing; upload it again", failure_retryable: false, can_retry: false }),
+      photo({ id: "ph-3", filename: "waiting.jpg", status: "QUEUED", published_at: null, failure_reason: "STORAGE_UNAVAILABLE",
+        failure_message: "The stored photo could not be read right now; retry later", failure_retryable: true,
+        can_retry: false, can_delete_from_google: false, may_be_on_google: false, has_local_copy: true }),
+    ];
+    serve();
+    renderWithClient(<GmbWorkspace />);
+    const [storage, missing, waiting] = await cards();
+    expect(storage).toHaveTextContent("The stored photo could not be read right now; retry later");
+    expect(storage).toHaveTextContent("This was a temporary storage problem, not a problem with your photo.");
+    expect(within(storage).getByRole("button", { name: "Retry" })).toBeEnabled();
+
+    expect(missing).toHaveTextContent("The stored photo is missing; upload it again");
+    expect(missing).toHaveTextContent("This upload can't be retried. Upload the photo again to add it.");
+    expect(within(missing).queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+
+    expect(waiting).toHaveTextContent("Saved in Sendlo — waiting to send to Google");
+    expect(waiting).toHaveTextContent("Sendlo will try again automatically.");
+    expect(waiting).not.toHaveTextContent("retry later");
+    expect(within(waiting).queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("uploads a photo again even when an earlier copy failed — the server, not the browser, decides duplicates", async () => {
+    photosByLocation["loc-1"] = [photo({ status: "FAILED", published_at: null, filename: "front.jpg",
+      failure_reason: "LOCAL_COPY_MISSING", failure_message: "The stored photo is missing; upload it again",
+      failure_retryable: false, can_retry: false, can_delete_from_google: false, may_be_on_google: false })];
+    serve();
+    const upload = vi.spyOn(gmb, "uploadPhotos").mockResolvedValue(batch({ file_count: 1, rejected: [],
+      progress: { queued: 1, uploading: 0, published: 0, failed: 0, unknown: 0, removed: 0, accepted: 1, rejected: 0, done: false } }));
+    renderWithClient(<GmbWorkspace />);
+    await cards();
+    chooseFiles([jpeg("front.jpg")]);
+    await userEvent.click(screen.getByRole("button", { name: "Upload photo" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(upload.mock.calls[0][1].map((f) => f.name)).toEqual(["front.jpg"]);
+  });
+
+  it("explains a refused retry (photo uploaded again since, or added by a previous owner) without retrying again", async () => {
+    photosByLocation["loc-1"] = [photo({ status: "FAILED", published_at: null, failure_reason: "STORAGE_UNAVAILABLE",
+      failure_message: "The stored photo could not be read right now; retry later", failure_retryable: true,
+      can_retry: true, can_delete_from_google: false, may_be_on_google: false, has_local_copy: true })];
+    serve();
+    let answer = { reason: "DUPLICATE", message: "This photo was already uploaded for this location" };
+    server.use(http.post(`${GMB_BASE}/gmb/locations/loc-1/photos/ph-1/retry`, record("POST", () =>
+      HttpResponse.json(errorEnvelope(answer.message, [{ code: "CONFLICT", message: answer.message, reason: answer.reason }]), { status: 409 }))));
+    renderWithClient(<GmbWorkspace />);
+    const [card] = await cards();
+    await userEvent.click(within(card).getByRole("button", { name: "Retry" }));
+    expect(await within(card).findByText(/has been uploaded again for this location since it failed/)).toBeInTheDocument();
+    expect(calls).toHaveLength(1);
+
+    answer = { reason: "OWNERSHIP_CHANGED", message: "This photo was added by a previous owner; upload it again" };
+    await userEvent.click(within(card).getByRole("button", { name: "Retry" }));
+    expect(await within(card).findByText(/added by a previous owner of this Google account.*Upload it again/)).toBeInTheDocument();
+    expect(calls).toHaveLength(2);
   });
 
   it("retries an UNKNOWN photo only after the owner accepts the duplicate risk", async () => {

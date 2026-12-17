@@ -103,6 +103,34 @@ export function isPhotoInFlight(status: string): boolean {
   return status === "QUEUED" || status === "UPLOADING";
 }
 
+/** Failure reasons that mean Sendlo's copy (or the right to use it) is gone for good: retrying can't help, a fresh
+ * upload can — the backend no longer counts a FAILED or REMOVED photo as a duplicate. */
+const REUPLOAD_REASONS = new Set(["LOCAL_COPY_MISSING", "LOCAL_COPY_UNUSABLE", "OWNERSHIP_CHANGED"]);
+
+/**
+ * What the owner can do about a photo's last failure, from the backend's own fields (`can_retry` decides; the
+ * reason only picks the wording). Shown next to the backend's `failure_message`. Null when there is nothing to add.
+ */
+export function photoFailureGuidance(
+  photo: Pick<GmbLocationPhoto, "status" | "failure_reason" | "can_retry">,
+): string | null {
+  if (photo.status === "QUEUED" && photo.failure_reason) {
+    // Requeued with a backoff after a temporary problem (e.g. storage or Google briefly unavailable).
+    return "The last attempt hit a temporary problem. Sendlo will try again automatically.";
+  }
+  if (photo.status !== "FAILED") return null;
+  if (photo.can_retry) {
+    return photo.failure_reason === "STORAGE_UNAVAILABLE"
+      ? "This was a temporary storage problem, not a problem with your photo. Retry in a few minutes."
+      : null;
+  }
+  if (photo.failure_reason && REUPLOAD_REASONS.has(photo.failure_reason)) {
+    return "This upload can't be retried. Upload the photo again to add it.";
+  }
+  if (photo.failure_reason === "GOOGLE_REJECTED") return null; // Google's refusal is final for this photo.
+  return "This upload can't be retried. Upload the photo again to try once more.";
+}
+
 /** The stable reason of a photo request error (`errors[].reason`, else the code). */
 export function photoErrorReason(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
@@ -118,6 +146,11 @@ const REASON_MESSAGES: Record<string, string> = {
   NOT_RETRYABLE: "This photo can't be retried. Upload it again instead.",
   DUPLICATE_RISK_NOT_ACCEPTED: "Google may already have this photo. Check your profile, then confirm to retry anyway.",
   LOCAL_COPY_MISSING: "Sendlo no longer has this photo. Upload it again.",
+  LOCAL_COPY_UNUSABLE: "Sendlo's copy of this photo can't be used. Upload it again.",
+  STORAGE_UNAVAILABLE: "Sendlo couldn't read its copy of this photo just now. Try again in a few minutes.",
+  OWNERSHIP_CHANGED: "This photo was added by a previous owner of this Google account, so it can't be retried. Upload it again.",
+  DUPLICATE:
+    "This photo has been uploaded again for this location since it failed, so this copy can't be retried. Check the newer copy in the list.",
   PHOTO_UPLOADING: "This photo is being sent to Google right now. Try again in a moment.",
   PHOTO_ON_GOOGLE: "This photo is (or may be) on Google. Remove it from Google first, or remove it from Sendlo only.",
   CONFIRMATION_REQUIRED: "Confirm that the photo should be removed from Google.",
