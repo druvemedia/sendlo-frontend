@@ -1,13 +1,15 @@
 export interface User {
   id: string; // UUID
   name: string;
-  email: string;
+  email: string | null; // null only until an account created from a mobile number adds one
   phone: string | null;
   avatar_url: string | null;
   is_active: boolean;
   email_verified: boolean;
   phone_verified: boolean;
   google_linked: boolean;
+  /** The account still needs a name and a verified email: /welcome. */
+  onboarding_required: boolean;
   created_at: string; // ISO 8601
 }
 
@@ -39,19 +41,9 @@ export interface TokenResponse {
   expires_in: number; // seconds
 }
 
-export interface RegistrationStep {
-  registration_id: string; // opaque — never parse
-  next_step: "verify_otp" | "add_missing_identifier" | "complete";
-}
-
 // --- Request input types ---
-export interface RegisterStartInput { name: string; phone: string }
-export interface RegisterResendOtpInput { registration_id: string; channel: "email" | "phone" }
-export interface RegisterVerifyOtpInput { registration_id: string; channel: "email" | "phone"; code: string }
-export interface RegisterAddIdentifierInput { registration_id: string; email: string }
-export interface RegisterCompleteInput { registration_id: string; device_id?: string; device_name?: string }
-export interface LoginCodeInput { phone: string }
-export interface LoginVerifyInput { phone: string; code: string; device_id?: string; device_name?: string }
+export interface PhoneStartInput { phone: string }
+export interface PhoneVerifyInput { phone: string; code: string; device_id?: string; device_name?: string }
 export interface GoogleCallbackInput { code: string; redirect_uri?: string; device_id?: string; device_name?: string }
 export interface RecoverySession { recovery_token: string; expires_in: number }
 export interface RecoveryPhoneInput { recovery_token: string; phone: string }

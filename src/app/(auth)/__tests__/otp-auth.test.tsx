@@ -5,10 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { server } from "../../../../test/msw/server";
 import { envelope, renderWithClient, setAuthenticated } from "@/test/gmb-test-utils";
 import { useAuthStore } from "@/store/authStore";
-import { useRegistrationStore } from "@/store/registrationStore";
 import { tokenStorage } from "@/lib/tokenStorage";
 
-/* Sign-in, sign-up, recovery and contact changes by verification code (auth-service). */
+/* Unified sign-in, finishing sign-up, recovery and contact changes by verification code (auth-service). */
 
 const push = vi.fn();
 const replace = vi.fn();
@@ -17,18 +16,23 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/login",
 }));
 vi.mock("@/components/auth/google-button", () => ({ GoogleButton: () => null }));
+const logout = vi.fn();
+vi.mock("@/providers/AuthProvider", () => ({ useAuth: () => ({ logout }) }));
+vi.mock("@/components/layout/sidebar", () => ({ Sidebar: () => null }));
+vi.mock("@/components/layout/topbar", () => ({ Topbar: () => null }));
+vi.mock("@/components/layout/mobile-nav-drawer", () => ({ MobileNavDrawer: () => null }));
 
 import LoginPage from "@/app/(auth)/login/page";
 import RecoverPage from "@/app/(auth)/recover/page";
-import RegisterStartPage from "@/app/(auth)/register/page";
-import RegisterVerifyPage from "@/app/(auth)/register/verify/page";
-import AddEmailPage from "@/app/(auth)/register/add-identifier/page";
-import RegisterCompletePage from "@/app/(auth)/register/complete/page";
+import WelcomePage from "@/app/(auth)/welcome/page";
+import ProtectedLayout from "@/app/(protected)/layout";
 import { ChangeIdentifierDialog } from "@/components/settings/change-identifier-dialog";
 import { SettingsSecurityPanel } from "@/components/settings/settings-security-panel";
 
 const AUTH = "http://localhost/api/v1/auth";
-const TOKENS = { access_token: "access", refresh_token: "refresh", token_type: "bearer", expires_in: 900 };
+/** Never expires, so nothing tries to refresh it. */
+const ACCESS = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjk5OTk5OTk5OTl9.sig";
+const TOKENS = { access_token: ACCESS, refresh_token: "refresh", token_type: "bearer", expires_in: 900 };
 
 const calls: Array<{ path: string; body: Record<string, unknown> | null }> = [];
 
@@ -37,6 +41,18 @@ function failure(status: number, code: string, message = "server wording") {
     { success: false, message, data: null, errors: [{ code, message }], metadata: null },
     { status }
   );
+}
+
+const ME = {
+  id: "u1", name: "Asha", email: "asha@example.com", phone: "+919876543210", avatar_url: null, is_active: true,
+  email_verified: true, phone_verified: true, google_linked: false, onboarding_required: false, created_at: "2026-12-21T00:00:00Z",
+};
+const NEW_ME = { ...ME, name: "Sendlo user", email: null, email_verified: false, onboarding_required: true };
+
+/** `GET /auth/me`: each answer in turn; the last one repeats. */
+function serveMe(...users: object[]) {
+  let n = 0;
+  server.use(http.get(`${AUTH}/me`, () => HttpResponse.json(envelope(users[Math.min(n++, users.length - 1)]))));
 }
 
 /** Each path answers with its list of responses in turn; the last one repeats. */
@@ -63,15 +79,17 @@ async function enterCode(code: string) {
 beforeEach(() => {
   calls.length = 0;
   push.mockClear();
-  useRegistrationStore.getState().reset();
+  replace.mockClear();
+  logout.mockClear();
+  serveMe(ME);
   useAuthStore.setState({ status: "unauthenticated" });
   tokenStorage.clear();
   server.use(http.get(`${AUTH}/public/deletion-request/info`, () => failure(404, "NOT_FOUND")));
 });
 
-describe("Log in", () => {
+describe("Sign in or sign up", () => {
   it("signs in with a mobile number and the code sent to it", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [ok(TOKENS)] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [ok(TOKENS)] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "98765 43210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -86,7 +104,7 @@ describe("Log in", () => {
   });
 
   it("resends to the number the code went to", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [() => failure(401, "OTP_EXPIRED")] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(401, "OTP_EXPIRED")] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "098765 43210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -94,7 +112,7 @@ describe("Log in", () => {
     await enterCode("123456");
     await userEvent.click(await screen.findByRole("button", { name: "Resend code" }));
     await waitFor(() => expect(calls).toHaveLength(3));
-    expect(calls[2]).toEqual({ path: "/login/otp/request", body: { phone: "+919876543210" } });
+    expect(calls[2]).toEqual({ path: "/phone/start", body: { phone: "+919876543210" } });
   });
 
   it("never asks for a password", () => {
@@ -103,17 +121,53 @@ describe("Log in", () => {
     expect(container).not.toHaveTextContent(/password/i);
   });
 
-  it("doesn't claim that the number has an account", async () => {
-    serve({ "/login/otp/request": [ok()] });
+  it("is one screen for everyone: nothing to choose, no other sign-up page", async () => {
+    serve({ "/phone/start": [ok()] });
     renderWithClient(<LoginPage />);
+    expect(screen.getByText(/sign in or create an account/)).toBeInTheDocument();
+    for (const link of screen.getAllByRole("link")) expect(link).toHaveAttribute("href", "/recover");
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
-    expect(await screen.findByText(/is your Sendlo number, we sent it/)).toBeInTheDocument();
+    expect(await screen.findByText(/We sent a 6-digit code to/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Use your email instead" })).toHaveAttribute("href", "/recover");
   });
 
+  it("a new number goes on to finish setting up", async () => {
+    serve({ "/phone/start": [ok()], "/phone/verify": [ok(TOKENS)] });
+    serveMe(NEW_ME);
+    renderWithClient(<LoginPage />);
+    await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
+    await userEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Enter the code" });
+    await enterCode("123456");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/welcome"));
+    expect(tokenStorage.read()).toBe("refresh");
+  });
+
+  it("is signed in even when the profile can't be read yet", async () => {
+    serve({ "/phone/start": [ok()], "/phone/verify": [ok(TOKENS)] });
+    server.use(http.get(`${AUTH}/me`, () => failure(500, "INTERNAL_ERROR")));
+    renderWithClient(<LoginPage />);
+    await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
+    await userEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Enter the code" });
+    await enterCode("123456");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"), { timeout: 10_000 });
+  }, 15_000);
+
+  it("a number the account never confirmed is sent to recovery", async () => {
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(409, "ACCOUNT_EXISTS")] });
+    renderWithClient(<LoginPage />);
+    await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
+    await userEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Enter the code" });
+    await enterCode("123456");
+    expect(await screen.findByRole("link", { name: "Sign in with your email first" })).toHaveAttribute("href", "/recover");
+    expect(tokenStorage.read()).toBeNull();
+  });
+
   it("clears a wrong code and allows another try, sent once each", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [() => failure(401, "OTP_INVALID"), ok(TOKENS)] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(401, "OTP_INVALID"), ok(TOKENS)] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -124,11 +178,11 @@ describe("Log in", () => {
 
     await enterCode("123456");
     await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
-    expect(paths()).toEqual(["/login/otp/request", "/login/otp/verify", "/login/otp/verify"]);
+    expect(paths()).toEqual(["/phone/start", "/phone/verify", "/phone/verify"]);
   });
 
   it("after too many attempts only a new code helps, and it can be requested at once", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [() => failure(429, "OTP_ATTEMPTS_EXCEEDED")] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(429, "OTP_ATTEMPTS_EXCEEDED")] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -138,12 +192,12 @@ describe("Log in", () => {
     for (const box of screen.getAllByRole("textbox")) expect(box).toBeDisabled();
 
     await userEvent.click(screen.getByRole("button", { name: "Resend code" }));
-    await waitFor(() => expect(paths().filter((p) => p === "/login/otp/request")).toHaveLength(2));
+    await waitFor(() => expect(paths().filter((p) => p === "/phone/start")).toHaveLength(2));
     await waitFor(() => expect(screen.getAllByRole("textbox")[0]).toBeEnabled());
   });
 
   it("an expired code locks the field; a new code is the only way on, sent at once", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [() => failure(401, "OTP_EXPIRED"), ok(TOKENS)] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(401, "OTP_EXPIRED"), ok(TOKENS)] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -151,7 +205,7 @@ describe("Log in", () => {
     await enterCode("123456");
     expect(await screen.findByText("That code has expired. Request a new one.")).toBeInTheDocument();
     for (const box of screen.getAllByRole("textbox")) expect(box).toBeDisabled();
-    expect(paths()).toEqual(["/login/otp/request", "/login/otp/verify"]); // never re-sent by itself
+    expect(paths()).toEqual(["/phone/start", "/phone/verify"]); // never re-sent by itself
 
     await userEvent.click(screen.getByRole("button", { name: "Resend code" }));
     await waitFor(() => expect(screen.getAllByRole("textbox")[0]).toBeEnabled());
@@ -160,7 +214,7 @@ describe("Log in", () => {
   });
 
   it("explains the code-request limits and stays where the user is", async () => {
-    serve({ "/login/otp/request": [() => failure(429, "OTP_DAILY_LIMIT")] });
+    serve({ "/phone/start": [() => failure(429, "OTP_DAILY_LIMIT")] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -170,7 +224,7 @@ describe("Log in", () => {
   });
 
   it("a resend inside the server's cooldown says to wait", async () => {
-    serve({ "/login/otp/request": [ok(), () => failure(429, "OTP_COOLDOWN")], "/login/otp/verify": [() => failure(401, "OTP_EXPIRED")] });
+    serve({ "/phone/start": [ok(), () => failure(429, "OTP_COOLDOWN")], "/phone/verify": [() => failure(401, "OTP_EXPIRED")] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -181,7 +235,7 @@ describe("Log in", () => {
   });
 
   it("a right code for an account that can't sign in isn't called a wrong code", async () => {
-    serve({ "/login/otp/request": [ok()], "/login/otp/verify": [() => failure(401, "UNAUTHORIZED", "Invalid credentials")] });
+    serve({ "/phone/start": [ok()], "/phone/verify": [() => failure(401, "UNAUTHORIZED", "Invalid credentials")] });
     renderWithClient(<LoginPage />);
     await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -196,8 +250,7 @@ describe("Log in", () => {
 
 describe("Indian (+91) numbers only", () => {
   const FORMS = [
-    { name: "log in", label: "Mobile number", button: "Send code", open: () => <LoginPage /> },
-    { name: "sign up", label: "Mobile number", button: "Continue", open: () => <RegisterStartPage /> },
+    { name: "sign in", label: "Mobile number", button: "Send code", open: () => <LoginPage /> },
     {
       name: "change number",
       label: "Phone number",
@@ -234,103 +287,117 @@ describe("Indian (+91) numbers only", () => {
   });
 });
 
-describe("Sign up", () => {
-  it("starts with a name and a mobile number", async () => {
-    serve({ "/register/start": [ok({ registration_id: "r1", next_step: "verify_otp" })] });
-    renderWithClient(<RegisterStartPage />);
-    await userEvent.type(screen.getByLabelText("Name"), "Asha");
-    await userEvent.type(screen.getByLabelText("Mobile number"), "asha@example.com");
+describe("Finish setting up", () => {
+  const fill = async (name: string | null, email: string) => {
+    const nameField = await screen.findByLabelText("Name");
+    if (name !== null) await userEvent.type(nameField, name);
+    await userEvent.type(screen.getByLabelText("Email address"), email);
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Enter a valid 10-digit Indian mobile number")).toBeInTheDocument();
-    expect(calls).toHaveLength(0);
+  };
+  const servePatch = () =>
+    server.use(
+      http.patch(`${AUTH}/me`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ path: "PATCH /me", body });
+        return HttpResponse.json(envelope({ ...NEW_ME, ...body }));
+      })
+    );
 
-    await userEvent.clear(screen.getByLabelText("Mobile number"));
-    await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/register/verify"));
-    expect(calls[0].body).toEqual({ name: "Asha", phone: "+919876543210" });
-    expect(useRegistrationStore.getState()).toMatchObject({ step: "verify_otp", pendingChannel: "phone" });
+  beforeEach(() => {
+    setAuthenticated();
+    servePatch();
   });
 
-  it("goes phone → email → done, and creates the account without a password", async () => {
-    serve({
-      "/register/verify-otp": [
-        ok({ registration_id: "r1", next_step: "add_missing_identifier" }),
-        ok({ registration_id: "r1", next_step: "complete" }),
-      ],
-      "/register/add-identifier": [ok()],
-      "/register/complete": [ok(TOKENS)],
-    });
-    useRegistrationStore.getState().start({ registrationId: "r1", channel: "phone", value: "+919876543210" });
-
-    const first = renderWithClient(<RegisterVerifyPage />);
-    expect(screen.getByText("+91 98765 43210")).toBeInTheDocument();
-    await enterCode("111111");
-    await waitFor(() => expect(useRegistrationStore.getState().step).toBe("add_missing_identifier"));
-    first.unmount();
-
-    const second = renderWithClient(<AddEmailPage />);
-    await userEvent.type(screen.getByLabelText("Email address"), "asha@example.com");
-    await userEvent.click(screen.getByRole("button", { name: "Send code" }));
-    await waitFor(() => expect(useRegistrationStore.getState().pendingChannel).toBe("email"));
-    second.unmount();
-
-    const third = renderWithClient(<RegisterVerifyPage />);
+  it("asks for a name and an email, verifies the email, then opens the dashboard", async () => {
+    serveMe(NEW_ME, ME);
+    serve({ "/email/change/start": [ok()], "/email/change/verify": [ok()] });
+    renderWithClient(<WelcomePage />);
+    expect(await screen.findByLabelText("Name")).toHaveValue(""); // never "Sendlo user"
+    await fill("Asha", "asha@example.com");
+    await screen.findByText("We sent a 6-digit code to asha@example.com.");
     await enterCode("222222");
-    await waitFor(() => expect(useRegistrationStore.getState().step).toBe("complete"));
-    third.unmount();
-
-    const fourth = renderWithClient(<RegisterCompletePage />);
     expect(await screen.findByText("Workspace created")).toBeInTheDocument();
-    const complete = calls.filter((c) => c.path === "/register/complete");
-    expect(complete).toHaveLength(1);
-    expect(complete[0].body).toEqual({ registration_id: "r1", device_id: expect.any(String) });
-    expect(tokenStorage.read()).toBe("refresh");
-
-    // On to the dashboard. The registration is cleared only after leaving: clearing it first sent the step back to
-    // "start", and RegisterLayout then replaced the URL with /register instead.
     await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"), { timeout: 5000 });
-    expect(useRegistrationStore.getState().step).toBe("done");
-    fourth.unmount();
-    expect(useRegistrationStore.getState()).toMatchObject({ step: "start", registrationId: null });
+    expect(calls).toEqual([
+      { path: "PATCH /me", body: { name: "Asha" } },
+      { path: "/email/change/start", body: { new_email: "asha@example.com" } },
+      { path: "/email/change/verify", body: { code: "222222" } },
+    ]);
   });
 
-  it("sends someone who already has an account to log in", async () => {
-    serve({ "/register/verify-otp": [() => failure(409, "ACCOUNT_EXISTS")] });
-    useRegistrationStore.getState().start({ registrationId: "r1", channel: "phone", value: "+919876543210" });
-    renderWithClient(<RegisterVerifyPage />);
+  it("sends nothing until both are filled in", async () => {
+    serveMe(NEW_ME);
+    renderWithClient(<WelcomePage />);
+    await fill(null, "not-an-email");
+    expect(await screen.findByText("Enter your name")).toBeInTheDocument();
+    expect(screen.getByText("Enter a valid email address")).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("resumed later: keeps the name, and confirms the number first", async () => {
+    serveMe({ ...NEW_ME, name: "Asha" });
+    serve({
+      "/email/change/start": [() => failure(403, "REAUTHENTICATION_REQUIRED"), ok()],
+      "/step-up/request": [ok({ channel: "phone", destination: "+91********10" })],
+    });
+    renderWithClient(<WelcomePage />);
+    expect(await screen.findByLabelText("Name")).toHaveValue("Asha");
+    await fill(null, "asha@example.com");
+    await screen.findByText("First, enter the code we sent to +91********10.");
     await enterCode("111111");
-    expect(await screen.findByRole("link", { name: "Log in instead" })).toHaveAttribute("href", "/login");
+    await screen.findByText("We sent a 6-digit code to asha@example.com.");
+    expect(calls.at(-1)).toEqual({
+      path: "/email/change/start",
+      body: { new_email: "asha@example.com", otp_code: "111111" },
+    });
+    expect(paths()).not.toContain("PATCH /me");
   });
 
-  it("an email that already has an account offers recovery or a different email", async () => {
-    serve({ "/register/verify-otp": [() => failure(409, "ACCOUNT_EXISTS")] });
-    useRegistrationStore.getState().start({ registrationId: "r1", channel: "phone", value: "+919876543210" });
-    useRegistrationStore.getState().setPending({ channel: "email", value: "asha@example.com" });
-    renderWithClient(<RegisterVerifyPage />);
+  it("an email that already has an account leads to that account, or a different email", async () => {
+    serveMe(NEW_ME);
+    serve({ "/email/change/start": [ok()], "/email/change/verify": [() => failure(409, "IDENTIFIER_IN_USE")] });
+    renderWithClient(<WelcomePage />);
+    await fill("Asha", "asha@example.com");
+    await screen.findByText("We sent a 6-digit code to asha@example.com.");
     await enterCode("222222");
-    expect(await screen.findByRole("link", { name: "Recover it instead" })).toHaveAttribute("href", "/recover");
+    expect(await screen.findByRole("link", { name: "Use that account with your number" })).toHaveAttribute("href", "/recover");
     await userEvent.click(screen.getByRole("button", { name: "Use a different email" }));
-    expect(useRegistrationStore.getState().step).toBe("add_missing_identifier");
-    expect(paths()).toEqual(["/register/verify-otp"]);
-  });
-
-  it("explains a limit on sign-up codes without leaving the form", async () => {
-    serve({ "/register/start": [() => failure(429, "OTP_COOLDOWN")] });
-    renderWithClient(<RegisterStartPage />);
-    await userEvent.type(screen.getByLabelText("Name"), "Asha");
-    await userEvent.type(screen.getByLabelText("Mobile number"), "9876543210");
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Please wait a minute before requesting another code.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Email address")).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("offers a retry when creating the account fails for a passing reason", async () => {
-    serve({ "/register/complete": [() => failure(500, "INTERNAL_ERROR"), ok(TOKENS)] });
-    useRegistrationStore.getState().start({ registrationId: "r1", channel: "email", value: "a@b.co" });
-    renderWithClient(<RegisterCompletePage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Workspace created")).toBeInTheDocument();
+  it("offers a way out for a wrong number", async () => {
+    serveMe(NEW_ME);
+    renderWithClient(<WelcomePage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(logout).toHaveBeenCalledOnce();
+  });
+
+  it("isn't shown to a finished account or without a session", async () => {
+    serveMe(ME);
+    const finished = renderWithClient(<WelcomePage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    finished.unmount();
+
+    useAuthStore.setState({ status: "unauthenticated" });
+    renderWithClient(<WelcomePage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+  });
+
+  it("every signed-in page sends an unfinished account here, and leaves others alone", async () => {
+    serveMe(NEW_ME);
+    const unfinished = renderWithClient(<ProtectedLayout>content</ProtectedLayout>);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/welcome"));
+    expect(screen.queryByText("content")).not.toBeInTheDocument();
+    unfinished.unmount();
+    replace.mockClear();
+
+    // Also a backend from before this change, which doesn't send the field.
+    serveMe({ ...ME, onboarding_required: undefined });
+    renderWithClient(<ProtectedLayout>content</ProtectedLayout>);
+    expect(await screen.findByText("content")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 });
 

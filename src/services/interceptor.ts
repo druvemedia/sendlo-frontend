@@ -6,7 +6,7 @@ interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** A FormData body (e.g. a file upload) is sent as-is, multipart — everything else is JSON. */
   body?: unknown | FormData;
-  /** Defaults to true — pass false for public endpoints (login, register, refresh itself). */
+  /** Defaults to true — pass false for public endpoints (sign-in, recovery, refresh itself). */
   auth?: boolean;
   headers?: Record<string, string>;
   /**

@@ -1,4 +1,4 @@
-/** Purely emotional — deliberately not wired to registrationStore's real step (per spec). */
+/** Purely emotional — deliberately not wired to any real progress (per spec). */
 export function RegisterProgress() {
   return (
     <div className="space-y-2">

@@ -8,14 +8,12 @@ import { BuiltInIndia } from "@/components/auth/built-in-india";
 import { RegisterProgress } from "@/components/auth/register-progress";
 
 /**
- * The brand panel isn't static — it reads the route to tell the login-vs-register story
- * differently. /register and its sub-steps (verify, add-identifier, complete) get the
- * "journey" framing; everything else (login, recover) gets the "welcome back"
- * framing, since those all feel like returning to an existing workspace.
+ * The brand panel isn't static — it reads the route. /welcome (a new account finishing its setup) gets the "journey"
+ * framing; everything else (login, recover) gets the general one.
  */
 export function BrandPanelContent() {
   const pathname = usePathname();
-  const isRegisterFlow = pathname?.startsWith("/register") ?? false;
+  const isRegisterFlow = pathname === "/welcome";
   const key = isRegisterFlow ? "register" : "login";
 
   return (

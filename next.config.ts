@@ -32,8 +32,9 @@ const nextConfig: NextConfig = {
         destination: "/recover",
         permanent: false,
       })),
-      // The old "set a password" sign-up step: a stale tab or bookmark starts sign-up again.
-      { source: "/register/set-password", destination: "/register", permanent: false },
+      // Signing in and signing up are one screen. Links to the old sign-up pages are on the landing site, in emails and
+      // in open tabs.
+      { source: "/register/:step*", destination: "/login", permanent: false },
     ];
   },
   async headers() {

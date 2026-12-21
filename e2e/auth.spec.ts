@@ -1,7 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 /**
- * Sign-in by code (auth-service on backend `main`): sign-in, sign-up, recovery, the retired password routes and the
+ * Sign-in by code (auth-service on backend `main`): unified sign-in and sign-up, recovery, the retired password and sign-up routes and the
  * public deletion page, in a real browser on both projects (Desktop Chrome and Pixel 7).
  *
  * TEST INFRASTRUCTURE: every `/api/v1/**` request is answered by the mock below, which follows the backend contract
@@ -15,7 +15,9 @@ const TOKENS = { access_token: FAR_FUTURE_JWT, refresh_token: "e2e-refresh", tok
 const USER = {
   id: "u-1", name: "Asha", email: "asha@example.com", phone: "+919876543210", avatar_url: null, is_active: true,
   email_verified: true, phone_verified: true, google_linked: false, apple_linked: false,
+  onboarding_required: false,
 };
+const NEW_USER = { ...USER, name: "Sendlo user", email: null, email_verified: false, onboarding_required: true };
 
 type Reply = { status: number; body: unknown };
 const ok = (data: unknown = null): Reply => ({ status: 200, body: { success: true, message: "ok", data, errors: [], metadata: null } });
@@ -29,6 +31,8 @@ class AuthMock {
   calls: Array<{ path: string; body: unknown }> = [];
   /** Requests nothing in the test expected. */
   unexpected: string[] = [];
+  /** What `GET /auth/me` answers. */
+  user: typeof USER | typeof NEW_USER = USER;
   private queues = new Map<string, Reply[]>();
 
   constructor(private deletionInfo: "on" | "off" = "off") {}
@@ -53,6 +57,7 @@ class AuthMock {
       const queue = this.queues.get(short);
       if (queue) {
         this.calls.push({ path: short, body: req.postDataJSON() });
+        if (short === "/email/change/verify" && queue[0].status === 200) this.user = USER;
         return reply(queue.length > 1 ? queue.shift()! : queue[0]);
       }
     }
@@ -63,7 +68,12 @@ class AuthMock {
           : fail(404, "NOT_FOUND"),
       );
     }
-    if (path === "/auth/me" && req.method() === "GET") return reply(ok(USER));
+    if (path === "/auth/me" && req.method() === "GET") return reply(ok(this.user));
+    if (path === "/auth/me" && req.method() === "PATCH") {
+      this.calls.push({ path: "PATCH /me", body: req.postDataJSON() });
+      this.user = { ...this.user, ...req.postDataJSON() };
+      return reply(ok(this.user));
+    }
     if (path === "/auth/refresh" && req.method() === "POST") return reply(ok(TOKENS));
     this.unexpected.push(`${req.method()} ${path}`);
     return reply(fail(404, "NOT_FOUND"));
@@ -86,7 +96,7 @@ async function noPasswordAnywhere(page: Page) {
 
 test.describe("sign-in by code", () => {
   test("mobile number → code → signed in, with no password anywhere", async ({ page }) => {
-    const mock = new AuthMock().on("/login/otp/request", ok()).on("/login/otp/verify", ok(TOKENS));
+    const mock = new AuthMock().on("/phone/start", ok()).on("/phone/verify", ok(TOKENS));
     await mock.install(page);
     await page.goto("/login");
     await noPasswordAnywhere(page);
@@ -100,16 +110,16 @@ test.describe("sign-in by code", () => {
     await enterCode(page, "123456");
 
     await expect(page).toHaveURL(/\/dashboard/);
-    expect(mock.calls[0]).toEqual({ path: "/login/otp/request", body: { phone: "+919876543210" } });
+    expect(mock.calls[0]).toEqual({ path: "/phone/start", body: { phone: "+919876543210" } });
     expect(mock.calls[1].body).toMatchObject({ phone: "+919876543210", code: "123456" });
-    expect(mock.paths()).toEqual(["/login/otp/request", "/login/otp/verify"]);
+    expect(mock.paths()).toEqual(["/phone/start", "/phone/verify"]);
     expect(await page.evaluate(() => localStorage.getItem("sendlo_refresh_token"))).toBe("e2e-refresh");
   });
 
   test("an expired code locks the boxes until a new code is sent; the wrong-code answer is never retried", async ({ page }) => {
     const mock = new AuthMock()
-      .on("/login/otp/request", ok())
-      .on("/login/otp/verify", fail(401, "OTP_EXPIRED"), ok(TOKENS));
+      .on("/phone/start", ok())
+      .on("/phone/verify", fail(401, "OTP_EXPIRED"), ok(TOKENS));
     await mock.install(page);
     await page.goto("/login");
     await page.getByLabel("Mobile number").fill("9876543210");
@@ -122,11 +132,11 @@ test.describe("sign-in by code", () => {
     await expect(page.getByRole("group", { name: "Verification code" }).locator("input").first()).toBeEnabled();
     await enterCode(page, "222222");
     await expect(page).toHaveURL(/\/dashboard/);
-    expect(mock.paths()).toEqual(["/login/otp/request", "/login/otp/verify", "/login/otp/request", "/login/otp/verify"]);
+    expect(mock.paths()).toEqual(["/phone/start", "/phone/verify", "/phone/start", "/phone/verify"]);
   });
 
   test("a daily code limit is explained and the number stays editable", async ({ page }) => {
-    const mock = new AuthMock().on("/login/otp/request", fail(429, "OTP_DAILY_LIMIT"));
+    const mock = new AuthMock().on("/phone/start", fail(429, "OTP_DAILY_LIMIT"));
     await mock.install(page);
     await page.goto("/login");
     await page.getByLabel("Mobile number").fill("9876543210");
@@ -147,7 +157,7 @@ test.describe("sign-in by code", () => {
   });
 
   test("an account with an open deletion request: the right code says it can't sign in, and links to the request", async ({ page }) => {
-    const mock = new AuthMock("on").on("/login/otp/request", ok()).on("/login/otp/verify", fail(401, "UNAUTHORIZED"));
+    const mock = new AuthMock("on").on("/phone/start", ok()).on("/phone/verify", fail(401, "UNAUTHORIZED"));
     await mock.install(page);
     await page.goto("/login");
     await page.getByLabel("Mobile number").fill("9876543210");
@@ -159,55 +169,51 @@ test.describe("sign-in by code", () => {
   });
 });
 
-test.describe("sign-up by code", () => {
-  test("name + mobile → SMS code → email → email code → account created, never a password", async ({ page }) => {
+test.describe("a new number", () => {
+  test("mobile → SMS code → name and email → email code → dashboard, on the same screen as signing in", async ({ page }) => {
     const mock = new AuthMock()
-      .on("/register/start", ok({ registration_id: "r1", next_step: "verify_otp" }))
-      .on(
-        "/register/verify-otp",
-        ok({ registration_id: "r1", next_step: "add_missing_identifier" }),
-        ok({ registration_id: "r1", next_step: "complete" }),
-      )
-      .on("/register/add-identifier", ok())
-      .on("/register/complete", ok(TOKENS));
+      .on("/phone/start", ok())
+      .on("/phone/verify", ok(TOKENS))
+      .on("/email/change/start", ok())
+      .on("/email/change/verify", ok());
+    mock.user = NEW_USER;
     await mock.install(page);
-    await page.goto("/register");
-    await noPasswordAnywhere(page);
-
-    await page.getByLabel("Name").fill("Asha");
+    await page.goto("/login");
     await page.getByLabel("Mobile number").fill("9876543210");
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page).toHaveURL(/\/register\/verify/);
+    await page.getByRole("button", { name: "Send code" }).click();
     await enterCode(page, "111111");
 
-    await expect(page).toHaveURL(/\/register\/add-identifier/);
+    await expect(page).toHaveURL(/\/welcome$/);
+    await expect(page.getByLabel("Name")).toHaveValue("");
+    await noPasswordAnywhere(page);
+    await page.getByLabel("Name").fill("Asha");
     await page.getByLabel("Email address").fill("asha@example.com");
-    await page.getByRole("button", { name: "Send code" }).click();
-    await expect(page).toHaveURL(/\/register\/verify/);
+    await page.getByRole("button", { name: "Continue" }).click();
     await enterCode(page, "222222");
 
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 });
     expect(mock.calls.map((c) => [c.path, c.body])).toEqual([
-      ["/register/start", { name: "Asha", phone: "+919876543210" }],
-      ["/register/verify-otp", { registration_id: "r1", channel: "phone", code: "111111" }],
-      ["/register/add-identifier", { registration_id: "r1", email: "asha@example.com" }],
-      ["/register/verify-otp", { registration_id: "r1", channel: "email", code: "222222" }],
-      ["/register/complete", { registration_id: "r1", device_id: expect.any(String) }],
+      ["/phone/start", { phone: "+919876543210" }],
+      ["/phone/verify", { phone: "+919876543210", code: "111111", device_id: expect.any(String) }],
+      ["PATCH /me", { name: "Asha" }],
+      ["/email/change/start", { new_email: "asha@example.com" }],
+      ["/email/change/verify", { code: "222222" }],
     ]);
   });
 
-  test("a number that already has an account is sent to sign in", async ({ page }) => {
-    const mock = new AuthMock()
-      .on("/register/start", ok({ registration_id: "r1", next_step: "verify_otp" }))
-      .on("/register/verify-otp", fail(409, "ACCOUNT_EXISTS"));
+  test("leaving in the middle: opening the app again returns to the unfinished setup", async ({ page }) => {
+    const mock = new AuthMock().on("/phone/start", ok()).on("/phone/verify", ok(TOKENS));
+    mock.user = NEW_USER;
     await mock.install(page);
-    await page.goto("/register");
-    await page.getByLabel("Name").fill("Asha");
+    await page.goto("/login");
     await page.getByLabel("Mobile number").fill("9876543210");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send code" }).click();
     await enterCode(page, "111111");
-    await expect(page.getByRole("link", { name: "Log in instead" })).toHaveAttribute("href", "/login");
-    expect(mock.paths()).toEqual(["/register/start", "/register/verify-otp"]);
+    await expect(page).toHaveURL(/\/welcome$/);
+
+    await page.goto("/dashboard");
+    await expect(page).toHaveURL(/\/welcome$/);
+    await expect(page.getByLabel("Email address")).toBeVisible();
   });
 });
 
@@ -239,13 +245,15 @@ test.describe("account recovery by code", () => {
   });
 });
 
-test.describe("retired password routes and public pages", () => {
+test.describe("retired routes and public pages", () => {
   for (const [from, to] of [
     ["/forgot-password", /\/recover$/],
     ["/reset-password", /\/recover$/],
-    ["/register/set-password", /\/register$/],
+    ["/register", /\/login$/],
+    ["/register/verify", /\/login$/],
+    ["/register/set-password", /\/login$/],
   ] as const) {
-    test(`${from} lands on the code-based replacement`, async ({ page }) => {
+    test(`${from} lands on its replacement`, async ({ page }) => {
       await new AuthMock().install(page);
       await page.goto(from);
       await expect(page).toHaveURL(to);
@@ -266,9 +274,9 @@ test.describe("retired password routes and public pages", () => {
     expect(mock.unexpected).toEqual([]);
   });
 
-  test("sign-in, sign-up and recovery never scroll sideways", async ({ page }) => {
+  test("sign-in and recovery never scroll sideways", async ({ page }) => {
     await new AuthMock().install(page);
-    for (const url of ["/login", "/register", "/recover", "/account-deletion"]) {
+    for (const url of ["/login", "/recover", "/account-deletion"]) {
       await page.goto(url);
       await page.waitForLoadState("networkidle");
       const { scrollWidth, clientWidth } = await page.evaluate(() => ({
