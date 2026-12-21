@@ -21,7 +21,7 @@ test.describe("reviews routes — protected (no regression)", () => {
     const errs: string[] = [];
     page.on("pageerror", (e) => errs.push(String(e)));
     await page.goto("/login");
-    await expect(page.getByRole("heading", { name: /welcome back/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /welcome to sendlo/i })).toBeVisible();
     expect(errs).toEqual([]);
   });
 

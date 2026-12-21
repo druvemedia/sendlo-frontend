@@ -5,14 +5,8 @@ import {
   Session,
   LoginHistoryEntry,
   TokenResponse,
-  RegistrationStep,
-  RegisterStartInput,
-  RegisterResendOtpInput,
-  RegisterVerifyOtpInput,
-  RegisterAddIdentifierInput,
-  RegisterCompleteInput,
-  LoginCodeInput,
-  LoginVerifyInput,
+  PhoneStartInput,
+  PhoneVerifyInput,
   GoogleCallbackInput,
   RecoveryPhoneInput,
   RecoveryPhoneVerifyInput,
@@ -28,26 +22,13 @@ import type { DeletionInfo, DeletionRequestView, InAppDeletionInput } from "@/ty
 const BASE = env.authApiUrl;
 
 export const auth = {
-  registerStart: (input: RegisterStartInput) =>
-    apiRequest<RegistrationStep>(BASE, "/auth/register/start", { method: "POST", body: input, auth: false }),
+  /** One flow for new and existing numbers: the answer never says which it is. */
+  phoneStart: (input: PhoneStartInput) =>
+    apiRequest<null>(BASE, "/auth/phone/start", { method: "POST", body: input, auth: false }),
 
-  registerResendOtp: (input: RegisterResendOtpInput) =>
-    apiRequest<null>(BASE, "/auth/register/resend-otp", { method: "POST", body: input, auth: false }),
-
-  registerVerifyOtp: (input: RegisterVerifyOtpInput) =>
-    apiRequest<RegistrationStep>(BASE, "/auth/register/verify-otp", { method: "POST", body: input, auth: false }),
-
-  registerAddIdentifier: (input: RegisterAddIdentifierInput) =>
-    apiRequest<null>(BASE, "/auth/register/add-identifier", { method: "POST", body: input, auth: false }),
-
-  registerComplete: (input: RegisterCompleteInput) =>
-    apiRequest<TokenResponse>(BASE, "/auth/register/complete", { method: "POST", body: input, auth: false }),
-
-  loginRequestCode: (input: LoginCodeInput) =>
-    apiRequest<null>(BASE, "/auth/login/otp/request", { method: "POST", body: input, auth: false }),
-
-  loginVerifyCode: (input: LoginVerifyInput) =>
-    apiRequest<TokenResponse>(BASE, "/auth/login/otp/verify", { method: "POST", body: input, auth: false }),
+  /** Signs in, or creates the account when the number is new (then `/auth/me` has `onboarding_required`). */
+  phoneVerify: (input: PhoneVerifyInput) =>
+    apiRequest<TokenResponse>(BASE, "/auth/phone/verify", { method: "POST", body: input, auth: false }),
 
   googleCallback: (input: GoogleCallbackInput) =>
     apiRequest<TokenResponse>(BASE, "/auth/google/callback", { method: "POST", body: input, auth: false }),

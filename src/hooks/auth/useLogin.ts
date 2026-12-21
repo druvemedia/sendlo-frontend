@@ -1,21 +1,30 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { auth } from "@/api/auth";
 import { useStoreSession } from "@/hooks/auth/useStoreSession";
 import { getDeviceId } from "@/lib/deviceId";
+import { qk } from "@/lib/queryKeys";
 
-/** Always succeeds for a valid number, whether or not it has an account: never branch the UI on it. */
-export function useRequestLoginCode() {
-  return useMutation({ retry: false, mutationFn: (phone: string) => auth.loginRequestCode({ phone }) });
+/** Sends a code to any valid number, whether or not it has an account yet. */
+export function useRequestPhoneCode() {
+  return useMutation({ retry: false, mutationFn: (phone: string) => auth.phoneStart({ phone }) });
 }
 
-export function useVerifyLoginCode() {
+/** Signs in, or creates the account when the number is new. Resolves with where to go next. */
+export function useVerifyPhoneCode() {
   const storeSession = useStoreSession();
+  const queryClient = useQueryClient();
   return useMutation({
     retry: false,
-    mutationFn: ({ phone, code }: { phone: string; code: string; remember: boolean }) =>
-      auth.loginVerifyCode({ phone, code, device_id: getDeviceId() }),
-    onSuccess: (tokens, { remember }) => storeSession(tokens, remember),
+    mutationFn: async ({ phone, code, remember }: { phone: string; code: string; remember: boolean }) => {
+      storeSession(await auth.phoneVerify({ phone, code, device_id: getDeviceId() }), remember);
+      try {
+        const me = await queryClient.fetchQuery({ queryKey: qk.me, queryFn: auth.getMe });
+        return me.onboarding_required ? "/welcome" : "/dashboard";
+      } catch {
+        return "/dashboard"; // signed in all the same; ProtectedLayout checks again
+      }
+    },
   });
 }
