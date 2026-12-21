@@ -18,8 +18,9 @@ const TRENDS = [
 const SMALL = <Skeleton className="h-[116px] rounded-2xl" />;
 
 /** What an owner wants to know first: were we seen, did people act, and what is behind it. */
-export function OverviewSection({ range, location, hasGoogle, buildHref }: SectionProps) {
-  const google = useGooglePerformance(range, location, hasGoogle);
+export function OverviewSection({ range, location, hasGoogle, googleFiguresOn, buildHref }: SectionProps) {
+  const figures = hasGoogle && googleFiguresOn;
+  const google = useGooglePerformance(range, location, figures);
   const reviews = useReviewsSection(range, location, hasGoogle);
   const posts = usePostsSection(range, location, hasGoogle);
   const qr = useQrSummary(range, location);
@@ -28,7 +29,7 @@ export function OverviewSection({ range, location, hasGoogle, buildHref }: Secti
 
   return (
     <div className="space-y-5">
-      {hasGoogle && (
+      {figures && (
         <QuerySection
           query={google}
           label="Google figures"
@@ -101,6 +102,7 @@ export function OverviewSection({ range, location, hasGoogle, buildHref }: Secti
       {hasGoogle && (
         <>
           {insights.data && <InsightList insights={insights.data.insights} buildHref={buildHref} />}
+          {figures && (
           <QuerySection query={google} label="The daily trend" skeleton={<Skeleton className="h-[380px] rounded-2xl" />}>
             {({ metrics }) => (
               <TrendCard
@@ -127,6 +129,7 @@ export function OverviewSection({ range, location, hasGoogle, buildHref }: Secti
               />
             )}
           </QuerySection>
+          )}
         </>
       )}
     </div>

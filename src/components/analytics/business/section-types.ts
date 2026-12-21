@@ -8,5 +8,8 @@ export interface SectionProps {
   locations: AnalyticsLocation[];
   /** The owner has at least one enabled Google location. Without one only Sendlo's and Instagram's figures exist. */
   hasGoogle: boolean;
+  /** Google's own profile figures (impressions, customer actions, search terms) are switched on in Sendlo. While they
+   *  aren't, none are asked for or shown; Google reviews and posts are. */
+  googleFiguresOn: boolean;
   buildHref: (next: DashboardChange) => string;
 }

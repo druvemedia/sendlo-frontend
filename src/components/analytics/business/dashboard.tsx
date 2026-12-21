@@ -24,6 +24,8 @@ import { DASHBOARD_SECTIONS, useDashboardParams, type DashboardChange, type Dash
 const NEEDS_GOOGLE: ReadonlySet<DashboardSection> = new Set(["google", "reviews", "posts"]);
 /** Sections with figures from Google; the others are Sendlo's or Instagram's and complete without a Google connection. */
 const SHOWS_GOOGLE: ReadonlySet<DashboardSection> = new Set(["overview", "google", "reviews", "compare"]);
+/** Sections that show Google's own profile figures: impressions, customer actions and search terms. */
+const SHOWS_PROFILE_FIGURES: ReadonlySet<DashboardSection> = new Set(["overview", "google", "compare"]);
 
 /** How recent Google's figures are and, over several locations, how many of them they cover. */
 function Freshness({ chosen }: { chosen: AnalyticsLocation[] }) {
@@ -59,11 +61,23 @@ function ConnectionNotice({ data, chosen }: { data: AnalyticsLocations; chosen: 
   return null;
 }
 
+/** Sendlo doesn't fetch Google's profile figures yet. Said once, instead of an empty card for every figure. */
+function ProfileFiguresOff() {
+  return (
+    <Notice title="Google profile figures aren’t switched on yet">
+      Impressions, calls, directions, website clicks and search terms from Google will appear here once they are. Your reviews,
+      posts and QR campaigns are up to date.
+    </Notice>
+  );
+}
+
 function GoogleSetup({ data }: { data: AnalyticsLocations }) {
   if (data.accounts.total === 0)
     return (
       <EmptyState title="Connect your Google Business Profile" href="/gmb?section=connection" cta="Connect Google">
-        See how often customers find you on Search and Maps, call you, ask for directions and leave reviews.
+        {data.google_performance_enabled
+          ? "See how often customers find you on Search and Maps, call you, ask for directions and leave reviews."
+          : "See your Google reviews and posts next to the rest of your figures."}
       </EmptyState>
     );
   return (
@@ -133,6 +147,8 @@ export function BusinessDashboard() {
   const location = locations.some((l) => l.id === wanted) ? wanted : undefined;
   const chosen = location ? locations.filter((l) => l.id === location) : locations;
   const hasGoogle = locations.length > 0;
+  // Only an answer that says so switches them off; without an answer the sections report their own errors.
+  const googleFiguresOn = query.data?.google_performance_enabled !== false;
   const ready = !rangeProblem(range, format(new Date(), "yyyy-MM-dd"));
   const Section = SECTIONS[section];
 
@@ -168,14 +184,16 @@ export function BusinessDashboard() {
               </Notice>
             )}
             {query.data && SHOWS_GOOGLE.has(section) && <ConnectionNotice data={query.data} chosen={chosen} />}
+            {hasGoogle && !googleFiguresOn && SHOWS_PROFILE_FIGURES.has(section) && <ProfileFiguresOff />}
             {query.data && !hasGoogle && (section === "overview" || NEEDS_GOOGLE.has(section)) && <GoogleSetup data={query.data} />}
-            {ready && (hasGoogle || !NEEDS_GOOGLE.has(section)) && (
+            {ready && (hasGoogle || !NEEDS_GOOGLE.has(section)) && (section !== "google" || googleFiguresOn) && (
               <Section
                 key={section}
                 range={range}
                 location={location}
                 locations={locations}
                 hasGoogle={hasGoogle}
+                googleFiguresOn={googleFiguresOn}
                 buildHref={buildHref}
               />
             )}

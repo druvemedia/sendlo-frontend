@@ -183,6 +183,87 @@ describe("states", () => {
   });
 });
 
+/** What gmb-service answers while GMB_ANALYTICS_ENABLED is off: Google's profile figures aren't fetched. */
+function profileFiguresOff() {
+  const off = { state: "unavailable" as const, reason: "feature_disabled", data_through: null, synced_at: null, stale: false };
+  const profile = ["impressions", "customer_actions", "call_clicks", "direction_requests", "website_clicks"];
+  const unavailable = (m: AnalyticsMetric): AnalyticsMetric =>
+    ({ ...m, state: "unavailable", current: null, previous: null, difference: null, change_pct: null, change_state: "unavailable", trend: [], compared_trend: [] });
+  overrides["/gmb/analytics/locations"] = ok({
+    ...gmbSamples.locations,
+    google_performance_enabled: false,
+    locations: gmbSamples.locations.locations.map((l) => ({ ...l, performance: off })),
+  });
+  overrides["/gmb/analytics/insights"] = ok({ insights: gmbSamples.insights.insights.filter((i) => i.section !== "google") });
+  overrides["/gmb/analytics/compare-locations"] = ok({
+    ...gmbSamples.compareLocations,
+    data_through: null,
+    locations: gmbSamples.compareLocations.locations.map((row) => ({
+      ...row,
+      location: { ...row.location, performance: off },
+      metrics: Object.fromEntries(Object.entries(row.metrics).map(([k, m]) => [k, profile.includes(k) ? unavailable(m) : m])),
+    })),
+  });
+}
+
+const OFF_TITLE = "Google profile figures aren’t switched on yet";
+
+describe("Google profile figures switched off", () => {
+  beforeEach(profileFiguresOff);
+
+  it("says so once on the overview, asks Google for none of them and keeps the rest", async () => {
+    show();
+    expect(await screen.findByText(OFF_TITLE)).toBeInTheDocument();
+    expect(await card("Review page opens")).toHaveTextContent("34");
+    expect(await card("New reviews")).toHaveTextContent("28");
+    expect(screen.queryByRole("region", { name: "Profile impressions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Customer actions" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/There is no data for these dates/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Google data through/)).not.toBeInTheDocument();
+    expect(asked("/gmb/analytics/performance")).toHaveLength(0);
+  });
+
+  it("shows the notice instead of empty cards on the Google profile tab", async () => {
+    show("section=google");
+    expect(await screen.findByText(OFF_TITLE)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Search terms" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Not available")).not.toBeInTheDocument();
+    expect(screen.queryByText(/There is no data for these dates/)).not.toBeInTheDocument();
+    expect(asked("/gmb/analytics/performance")).toHaveLength(0);
+    expect(asked("/gmb/analytics/keywords")).toHaveLength(0);
+  });
+
+  it("compares reviews and posts only, and never shows the missing figures as 0", async () => {
+    show("section=compare");
+    expect(await screen.findByText(OFF_TITLE)).toBeInTheDocument();
+    const compare = await card("Location by location");
+    const options = within(compare).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["New reviews", "Reviews replied to", "Posts published"]);
+    expect(within(compare).queryByRole("columnheader", { name: "Profile impressions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Google figures" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Reviews" })).toBeInTheDocument();
+    expect(screen.queryByText(/There is no data for these dates|Not available/)).not.toBeInTheDocument();
+    expect(asked("/gmb/analytics/performance")).toHaveLength(0);
+  });
+
+  it("doesn't promise Google's figures when asking to connect", async () => {
+    overrides["/gmb/analytics/locations"] = ok({
+      ...gmbSamples.locations, google_performance_enabled: false, accounts: { total: 0, connected: 0 }, locations: [],
+    });
+    show();
+    expect(await screen.findByText("See your Google reviews and posts next to the rest of your figures.")).toBeInTheDocument();
+    expect(screen.queryByText(/how often customers find you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(OFF_TITLE)).not.toBeInTheDocument();
+  });
+
+  it("isn't shown while the figures are switched on", async () => {
+    overrides = {};
+    show();
+    expect(await card("Profile impressions")).toHaveTextContent("4,771");
+    expect(screen.queryByText(OFF_TITLE)).not.toBeInTheDocument();
+  });
+});
+
 describe("filters", () => {
   it("keeps dates, comparison and location in the address", async () => {
     show("section=reviews");

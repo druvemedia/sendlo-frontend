@@ -61,8 +61,14 @@ function GrowthGroup<T>({ query, label, children }: { query: UseQueryResult<T>; 
   );
 }
 
-function LocationCard({ data }: { data: LocationComparison }) {
-  const [metric, setMetric] = useState<LocationMetricKey>("impressions");
+/** Google's own profile figures; while they're switched off the comparison has reviews and posts only. */
+const PROFILE_FIGURES: ReadonlySet<LocationMetricKey> = new Set([
+  "impressions", "customer_actions", "call_clicks", "direction_requests", "website_clicks",
+]);
+
+function LocationCard({ data, googleFiguresOn }: { data: LocationComparison; googleFiguresOn: boolean }) {
+  const shown = googleFiguresOn ? LOCATION_METRICS : LOCATION_METRICS.filter((m) => !PROFILE_FIGURES.has(m.key));
+  const [metric, setMetric] = useState<LocationMetricKey>(shown[0].key);
   const rows = [...data.locations].sort((a, b) => (b.metrics[metric].current ?? -1) - (a.metrics[metric].current ?? -1));
   const first = rows[0]?.metrics[metric];
   return (
@@ -78,7 +84,7 @@ function LocationCard({ data }: { data: LocationComparison }) {
             onChange={(e) => setMetric(e.target.value as LocationMetricKey)}
             className="h-9 rounded-lg border border-input bg-card px-2 text-[12.5px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
           >
-            {LOCATION_METRICS.map((m) => (
+            {shown.map((m) => (
               <option key={m.key} value={m.key}>
                 {m.label}
               </option>
@@ -88,7 +94,7 @@ function LocationCard({ data }: { data: LocationComparison }) {
       />
       <div className="mt-4">
         <BarList
-          label={LOCATION_METRICS.find((m) => m.key === metric)!.label}
+          label={shown.find((m) => m.key === metric)!.label}
           unit={metric === "response_rate" ? "percent" : "count"}
           bars={rows.map(({ location, metrics }) => ({
             key: location.id,
@@ -104,13 +110,13 @@ function LocationCard({ data }: { data: LocationComparison }) {
         aria-label="All figures per location"
         className="mt-6 overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
       >
-        <table className="w-full min-w-[760px] text-left text-[12.5px] tabular-nums">
+        <table className={cn("w-full text-left text-[12.5px] tabular-nums", googleFiguresOn && "min-w-[760px]")}>
           <thead>
             <tr className="text-muted-foreground">
               <th scope="col" className="sticky left-0 bg-card pb-2 pr-3 align-bottom font-medium">
                 Location
               </th>
-              {LOCATION_METRICS.map((m) => (
+              {shown.map((m) => (
                 <th key={m.key} scope="col" className="pb-2 pl-3 text-right align-bottom font-medium">
                   {m.label}
                 </th>
@@ -123,7 +129,7 @@ function LocationCard({ data }: { data: LocationComparison }) {
                 <th scope="row" className="sticky left-0 max-w-40 truncate bg-card py-2.5 pr-3 text-[13px] font-medium">
                   {location.name ?? "Unnamed location"}
                 </th>
-                {LOCATION_METRICS.map((m) => (
+                {shown.map((m) => (
                   <td key={m.key} className="py-2.5 pl-3 text-right">
                     {formatMetric(metrics[m.key].current, metrics[m.key].unit)}
                   </td>
@@ -147,8 +153,8 @@ function Dates({ label, metric }: { label: string; metric: AnalyticsMetric | und
 }
 
 /** Growth against the chosen earlier period, and the locations side by side. */
-export function CompareSection({ range, location, locations, hasGoogle }: SectionProps) {
-  const google = useGooglePerformance(range, location, hasGoogle);
+export function CompareSection({ range, location, locations, hasGoogle, googleFiguresOn }: SectionProps) {
+  const google = useGooglePerformance(range, location, hasGoogle && googleFiguresOn);
   const reviews = useReviewsSection(range, location, hasGoogle);
   const posts = usePostsSection(range, location, hasGoogle);
   const qr = useQrSummary(range, location);
@@ -168,6 +174,7 @@ export function CompareSection({ range, location, locations, hasGoogle }: Sectio
         <div className="divide-y divide-border max-sm:mt-2">
           {hasGoogle && (
             <>
+              {googleFiguresOn && (
               <GrowthGroup query={google} label="Google figures">
                 {({ metrics }) => (
                   <>
@@ -178,6 +185,7 @@ export function CompareSection({ range, location, locations, hasGoogle }: Sectio
                   </>
                 )}
               </GrowthGroup>
+              )}
               <GrowthGroup query={reviews} label="Reviews">
                 {({ metrics }) => (
                   <>
@@ -203,12 +211,12 @@ export function CompareSection({ range, location, locations, hasGoogle }: Sectio
         </div>
         <div className="mt-3 space-y-0.5 text-[12px] text-muted-foreground">
           <Dates label="Impressions, calls, directions and website clicks" metric={google.data?.metrics.impressions} />
-          <Dates label="Everything else" metric={qr.data?.metrics.opens} />
+          <Dates label={googleFiguresOn ? "Everything else" : "Dates"} metric={qr.data?.metrics.opens} />
         </div>
       </Card>
       {several && (
         <QuerySection query={comparison} label="The location comparison" skeleton={<SectionSkeleton cards={0} />}>
-          {(data) => <LocationCard data={data} />}
+          {(data) => <LocationCard data={data} googleFiguresOn={googleFiguresOn} />}
         </QuerySection>
       )}
     </div>
