@@ -61,6 +61,8 @@ export interface LocationResponse {
   address: string | null;
   area_served: string | null;
   google_review_url: string | null;
+  /** Task 16: the Google Business Profile location the owner linked. Absent from an older backend. */
+  gmb_location_id?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;

@@ -1,4 +1,5 @@
 import type { Period } from "@/types/analytics";
+import type { AnalyticsRange } from "@/types/businessAnalytics";
 import type { GmbPostListView } from "@/types/gmb";
 
 export const qk = {
@@ -35,6 +36,17 @@ export const qk = {
     ["analytics", "content", period, dateFrom ?? "", dateTo ?? ""] as const,
   analyticsConversions: (period: Period, dateFrom?: string, dateTo?: string) =>
     ["analytics", "conversions", period, dateFrom ?? "", dateTo ?? ""] as const,
+  /** Task 16. The part, then the Google location ("all" = every location), then the rest: invalidating
+   * `businessAnalyticsPart(part)` covers every location and range of that part. */
+  businessAnalyticsPart: (part: string) => ["business-analytics", part] as const,
+  businessAnalytics: (part: string, locationId?: string, range?: AnalyticsRange, extra = "") =>
+    [
+      "business-analytics",
+      part,
+      locationId ?? "all",
+      range ? [range.period, range.dateFrom ?? "", range.dateTo ?? "", range.compare].join("|") : "",
+      extra,
+    ] as const,
   analyticsMetricDefinitions: ["analytics", "metric-definitions"] as const,
   usageSummary: ["usage", "summary"] as const,
   notifications: (page: number) => ["notifications", "list", page] as const,
