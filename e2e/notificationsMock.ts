@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
 /**
  * TEST INFRASTRUCTURE ONLY. A signed-in owner and an in-memory notification-service (R1 contract: category and
@@ -51,7 +51,26 @@ export function seedNotifications(count: number): MockNotification[] {
   });
 }
 
-export type NotificationsMockOptions = { legacy?: boolean; readDelayMs?: number };
+export type NotificationsMockOptions = {
+  legacy?: boolean;
+  readDelayMs?: number;
+  /**
+   * W2. `websiteSwitch`: turn the website's real-time switch on for this page (localStorage override, honoured only by
+   * the Playwright build). `realtime`: the backend's answer to `POST /notifications/realtime/ticket` — `"on"` mints
+   * tickets, `"off"` (default) answers 404 like a backend with real-time switched off or one from before R2.
+   */
+  websiteSwitch?: boolean;
+  realtime?: "on" | "off";
+};
+
+/** One WebSocket the page opened. Every one is answered here (`routeWebSocket`); none reaches the network. */
+export type MockSocket = {
+  url: string;
+  route: WebSocketRoute;
+  closed: { code: number | undefined; by: "page" } | null;
+  /** Frames the page sent (it should send none). */
+  received: string[];
+};
 
 export class NotificationsMock {
   items: MockNotification[];
@@ -63,17 +82,53 @@ export class NotificationsMock {
   events: { what: string; at: number }[] = [];
   /** Requests this mock does not know (answered 404). */
   unmocked: string[] = [];
+  websiteSwitch: boolean;
+  realtime: "on" | "off";
+  /** Tickets minted, in order, and the Authorization header of every ticket request. */
+  tickets: string[] = [];
+  ticketAuth: (string | null)[] = [];
+  sockets: MockSocket[] = [];
 
   constructor(items: MockNotification[], options: NotificationsMockOptions = {}) {
     this.items = items;
     this.legacy = options.legacy ?? false;
     this.readDelayMs = options.readDelayMs ?? 0;
+    this.websiteSwitch = options.websiteSwitch ?? false;
+    this.realtime = options.realtime ?? "off";
+  }
+
+  /** The newest socket, once the page opened one. */
+  get socket(): MockSocket | undefined {
+    return this.sockets.at(-1);
+  }
+
+  /** Plays notification-service: a JSON frame to the newest socket. */
+  emit(message: object) {
+    const socket = this.socket;
+    if (!socket) throw new Error("the page has no socket open");
+    socket.route.send(JSON.stringify(message));
+  }
+
+  ready(heartbeatSeconds = 25) {
+    this.emit({ event: "ready", data: { heartbeat_seconds: heartbeatSeconds, max_connection_seconds: 3300 } });
   }
 
   async install(page: Page) {
     await page.addInitScript(() => {
       localStorage.setItem("sendlo_refresh_token", "e2e-refresh");
       localStorage.setItem("sendlo_remember", "1");
+    });
+    if (this.websiteSwitch) {
+      await page.addInitScript(() => localStorage.setItem("sendlo_e2e_notifications_realtime", "on"));
+    }
+    // Every WebSocket, whatever its URL, is answered here and never connected to a server.
+    await page.routeWebSocket(/.*/, (route) => {
+      const socket: MockSocket = { url: route.url(), route, closed: null, received: [] };
+      this.sockets.push(socket);
+      route.onMessage((message) => socket.received.push(String(message)));
+      route.onClose((code) => {
+        socket.closed = { code, by: "page" };
+      });
     });
     await page.route("**/api/v1/**", (route) => this.handle(route));
   }
@@ -122,6 +177,13 @@ export class NotificationsMock {
       }
       const slice = rows.slice((page - 1) * size, page * size).map((n) => this.view(n));
       return answer(slice, 200, { request_id: "e2e", page, page_size: size, total: rows.length });
+    }
+    if (p === "/notifications/realtime/ticket" && m === "POST") {
+      this.ticketAuth.push(req.headers()["authorization"] ?? null);
+      if (this.realtime !== "on") return answer(null, 404);
+      const ticket = `e2e-ticket-${this.tickets.length + 1}`;
+      this.tickets.push(ticket);
+      return answer({ ticket, expires_in: 30, stream_path: "/api/v1/notifications/realtime/stream", heartbeat_seconds: 25 });
     }
     if (p === "/notifications/read-all" && m === "POST") {
       this.events.push({ what: "read-all", at: Date.now() });

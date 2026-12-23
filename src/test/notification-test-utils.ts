@@ -58,6 +58,11 @@ export type FakeBackendOptions = {
   failRead?: boolean;
   /** Delay before `POST /notifications/{id}/read` answers. */
   readDelayMs?: number;
+  /**
+   * `POST /notifications/realtime/ticket`: `"on"` mints `ticket-1`, `ticket-2`, …; `"off"` (default) answers 404, as
+   * a backend with real-time switched off or one from before R2 does; `"unavailable"` answers 503.
+   */
+  realtime?: "on" | "off" | "unavailable";
 };
 
 /**
@@ -74,6 +79,10 @@ export function installNotificationBackend(initial: InAppNotification[], options
     listRequests: [] as URLSearchParams[],
     events: [] as string[],
     readAllCalls: 0,
+    realtime: options.realtime ?? "off",
+    /** Every ticket minted, in order. */
+    tickets: [] as string[],
+    ticketRequests: 0,
   };
 
   const strip = (n: InAppNotification): InAppNotification => {
@@ -107,6 +116,18 @@ export function installNotificationBackend(initial: InAppNotification[], options
       }
       const slice = rows.slice((page - 1) * pageSize, page * pageSize).map(strip);
       return HttpResponse.json(listEnvelope(slice, page, pageSize, rows.length));
+    }),
+    http.post(`${NOTIF_BASE}/notifications/realtime/ticket`, () => {
+      state.ticketRequests += 1;
+      if (state.realtime !== "on") {
+        const status = state.realtime === "unavailable" ? 503 : 404;
+        return HttpResponse.json({ success: false, message: "Not found", data: null, errors: [], metadata: null }, { status });
+      }
+      const ticket = `ticket-${state.tickets.length + 1}`;
+      state.tickets.push(ticket);
+      return HttpResponse.json(
+        ok({ ticket, expires_in: 30, stream_path: "/api/v1/notifications/realtime/stream", heartbeat_seconds: 25 }),
+      );
     }),
     http.post(`${NOTIF_BASE}/notifications/read-all`, () => {
       state.readAllCalls += 1;

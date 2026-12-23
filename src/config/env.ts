@@ -17,6 +17,12 @@ export const env = {
   // notification-service has no direct host port either, like usage-service — always reached through
   // the gateway (`/api/v1/notifications`), even outside a shared-gateway setup.
   notificationApiUrl: required("NEXT_PUBLIC_NOTIFICATION_API_URL", process.env.NEXT_PUBLIC_NOTIFICATION_API_URL),
+  // W2: open a WebSocket for instant notification updates (polling stays on either way). Off unless exactly "true";
+  // the backend has its own switch (NOTIFICATIONS_REALTIME_ENABLED) and answers 404 while that one is off.
+  notificationsRealtimeEnabled: process.env.NEXT_PUBLIC_NOTIFICATIONS_REALTIME_ENABLED === "true",
+  // Playwright builds only (playwright.config.ts): lets a test turn the switch above on for its own page through
+  // localStorage, so one build covers it on and off. Unset in every real build, where the check is dead code.
+  e2eFlagOverrides: process.env.NEXT_PUBLIC_E2E_FLAG_OVERRIDES === "1",
 
   // review-service (console surface) — reached through the gateway at `/api/v1/review/*` with the
   // same creator JWT as every other domain (see docs/FRONTEND_REVIEW_COLLECTOR_IMPLEMENTATION_PLAN.md

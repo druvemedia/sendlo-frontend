@@ -31,7 +31,14 @@ export default defineConfig({
     // the root layout, so present on every route including /gmb) load the real accounts.google.com/gsi/client script
     // — a genuine escaped request the mock correctly flagged, discovered by actually running the suite locally.
     // Blanked here for the exact same reason NEXT_PUBLIC_GMB_API_URL already is.
-    env: { NEXT_PUBLIC_GMB_API_URL: "https://gmb-api.ci.invalid/api/v1", NEXT_PUBLIC_GOOGLE_CLIENT_ID: "" },
+    // W2: NEXT_PUBLIC_E2E_FLAG_OVERRIDES lets a test turn the notification real-time switch on for its own page
+    // (localStorage); every other test runs with it off, as production does. Real builds never set it.
+    env: {
+      NEXT_PUBLIC_GMB_API_URL: "https://gmb-api.ci.invalid/api/v1",
+      NEXT_PUBLIC_GOOGLE_CLIENT_ID: "",
+      NEXT_PUBLIC_NOTIFICATIONS_REALTIME_ENABLED: "false",
+      NEXT_PUBLIC_E2E_FLAG_OVERRIDES: "1",
+    },
     timeout: 180_000,
     stdout: "pipe",
     stderr: "pipe",
