@@ -1,6 +1,7 @@
 import type { Period } from "@/types/analytics";
 import type { AnalyticsRange } from "@/types/businessAnalytics";
 import type { GmbPostListView } from "@/types/gmb";
+import type { NotificationListQuery } from "@/types/notification";
 
 export const qk = {
   me: ["me"] as const,
@@ -49,7 +50,10 @@ export const qk = {
     ] as const,
   analyticsMetricDefinitions: ["analytics", "metric-definitions"] as const,
   usageSummary: ["usage", "summary"] as const,
-  notifications: (page: number) => ["notifications", "list", page] as const,
+  /** Every list query starts with `notificationLists`, so one invalidation refreshes the dropdown and the inbox. */
+  notificationLists: ["notifications", "list"] as const,
+  notificationList: (q: NotificationListQuery) =>
+    ["notifications", "list", q.page, q.pageSize, q.category ?? "all", q.unreadOnly ? "unread" : "all"] as const,
   notificationUnreadCount: ["notifications", "unread-count"] as const,
   notificationPreferences: ["notifications", "preferences"] as const,
   /** Public, identical for everyone (no account data). */

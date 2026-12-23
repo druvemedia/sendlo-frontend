@@ -22,6 +22,8 @@ const URLS = [
   "/reviews/analytics?business=b-seed",
   // GAP-5: the niche picker on the business form.
   "/reviews/businesses/new",
+  // W1: the notification inbox (empty here: this mock answers every notification call with nothing).
+  "/notifications",
 ];
 
 test.describe("no horizontal page overflow at narrow widths", () => {
