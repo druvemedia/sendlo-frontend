@@ -7,6 +7,7 @@ import {
   NotificationPage,
   NotificationPreferences,
   NotificationPreferencesUpdateInput,
+  NotificationRealtimeTicket,
   UnreadCount,
 } from "@/types/notification";
 
@@ -34,6 +35,10 @@ export const notification = {
     apiRequest<InAppNotification>(BASE, `/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }),
 
   markAllRead: () => apiRequest<MarkAllReadResult>(BASE, "/notifications/read-all", { method: "POST" }),
+
+  /** A single-use WebSocket ticket (404 while the backend's real-time switch is off, or on a backend without it). */
+  getRealtimeTicket: () =>
+    apiRequest<NotificationRealtimeTicket>(BASE, "/notifications/realtime/ticket", { method: "POST" }),
 
   getPreferences: () => apiRequest<NotificationPreferences>(BASE, "/notifications/preferences"),
 

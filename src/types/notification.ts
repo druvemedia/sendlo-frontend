@@ -57,3 +57,14 @@ export interface NotificationPreferencesUpdateInput {
   marketing_opt_in?: boolean;
   optional_channels?: Record<string, boolean>;
 }
+
+/**
+ * `POST /notifications/realtime/ticket` (backend R2). The ticket is single-use and opens one socket within
+ * `expires_in` seconds; `stream_path` is not used (the website builds the stream URL from its own API base).
+ */
+export interface NotificationRealtimeTicket {
+  ticket: string;
+  expires_in: number;
+  stream_path?: string;
+  heartbeat_seconds?: number;
+}
