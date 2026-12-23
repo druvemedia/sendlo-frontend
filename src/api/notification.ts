@@ -1,8 +1,10 @@
-import { apiRequest } from "@/services/interceptor";
+import { apiRequest, apiRequestWithMeta } from "@/services/interceptor";
 import { env } from "@/config/env";
 import {
   InAppNotification,
   MarkAllReadResult,
+  NotificationListQuery,
+  NotificationPage,
   NotificationPreferences,
   NotificationPreferencesUpdateInput,
   UnreadCount,
@@ -10,15 +12,26 @@ import {
 
 const BASE = env.notificationApiUrl;
 
+/** `GET /notifications` path. A filter is sent only when set (an older backend ignores unknown parameters). */
+export function notificationListPath({ page, pageSize, category, unreadOnly }: NotificationListQuery): string {
+  const sp = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (category) sp.append("category", category);
+  if (unreadOnly) sp.set("unread_only", "true");
+  return `/notifications?${sp.toString()}`;
+}
+
 export const notification = {
-  // No `total` surfaced (the shared apiRequest client only returns envelope.data, not metadata) —
-  // callers page via "got fewer than page_size back" instead of a real total count.
-  list: (page: number, pageSize = 25) =>
-    apiRequest<InAppNotification[]>(BASE, `/notifications?page=${page}&page_size=${pageSize}`),
+  /** One page and the backend's `total` for the same filters (from the envelope's `metadata`). */
+  listPage: async (query: NotificationListQuery): Promise<NotificationPage> => {
+    const { data, metadata } = await apiRequestWithMeta<InAppNotification[]>(BASE, notificationListPath(query));
+    const items = Array.isArray(data) ? data : [];
+    return { items, total: typeof metadata?.total === "number" ? metadata.total : items.length };
+  },
 
   getUnreadCount: () => apiRequest<UnreadCount>(BASE, "/notifications/unread-count"),
 
-  markRead: (id: string) => apiRequest<InAppNotification>(BASE, `/notifications/${id}/read`, { method: "POST" }),
+  markRead: (id: string) =>
+    apiRequest<InAppNotification>(BASE, `/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }),
 
   markAllRead: () => apiRequest<MarkAllReadResult>(BASE, "/notifications/read-all", { method: "POST" }),
 

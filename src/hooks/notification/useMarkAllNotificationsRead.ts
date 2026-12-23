@@ -10,7 +10,7 @@ export function useMarkAllNotificationsRead() {
     mutationFn: () => notification.markAllRead(),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.notificationUnreadCount });
-      qc.invalidateQueries({ queryKey: ["notifications", "list"] });
+      qc.invalidateQueries({ queryKey: qk.notificationLists });
     },
   });
 }
