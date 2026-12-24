@@ -21,7 +21,7 @@ export const DROPDOWN_SIZE = 10;
  */
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
-  const { data: unread } = useUnreadCount();
+  const { data: unread, isError: countFailed } = useUnreadCount();
   // `?? 0`: tolerate any older or partial answer.
   const unreadCount = typeof unread?.unread_count === "number" ? unread.unread_count : 0;
   useRefreshListsWhenUnreadGrows(unread ? unreadCount : undefined);
@@ -40,7 +40,13 @@ export function NotificationBell() {
               variant="outline"
               size="icon"
               className="relative"
-              aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
+              aria-label={
+                unreadCount > 0
+                  ? `Notifications, ${unreadCount} unread`
+                  : countFailed && !unread
+                    ? "Notifications, unread count unavailable"
+                    : "Notifications"
+              }
             />
           }
         >
@@ -69,6 +75,11 @@ export function NotificationBell() {
               </button>
             )}
           </div>
+          {markAll.isError && (
+            <p role="alert" className="border-b border-border px-3.5 py-2 text-[11.5px] text-destructive">
+              We couldn&apos;t mark your notifications as read. Please try again.
+            </p>
+          )}
           <div className="max-h-[min(24rem,60vh)] overflow-y-auto overscroll-contain">
             {list.isPending ? (
               <div className="flex justify-center p-4" role="status" aria-label="Loading notifications">

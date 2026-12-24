@@ -2,15 +2,16 @@
 
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useMarkNotificationRead } from "@/hooks/notification/useMarkNotificationRead";
-import { safeInAppPath } from "@/lib/notifications";
+import { notificationHref } from "@/lib/notifications";
 import type { InAppNotification } from "@/types/notification";
 
 /**
  * Opening a notification: mark it read FIRST, then navigate inside the app (`router.push`, no page reload). The old
  * dropdown used a plain `<a href>`, whose full page load could cancel the read request, so the notification stayed
- * unread. If marking fails (offline, server error), the owner still gets where they clicked; it stays unread and the
- * next poll shows it so.
+ * unread. If marking fails (offline, server error), the owner still gets where they clicked, and is told it may
+ * still show as unread; the list and the count are read again from the backend (`useMarkNotificationRead`).
  */
 export function useOpenNotification() {
   const router = useRouter();
@@ -26,9 +27,10 @@ export function useOpenNotification() {
             await markRead.mutateAsync(n.id);
           } catch {
             // Navigation must not depend on it; see above.
+            toast.error("We couldn't mark that notification as read. It may still show as unread.");
           }
         }
-        const target = safeInAppPath(n.action_url);
+        const target = notificationHref(n);
         beforeNavigate?.();
         if (target) router.push(target);
       } finally {

@@ -42,6 +42,8 @@ function listEnvelope(data: InAppNotification[], page: number, pageSize: number,
   };
 }
 
+const failure = { success: false, message: "boom", data: null, errors: [], metadata: null };
+
 function ok<T>(data: T) {
   return { success: true, message: "ok", data, errors: [], metadata: null };
 }
@@ -56,6 +58,12 @@ export type FakeBackendOptions = {
   failList?: boolean;
   /** Fail `POST /notifications/{id}/read` with a 500. */
   failRead?: boolean;
+  /** Store the read, then answer 500: the change happened and only the answer is lost. */
+  loseReadAnswer?: boolean;
+  /** Fail `POST /notifications/read-all` with a 500. */
+  failReadAll?: boolean;
+  /** Fail `GET /notifications/unread-count` with a 500. */
+  failCount?: boolean;
   /** Delay before `POST /notifications/{id}/read` answers. */
   readDelayMs?: number;
   /**
@@ -75,6 +83,9 @@ export function installNotificationBackend(initial: InAppNotification[], options
     legacy: options.legacy ?? false,
     failList: options.failList ?? false,
     failRead: options.failRead ?? false,
+    loseReadAnswer: options.loseReadAnswer ?? false,
+    failReadAll: options.failReadAll ?? false,
+    failCount: options.failCount ?? false,
     readDelayMs: options.readDelayMs ?? 0,
     listRequests: [] as URLSearchParams[],
     events: [] as string[],
@@ -94,6 +105,7 @@ export function installNotificationBackend(initial: InAppNotification[], options
 
   server.use(
     http.get(`${NOTIF_BASE}/notifications/unread-count`, () => {
+      if (state.failCount) return HttpResponse.json(failure, { status: 500 });
       const unread = state.items.filter((n) => !n.is_read);
       if (state.legacy) return HttpResponse.json(ok({ unread_count: unread.length }));
       const by_category = { activity: 0, billing: 0, security: 0, account: 0 };
@@ -131,6 +143,7 @@ export function installNotificationBackend(initial: InAppNotification[], options
     }),
     http.post(`${NOTIF_BASE}/notifications/read-all`, () => {
       state.readAllCalls += 1;
+      if (state.failReadAll) return HttpResponse.json(failure, { status: 500 });
       let marked = 0;
       for (const n of state.items) {
         if (!n.is_read) {
@@ -154,6 +167,7 @@ export function installNotificationBackend(initial: InAppNotification[], options
       n.is_read = true;
       n.read_at = "2026-12-23T10:00:00Z";
       state.events.push(`read-done:${id}`);
+      if (state.loseReadAnswer) return HttpResponse.json(failure, { status: 500 });
       return HttpResponse.json(ok(strip(n)));
     }),
   );

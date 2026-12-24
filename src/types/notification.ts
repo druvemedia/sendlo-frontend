@@ -47,7 +47,8 @@ export interface NotificationPage {
 
 // `optional_channels` keys are validated backend-side against its own known channel-key set
 // (email/push/in_app today) — not enumerated here, since new keys can be added server-side without
-// a frontend type change; render whatever keys come back rather than assuming a fixed set.
+// a frontend type change. The settings panel shows only the channels that reach a website user (email, in_app).
+// Neither field affects a MANDATORY notification: in-app workflow failures are one, so no setting stops them.
 export interface NotificationPreferences {
   marketing_opt_in: boolean;
   optional_channels: Record<string, boolean>;

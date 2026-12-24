@@ -32,9 +32,9 @@ function SettingsPageInner() {
 
   return (
     <SettingsLayout
-      // A `?tab=delete-account` link can only open that tab once `info` has loaded: remount for that case alone, so
-      // nobody else's open tab is reset when the tab list grows.
-      key={requestedTab === "delete-account" && deletion.isSuccess ? "deletion-link" : "base"}
+      // Another `?tab=` link (e.g. from a notification) opens its tab even when Settings is already open. A
+      // `?tab=delete-account` link can only do so once `info` has loaded; no other open tab is reset when it does.
+      key={requestedTab === "delete-account" && !deletion.isSuccess ? "base" : (requestedTab ?? "base")}
       crumb="Account / Settings"
       title="Settings"
       description="Manage your account, security, and connected channels."

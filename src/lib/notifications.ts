@@ -1,5 +1,11 @@
 import { Bell, CreditCard, ShieldCheck, Sparkles, UserCog, type LucideIcon } from "lucide-react";
-import type { InAppNotification, NotificationCategory, UnreadCount } from "@/types/notification";
+import type {
+  InAppNotification,
+  NotificationCategory,
+  NotificationPreferences,
+  NotificationPreferencesUpdateInput,
+  UnreadCount,
+} from "@/types/notification";
 
 /** In the backend's order (`NotificationGroup`): the order the filters are shown in. */
 export const NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = ["activity", "billing", "security", "account"];
@@ -47,6 +53,34 @@ export function safeInAppPath(url: string | null | undefined): string | null {
     if (code < 0x20 || code === 0x7f) return null; // control characters
   }
   return url;
+}
+
+/**
+ * Where opening a notification goes, or `null` to stay. Notifications stored before the backend corrected its links
+ * (Phase 0) keep the old ones: a full URL on this website, or a page that never existed. Those are sent to the page
+ * the corrected templates use. The backend's security alerts link to `/settings`; here that means its Security tab.
+ */
+export function notificationHref(
+  { action_url, category }: Pick<InAppNotification, "action_url" | "category">,
+  origin: string = window.location.origin,
+): string | null {
+  const path = safeInAppPath(action_url?.startsWith(`${origin}/`) ? action_url.slice(origin.length) : action_url);
+  if (!path) return null;
+  const pathname = path.split(/[?#]/, 1)[0];
+  if (pathname === "/usage") return "/billing";
+  if (pathname === "/settings/instagram" || pathname.startsWith("/automations/")) return "/instagram";
+  if (path === "/settings" && category === "security") return "/settings?tab=security";
+  return path;
+}
+
+/** Whether `saved` is a well-formed answer that already has every value in `input`. */
+export function preferencesInclude(
+  saved: NotificationPreferences | null | undefined,
+  input: NotificationPreferencesUpdateInput,
+): boolean {
+  if (typeof saved?.marketing_opt_in !== "boolean" || !saved.optional_channels) return false;
+  if (input.marketing_opt_in !== undefined && saved.marketing_opt_in !== input.marketing_opt_in) return false;
+  return Object.entries(input.optional_channels ?? {}).every(([key, on]) => saved.optional_channels[key] === on);
 }
 
 /** Badge text: never more than three characters. */

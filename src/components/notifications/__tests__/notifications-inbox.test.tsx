@@ -222,6 +222,28 @@ describe("NotificationsInbox", () => {
     await waitFor(() => expect(rows()).toHaveLength(2));
   });
 
+  it("reports a failed read and a failed mark-all, and keeps the rows unread", async () => {
+    installNotificationBackend([makeNotification({ title: "Payment failed" })], { failRead: true, failReadAll: true });
+    const user = userEvent.setup();
+    renderWithClient(<NotificationsInbox />);
+    await user.click(await screen.findByRole("button", { name: 'Mark "Payment failed" as read' }));
+    expect(await screen.findByText(/couldn't mark that notification as read/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mark all as read" }));
+    expect(await screen.findByText(/couldn't mark your notifications as read/)).toBeInTheDocument();
+    expect(rows()[0]).toHaveAttribute("data-read", "false");
+    expect(screen.getByTestId("inbox-unread-summary")).toHaveTextContent("1 unread");
+  });
+
+  it("keeps the filters of the address when the unread count cannot be loaded", async () => {
+    const backend = installNotificationBackend(mixedInbox(), { failCount: true });
+    nav.set("tab=unread&category=billing");
+    renderWithClient(<NotificationsInbox />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(listQueries(backend)).toEqual(["category=billing&page=1&page_size=20&unread_only=true"]);
+    expect(screen.getByTestId("inbox-unread-summary")).toHaveTextContent("Unread count unavailable");
+    expect(screen.getByRole("button", { name: "Mark all as read" })).toBeEnabled();
+  });
+
   it("with an older backend: hides the filters and ignores them in the URL", async () => {
     const backend = installNotificationBackend(makeNotifications(3), { legacy: true });
     nav.set("tab=unread&category=billing");

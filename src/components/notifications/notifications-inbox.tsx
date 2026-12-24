@@ -48,7 +48,10 @@ function emptyMessage(tab: NotificationTab, category: NotificationCategory | und
 export function NotificationsInbox() {
   const { tab: requestedTab, category: requestedCategory, page, buildHref, go } = useNotificationParams();
   const unread = useUnreadCount();
-  const supported = filtersSupported(unread.data);
+  // Without a count there is nothing to tell an older backend by: keep the filters in the address (the current
+  // backend has them) instead of quietly showing every notification under an "Unread" link.
+  const countFailed = unread.isError && !unread.data;
+  const supported = countFailed || filtersSupported(unread.data);
   const tab: NotificationTab = supported ? requestedTab : "all";
   const category = supported ? requestedCategory : undefined;
   const unreadCount = typeof unread.data?.unread_count === "number" ? unread.data.unread_count : 0;
@@ -81,7 +84,9 @@ export function NotificationsInbox() {
               ? unreadCount > 0
                 ? `${unreadCount} unread`
                 : "No unread notifications"
-              : "\u00a0"}
+              : countFailed
+                ? "Unread count unavailable"
+                : "\u00a0"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -89,7 +94,7 @@ export function NotificationsInbox() {
             variant="outline"
             size="lg"
             onClick={() => markAll.mutate()}
-            disabled={markAll.isPending || unreadCount === 0}
+            disabled={markAll.isPending || (unreadCount === 0 && !countFailed)}
           >
             {markAll.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <CheckCheck className="size-4" aria-hidden />}
             Mark all as read
