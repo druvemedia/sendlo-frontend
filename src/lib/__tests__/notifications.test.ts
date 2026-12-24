@@ -6,6 +6,8 @@ import {
   categoryOf,
   filtersSupported,
   isNotificationCategory,
+  notificationHref,
+  preferencesInclude,
   safeInAppPath,
 } from "@/lib/notifications";
 
@@ -64,6 +66,56 @@ describe("safeInAppPath", () => {
     ["/x\u007f"],
   ])("refuses %j", (url) => {
     expect(safeInAppPath(url as string | null | undefined)).toBeNull();
+  });
+});
+
+describe("notificationHref", () => {
+  const APP = "https://app.sendlo.app";
+  const href = (action_url: string | null, category: "security" | "activity" | null = "activity") =>
+    notificationHref({ action_url, category }, APP);
+
+  it("keeps a current link as it is", () => {
+    expect(href("/reviews?business=b1&section=inbox&inboxTab=feedback")).toBe("/reviews?business=b1&section=inbox&inboxTab=feedback");
+    expect(href("/instagram")).toBe("/instagram");
+  });
+
+  it("sends links stored before the backend corrected them to pages that exist", () => {
+    expect(href("/usage")).toBe("/billing");
+    expect(href("/settings/instagram")).toBe("/instagram");
+    expect(href(`${APP}/automations/a-1`)).toBe("/instagram");
+    expect(href(`${APP}/billing`)).toBe("/billing");
+  });
+
+  it("opens the Security tab for a security alert only", () => {
+    expect(href("/settings", "security")).toBe("/settings?tab=security");
+    expect(href("/settings")).toBe("/settings");
+  });
+
+  it.each([
+    [null],
+    ["https://evil.example/billing"],
+    ["https://app.sendlo.app.evil.example/billing"],
+    ["https://app.sendlo.app@evil.example/"],
+    [`${APP}//evil.example`],
+    ["javascript:alert(1)"],
+  ])("refuses %j", (url) => {
+    expect(href(url)).toBeNull();
+  });
+});
+
+describe("preferencesInclude", () => {
+  const saved = { marketing_opt_in: true, optional_channels: { email: false, in_app: true } };
+
+  it("is true only when every requested value is in the answer", () => {
+    expect(preferencesInclude(saved, { optional_channels: { email: false } })).toBe(true);
+    expect(preferencesInclude(saved, { marketing_opt_in: true })).toBe(true);
+    expect(preferencesInclude(saved, { marketing_opt_in: false })).toBe(false);
+    expect(preferencesInclude(saved, { optional_channels: { email: true } })).toBe(false);
+  });
+
+  it("refuses a malformed answer", () => {
+    expect(preferencesInclude(null, {})).toBe(false);
+    expect(preferencesInclude({ marketing_opt_in: true } as never, {})).toBe(false);
   });
 });
 

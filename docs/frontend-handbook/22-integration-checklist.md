@@ -122,7 +122,7 @@ markers for anything the generic brief expects but this backend doesn't support 
 
 ## Explicitly Not Applicable — do not build against a nonexistent backend contract
 - [ ] ~~Analytics dashboard data~~ — see [§18.3](18-not-implemented.md#183-analytics)
-- [ ] ~~Notifications feed~~ — see [§18.4](18-not-implemented.md#184-notifications)
+- [x] Notifications feed, inbox and preferences — see [§18.4](18-not-implemented.md#184-notifications)
 - [ ] ~~Media/file upload~~ — see [§18.5](18-not-implemented.md#185-media-upload)
 - [ ] ~~AI features~~ — see [§18.6](18-not-implemented.md#186-ai-features)
 - [ ] ~~Workspace / Team / multi-user~~ — see [§18.7](18-not-implemented.md#187-workspace--team)
@@ -132,6 +132,6 @@ markers for anything the generic brief expects but this backend doesn't support 
 - [ ] ~~Outbound webhooks for third parties~~ — see [§18.11](18-not-implemented.md#1811-outbound-webhooks-for-third-party-developers)
 - [ ] ~~Search endpoint~~ — see [§18.12](18-not-implemented.md#1812-search)
 - [ ] ~~Server-side pagination / infinite scroll~~ — see [§18.13](18-not-implemented.md#1813-pagination-all-lists)
-- [ ] ~~WebSocket / SSE / push realtime channel~~ — see [§18.14](18-not-implemented.md#1814-realtime-websocket--sse--push)
+- [ ] ~~SSE / browser push~~ (a notifications WebSocket exists, switched off) — see [§18.14](18-not-implemented.md#1814-realtime-websocket--sse--push)
 - [x] Editable display name (`PATCH /me`) + avatar upload/remove (`POST`/`DELETE /me/avatar`) — see [Chapter 5](05-api-integration-guide.md#patch-authme--profile-management)
 - [ ] ~~Account merge~~ — no such flow exists; see [Chapter 4 §4.12 of the prior integration reference / this handbook's §on account merge](04-authentication-guide.md)

@@ -78,19 +78,14 @@ What genuinely remains unbuilt/unavailable within billing, so you don't over-bui
 
 ## 18.4 Notifications
 
-- **Current status**: `AuthSecurityEvent` is published on every security-relevant change (email/phone
-  change, Google link/unlink, mass session revoke, failed login) — but **it has zero
-  consumers**. There is no notifications table, no push-notification integration, no in-app bell/feed
-  data source.
-- **What partially exists instead**: auth-service sends a **best-effort security email** directly
-  (SMTP) alongside most of these actions — this is a side effect of the mutation itself, not a
-  queryable "notifications" resource; don't build a notifications feed that tries to read this from any
-  endpoint, there isn't one.
-- **Future plan**: a notification-service consuming `AuthSecurityEvent` (and ideally
-  `DMSentEvent`/`AutomationMatchedEvent`) into a real feed + push delivery (FCM/APNs).
-- **Placeholder behavior**: a bell icon that opens an empty state ("No notifications yet") rather than
-  being removed — this is one of the safer placeholders since an empty feed is indistinguishable from
-  "no notifications yet" to the user.
+- **Current status**: **implemented** with notification-service: the bell (`notification-bell.tsx`), the
+  `/notifications` inbox (`notifications-inbox.tsx`) and Settings → Notifications
+  (`settings-notifications-panel.tsx`), all through `src/api/notification.ts`. The unread count is polled every
+  30 s. The API contract is chapter 11 of the backend's `docs/frontend-integration`.
+- **Preferences**: email, other in-app notifications and marketing can be switched. In-app workflow failure
+  alerts cannot: the backend sends them whatever the preferences say (migration `b8d3f7a1c5e2`).
+- **Not implemented**: browser push (no service worker, permission prompt or device registration), so Settings
+  offers no push switch.
 
 ## 18.5 Media Upload
 
@@ -184,7 +179,9 @@ What genuinely remains unbuilt/unavailable within billing, so you don't over-bui
 
 ## 18.14 Realtime (WebSocket / SSE / Push)
 
-- **Current status**: no persistent-connection channel of any kind exists. The only "realtime-feeling"
+- **Notifications only**: a WebSocket client exists (`src/lib/notificationRealtime.ts`) but is switched off
+  (`NEXT_PUBLIC_NOTIFICATIONS_REALTIME_ENABLED`); polling is what runs today.
+- **Everything else**: no persistent-connection channel exists. The only "realtime-feeling"
   behavior available is **polling** `GET /instagram/status` (see [Chapter 5](05-api-integration-guide.md)
   and [Chapter 13 §13.2](13-react-query-guide.md)).
 - **Placeholder behavior**: not applicable to hide/disable — just don't build a live-updating

@@ -29,9 +29,14 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+
 import { NotificationBell } from "@/components/notifications/notification-bell";
+import { useStoreSession } from "@/hooks/auth/useStoreSession";
 
 beforeEach(() => {
+  toastError.mockClear();
   setAuthenticated();
   nav.pushed = [];
   nav.events = null;
@@ -117,6 +122,74 @@ describe("NotificationBell", () => {
     await user.click(await within(dialog).findByRole("button", { name: /New review/ }));
     await waitFor(() => expect(nav.pushed).toEqual(["/reviews"]));
     expect(backend.events).toEqual([`read-start:${target.id}`, `read-failed:${target.id}`, "navigate:/reviews"]);
+    // Said, not silent, and still counted as unread.
+    expect(toastError).toHaveBeenCalledWith("We couldn't mark that notification as read. It may still show as unread.");
+    expect(bell()).toHaveAccessibleName("Notifications, 1 unread");
+  });
+
+  it("follows the backend when a read was stored but its answer was lost", async () => {
+    installNotificationBackend([makeNotification({ title: "New review" })], { loseReadAnswer: true });
+    const user = userEvent.setup();
+    renderWithClient(<NotificationBell />);
+    const dialog = await openBell(user);
+    await user.click(await within(dialog).findByRole("button", { name: /New review/ }));
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notifications"));
+  });
+
+  it("says when marking all as read failed, and keeps them unread", async () => {
+    const backend = installNotificationBackend(makeNotifications(3), { failReadAll: true });
+    const user = userEvent.setup();
+    renderWithClient(<NotificationBell />);
+    const dialog = await openBell(user);
+    await within(dialog).findAllByTestId("notification-item");
+    await user.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("We couldn't mark your notifications as read.");
+    expect(bell()).toHaveAccessibleName("Notifications, 3 unread");
+
+    backend.failReadAll = false;
+    await user.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notifications"));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("does not present an unavailable count as nothing unread", async () => {
+    installNotificationBackend(makeNotifications(3), { failCount: true });
+    renderWithClient(<NotificationBell />);
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notifications, unread count unavailable"));
+    expect(screen.getByTestId("notification-announcer")).toBeEmptyDOMElement();
+  });
+
+  it("shows nothing of the previous account after another one signs in", async () => {
+    installNotificationBackend([makeNotification({ title: "First user's row" })]);
+    const user = userEvent.setup();
+    function SignInAsSecond() {
+      const store = useStoreSession();
+      return (
+        <button type="button" onClick={() => store({ access_token: "a.b.c", refresh_token: "second" } as never)}>
+          switch
+        </button>
+      );
+    }
+    const Page = ({ bellShown }: { bellShown: boolean }) => (
+      <>
+        <SignInAsSecond />
+        {bellShown && <NotificationBell />}
+      </>
+    );
+    const view = renderWithClient(<Page bellShown />);
+    const dialog = await openBell(user);
+    await within(dialog).findByText("First user's row");
+
+    // Signing in happens on the sign-in screen, where the bell is not mounted.
+    view.rerender(<Page bellShown={false} />);
+    await user.click(screen.getByRole("button", { name: "switch" }));
+    setAuthenticated();
+    installNotificationBackend([]);
+    view.rerender(<Page bellShown />);
+    expect(screen.queryByTestId("notification-badge")).toBeNull();
+    await openBell(user);
+    expect(screen.queryByText("First user's row")).toBeNull();
+    expect(await screen.findByText(/let you know when something needs your attention/)).toBeInTheDocument();
   });
 
   it("does not call the read endpoint again for a read notification", async () => {

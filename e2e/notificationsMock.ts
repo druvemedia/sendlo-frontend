@@ -82,6 +82,12 @@ export class NotificationsMock {
   events: { what: string; at: number }[] = [];
   /** Requests this mock does not know (answered 404). */
   unmocked: string[] = [];
+  /** Settings → Notifications: the stored preferences, every save received, and whether saves fail (500). */
+  preferences = { marketing_opt_in: false, optional_channels: { email: true, push: true, in_app: true } };
+  preferenceSaves: unknown[] = [];
+  failPreferenceSaves = false;
+  /** Fail `POST /notifications/{id}/read` with a 500. */
+  failRead = false;
   websiteSwitch: boolean;
   realtime: "on" | "off";
   /** Tickets minted, in order, and the Authorization header of every ticket request. */
@@ -185,6 +191,18 @@ export class NotificationsMock {
       this.tickets.push(ticket);
       return answer({ ticket, expires_in: 30, stream_path: "/api/v1/notifications/realtime/stream", heartbeat_seconds: 25 });
     }
+    if (p === "/notifications/preferences") {
+      if (m === "PATCH") {
+        const input = req.postDataJSON() as { marketing_opt_in?: boolean; optional_channels?: Record<string, boolean> };
+        this.preferenceSaves.push(input);
+        if (this.failPreferenceSaves) return answer(null, 500);
+        this.preferences = {
+          marketing_opt_in: input.marketing_opt_in ?? this.preferences.marketing_opt_in,
+          optional_channels: { ...this.preferences.optional_channels, ...input.optional_channels },
+        };
+      }
+      return answer(this.preferences);
+    }
     if (p === "/notifications/read-all" && m === "POST") {
       this.events.push({ what: "read-all", at: Date.now() });
       let marked = 0;
@@ -203,6 +221,7 @@ export class NotificationsMock {
       if (this.readDelayMs) await new Promise((r) => setTimeout(r, this.readDelayMs));
       const n = this.items.find((x) => x.id === id);
       if (!n) return answer(null, 404);
+      if (this.failRead) return answer(null, 500);
       n.is_read = true;
       n.read_at = "2026-12-23T00:00:00Z";
       this.events.push({ what: `read-done:${id}`, at: Date.now() });

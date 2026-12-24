@@ -16,8 +16,11 @@ export function useMarkNotificationRead() {
           ? { ...page, items: page.items.map((n) => (n.id === id ? { ...n, is_read: true, read_at: updated?.read_at ?? n.read_at } : n)) }
           : page,
       );
-      qc.invalidateQueries({ queryKey: qk.notificationUnreadCount });
-      qc.invalidateQueries({ queryKey: qk.notificationLists });
+    },
+    // Also after an error: the read may have been stored and only the answer lost, so ask the backend.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.notificationUnreadCount });
+      void qc.invalidateQueries({ queryKey: qk.notificationLists });
     },
   });
 }
