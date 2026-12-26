@@ -18,7 +18,7 @@ export function useVerifyPhoneCode() {
   return useMutation({
     retry: false,
     mutationFn: async ({ phone, code, remember }: { phone: string; code: string; remember: boolean }) => {
-      storeSession(await auth.phoneVerify({ phone, code, device_id: getDeviceId() }), remember);
+      await storeSession(await auth.phoneVerify({ phone, code, device_id: getDeviceId() }), remember);
       try {
         const me = await queryClient.fetchQuery({ queryKey: qk.me, queryFn: auth.getMe });
         return me.onboarding_required ? "/welcome" : "/dashboard";

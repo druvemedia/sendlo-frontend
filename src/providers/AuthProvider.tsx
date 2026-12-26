@@ -5,8 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import { tokenStorage } from "@/lib/tokenStorage";
 import { ensureFreshAccessToken, isCredentialRejection } from "@/services/refresh";
+import { endSession, watchOtherTabs } from "@/services/session";
 import { auth } from "@/api/auth";
 import { FullScreenSpinner } from "@/components/shared/full-screen-spinner";
+import { SessionInterrupted } from "@/components/shared/session-interrupted";
 
 interface AuthContextValue {
   logout: () => Promise<void>;
@@ -27,7 +29,6 @@ export function useAuth() {
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
-  const clear = useAuthStore((s) => s.clear);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -43,27 +44,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await ensureFreshAccessToken();
       } catch (err) {
-        if (isCredentialRejection(err)) {
-          tokenStorage.clear();
-          useAuthStore.setState({ status: "unauthenticated" });
-          return;
+        // One short retry, for a refresh that is known not to have reached the backend (offline just now, another
+        // tab busy, 429). Without an answer it may have, and only the user may have it tried again.
+        if (!isCredentialRejection(err) && !useAuthStore.getState().interrupted) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          try {
+            await ensureFreshAccessToken();
+            return;
+          } catch {}
         }
-        // A network/server hiccup, not a rejected token — very common right as a hard refresh
-        // fires this alongside every other page-load request, all competing for connections. One
-        // short retry recovers almost every real case instead of bouncing a valid session to the
-        // login screen over a transient race.
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        try {
-          await ensureFreshAccessToken();
-        } catch (err2) {
-          if (isCredentialRejection(err2)) tokenStorage.clear();
-          useAuthStore.setState({ status: "unauthenticated" });
-        }
+        useAuthStore.setState({ status: "unauthenticated" });
       }
     }
 
     attempt().finally(() => setReady(true));
   }, []);
+
+  useEffect(() => {
+    const stopWatching = watchOtherTabs();
+    // However this tab came to be signed out (also from another tab): the next account must not see what was loaded.
+    const unsubscribe = useAuthStore.subscribe((now, before) => {
+      if (before.status === "authenticated" && now.status === "unauthenticated") queryClient.clear();
+    });
+    return () => {
+      stopWatching();
+      unsubscribe();
+    };
+  }, [queryClient]);
 
   async function logout() {
     try {
@@ -71,12 +78,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // best-effort — clear local state regardless, per docs §4.9 auto-logout triggers
     }
-    clear();
-    tokenStorage.clear();
+    endSession();
     queryClient.clear();
   }
 
   if (!ready) return <FullScreenSpinner />;
 
-  return <AuthContext.Provider value={{ logout }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ logout }}>
+      {children}
+      <SessionInterrupted />
+    </AuthContext.Provider>
+  );
 }

@@ -15,8 +15,7 @@ import {
   readDeletionReceipt,
   type DeletionReceipt,
 } from "@/lib/accountDeletion";
-import { tokenStorage } from "@/lib/tokenStorage";
-import { useAuthStore } from "@/store/authStore";
+import { endSession } from "@/services/session";
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
@@ -38,8 +37,7 @@ export default function AccountDeletionPage() {
   useEffect(() => {
     if (!receipt) return;
     // The server already revoked every session: drop ours locally, without a logout call or a refresh attempt.
-    useAuthStore.getState().clear();
-    tokenStorage.clear();
+    endSession();
     queryClient.clear();
     return () => clearDeletionReceipt();
   }, [receipt, queryClient]);
