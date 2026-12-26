@@ -1,5 +1,6 @@
 import { ensureFreshAccessToken } from "@/services/refresh";
 import { ApiError } from "@/services/error";
+import { useAuthStore } from "@/store/authStore";
 import { ApiEnvelope, ApiErrorDetail } from "@/types/envelope";
 
 interface RequestOptions {
@@ -24,7 +25,13 @@ interface RequestOptions {
   reauthOn401?: boolean;
   /** Internal — set by the single reactive-retry path below. Never pass this yourself. */
   _retried?: boolean;
+  /** Internal — the session the request was made in, kept for the retry. Never pass this yourself. */
+  _session?: number;
 }
+
+/** Fixed text on purpose: nothing of the request or its answer may reach whoever is signed in now. */
+const sessionChanged = () =>
+  new ApiError(401, "The session changed", [{ code: "SESSION_CHANGED", message: "The session changed" }], null);
 
 /**
  * Shared implementation returning the full envelope. `apiRequest` (below)
@@ -32,7 +39,7 @@ interface RequestOptions {
  * additionally exposes `.metadata` (`{page, page_size, total, request_id}`) for
  * the few endpoints — GAP-3's owner inbox — that are genuinely paginated and
  * need a real `total`, not just "fewer than page_size back". Everything else
- * about the request (auth header, 401 retry-once, error mapping, the blob
+ * about the request (auth header, session check, 401 retry-once, error mapping, the blob
  * escape hatch) is identical between the two; nothing about `apiRequest`'s own
  * behavior changes.
  */
@@ -45,12 +52,27 @@ async function request<T>(
   // A caller that opted out is treated as already retried, so neither 401 path below resends.
   const _retried = options._retried || !reauthOn401;
   const isFormData = body instanceof FormData;
+  // The request belongs to the session it was made in. After a sign-out or another sign-in in this tab it is never
+  // sent (again): that would do what one account asked for with another one's token.
+  const session = options._session ?? useAuthStore.getState().sessionNumber;
+  const hasSessionChanged = () => auth && useAuthStore.getState().sessionNumber !== session;
+  /** A late answer isn't for the next account. With nobody signed in it still goes to its caller (e.g. the receipt of
+   * a deletion request, which itself ends the session). */
+  const refuseForNextSession = () => {
+    if (hasSessionChanged() && useAuthStore.getState().refreshToken) throw sessionChanged();
+  };
+  const retry = async () => {
+    if (hasSessionChanged()) throw sessionChanged();
+    await ensureFreshAccessToken(0); // force a refresh attempt
+    return request<T>(baseUrl, path, { ...options, _retried: true, _session: session });
+  };
 
   // Content-Type is omitted for FormData — the browser sets it itself, including the multipart
   // boundary, which we have no way to reproduce by hand.
   const headers: Record<string, string> = { ...(isFormData ? {} : { "Content-Type": "application/json" }), ...extraHeaders };
   if (auth) {
     const token = await ensureFreshAccessToken();
+    if (hasSessionChanged()) throw sessionChanged(); // while waiting for the token
     headers.Authorization = `Bearer ${token}`;
   }
 
@@ -72,10 +94,7 @@ async function request<T>(
   if (responseType === "blob") {
     if (!response.ok) {
       // A 401 here gets the same one-shot silent refresh + retry as the JSON path.
-      if (auth && response.status === 401 && !_retried) {
-        await ensureFreshAccessToken(0);
-        return request<T>(baseUrl, path, { ...options, _retried: true });
-      }
+      if (auth && response.status === 401 && !_retried) return retry();
       let message = "Request failed";
       let errors: ApiErrorDetail[] = [];
       try {
@@ -85,11 +104,13 @@ async function request<T>(
       } catch {
         // Non-JSON error body — fall back to the generic message.
       }
+      refuseForNextSession();
       throw new ApiError(response.status, message, errors, requestId);
     }
     // Callers using responseType:"blob" go through `apiRequest`, which returns
     // `.data` — wrap the blob so both code paths share this one `request()`.
     const blob = await response.blob();
+    refuseForNextSession();
     return { success: true, message: "ok", data: blob as unknown as T, errors: [], metadata: null };
   }
 
@@ -106,14 +127,13 @@ async function request<T>(
     // Exactly one reactive retry on a genuine 401 from a business endpoint (not /refresh itself,
     // which has its own terminal-failure handling in refresh.ts) — absorbs clock skew or a
     // missed proactive refresh window. Never loop.
-    if (auth && response.status === 401 && !_retried) {
-      await ensureFreshAccessToken(0); // force a refresh attempt
-      return request<T>(baseUrl, path, { ...options, _retried: true });
-    }
+    if (auth && response.status === 401 && !_retried) return retry();
 
+    refuseForNextSession();
     throw error;
   }
 
+  refuseForNextSession();
   return envelope;
 }
 
