@@ -26,6 +26,32 @@ This handbook does not mandate one over the other — pick based on your team's 
 **document the choice**, since it changes where `services/refresh.ts` (Chapter 8) actually runs (client
 bundle vs. a Next.js server route).
 
+### Several tabs, one session (this web app, Option A)
+
+A refresh token works once: sent again, it ends the session. So all tabs together send each token **at most once**.
+
+- **One tab at a time.** Every refresh and every sign-in being saved runs under one browser-wide lock
+  (`lib/tabLock.ts`). Under it, `services/refresh.ts` reads the stored token again, sends that one, and saves the new
+  one before letting go.
+- **A token is marked before it is sent** (`lib/refreshMark.ts`; a fingerprint, never the token). Without an answer
+  (connection lost, timeout, `5xx`, page reloaded, tab closed) the mark stays and no tab sends that token again by
+  itself. The user sees a notice with **Try again**. If the backend had used the token up, they have to sign in.
+- **A tab only touches its own session's tokens** (same `sid`, `services/session.ts`). When another tab signs out or
+  signs in to another account, this one signs out, and never saves over the newer tokens.
+- **Without "Remember me"** the token is in `sessionStorage`. A duplicated tab gets a copy, and the copies pass new
+  tokens on through `BroadcastChannel`. A copy that can't get the new one signs itself out; the session goes on.
+
+Change stored tokens only through `services/session.ts` and `services/refresh.ts`.
+
+| Browser | Lock |
+|---|---|
+| Has Web Locks (Chrome 69, Firefox 96, Safari 15.4 or later, over https) | Web Locks; free as soon as its tab closes |
+| No Web Locks | A lease in IndexedDB; a closed tab's lease runs out after 30 s |
+| Neither | Never refreshes: sign in again when the access token expires |
+
+When auth-service accepts an `operation_id` for refreshes and the app sends one, a token without an answer can
+be repeated automatically with the same id. Until then it must not be.
+
 ## 16.2 Middleware
 
 A lightweight `middleware.ts` can short-circuit obviously-unauthenticated requests to protected routes

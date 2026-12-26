@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { server } from "./test/msw/server";
+import { installWebLocks } from "./test/web-locks";
 
 // `next/link` needs the App Router context; in unit tests render it as a plain <a>.
 vi.mock("next/link", () => ({
@@ -28,6 +29,8 @@ if (typeof Element !== "undefined" && !Element.prototype.hasPointerCapture) {
   Element.prototype.setPointerCapture = () => {};
   Element.prototype.releasePointerCapture = () => {};
 }
+
+installWebLocks();
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {

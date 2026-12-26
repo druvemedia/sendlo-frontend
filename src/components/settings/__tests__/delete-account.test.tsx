@@ -259,7 +259,7 @@ describe("Settings → Delete account", () => {
 describe("/account-deletion", () => {
   it("after a request: drops the local session, shows the backend's status and never says 'deleted'", async () => {
     serve();
-    tokenStorage.write("refresh-token", true);
+    tokenStorage.write("test-refresh", true); // the session setAuthenticated() signed in to
     // Received "a minute from now", so the few ms this test takes can't tip the floor below 7 days.
     saveDeletionReceipt(view(), Date.now() + 60_000);
     renderWithClient(<AccountDeletionPage />);

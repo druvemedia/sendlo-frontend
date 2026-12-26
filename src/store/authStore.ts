@@ -4,6 +4,8 @@ interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
   status: "idle" | "authenticated" | "unauthenticated";
+  /** Renewing the session got no answer, and only the user may have it tried again (services/refresh.ts). */
+  interrupted: boolean;
   setTokens: (tokens: { access_token: string; refresh_token: string }) => void;
   clear: () => void;
 }
@@ -18,7 +20,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   accessToken: null,
   refreshToken: null,
   status: "idle",
+  interrupted: false,
   setTokens: ({ access_token, refresh_token }) =>
-    set({ accessToken: access_token, refreshToken: refresh_token, status: "authenticated" }),
-  clear: () => set({ accessToken: null, refreshToken: null, status: "unauthenticated" }),
+    set({ accessToken: access_token, refreshToken: refresh_token, status: "authenticated", interrupted: false }),
+  clear: () => set({ accessToken: null, refreshToken: null, status: "unauthenticated", interrupted: false }),
 }));
