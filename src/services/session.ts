@@ -61,7 +61,7 @@ export async function startSession(tokens: TokenResponse, remember: boolean, bef
     forgetRefreshToken(tokens.refresh_token);
     beforeSaving();
     tokenStorage.write(tokens.refresh_token, remember);
-    useAuthStore.getState().setTokens(tokens);
+    useAuthStore.getState().startSession(tokens);
   };
   try {
     // Waits for a refresh in another tab, which would otherwise save the previous session's token over this one.

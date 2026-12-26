@@ -27,6 +27,7 @@ const CODE_MESSAGES: Record<string, string> = {
   ACCOUNT_EXISTS: "An account with these details already exists.",
   INSTAGRAM_NOT_CONNECTED: "Please connect your Instagram account first.",
   INSTAGRAM_RECONNECT_REQUIRED: "Your Instagram connection has expired. Please reconnect.",
+  SESSION_CHANGED: "Your sign-in changed while this was running. Check whether it went through before you try again.",
   UNAUTHORIZED: "Sendlo couldn't sign you in. Please try again.",
   NOT_FOUND: "We couldn't find that.",
   CONFLICT: "This already exists or was changed elsewhere.",
